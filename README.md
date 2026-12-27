@@ -314,7 +314,7 @@ fans, GPU memory and app budgets included, but not what the app holds itself, su
 | Problem | Fix |
 |---|---|
 | "PerfLimiter can't be opened" on first launch | It isn't notarized. Go to **System Settings → Privacy & Security** and click **Open Anyway**, or run `xattr -dr com.apple.quarantine /Applications/PerfLimiter.app`. |
-| Install Helper fails with "Bootstrap failed: 5" (2.5.0 and earlier) | The downloaded app probably still carries macOS's quarantine mark. Try `xattr -dr com.apple.quarantine /Applications/PerfLimiter.app`, then click **Install Helper…** again. We could not reproduce the fault, so this is not proven. If it does not help, install 2.6.0 or later, or open a [bug report](../../issues/new?template=bug_report.yml). |
+| Install Helper fails with "Bootstrap failed: 5" (2.5.0 and earlier) | The downloaded app probably still carries macOS's quarantine mark. Install 2.6.0 or later, then click **Install Helper…** again. We could not reproduce the fault, so this is not proven. If it does not help, open a [bug report](../../issues/new?template=bug_report.yml). |
 | Sliders are greyed out | Install the helper: menu-bar window → **Install Helper…** (one administrator password). |
 | "Helper update available" | A new version changed the helper. Click **Update Helper…** (one password). |
 | The Mac feels slow and you're not sure why | Switch **Limit performance** off and choose **Release all app budgets**, or press **Restore everything**. **Settings → General → How to undo?** lists what is still active. |
