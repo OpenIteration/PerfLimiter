@@ -17,7 +17,7 @@ jobs:
   build:
     name: Build (macOS, Apple Silicon)
     runs-on: macos-15
-    timeout-minutes: 45
+    timeout-minutes: 70
     steps:
       - uses: actions/checkout@v7
 
@@ -31,9 +31,8 @@ jobs:
 
       - name: Unit tests
         # Fake hardware only; nothing on the runner is limited. The script also runs the tests with the app's own model, which `swift test` skips.
-        # The build and the first pass took up to 12 minutes here; the app's own model takes 7 on a fast Mac and
-        # perhaps 13 here, not seen yet. What follows takes 2 to 3. To be tightened once a green run shows the real time.
-        timeout-minutes: 38
+        # Seen here: 9 minutes for the build and the first pass, 24 for the app's own model, 33 in all.
+        timeout-minutes: 60
         run: scripts/test.sh
 
       - name: Compare runs exporter

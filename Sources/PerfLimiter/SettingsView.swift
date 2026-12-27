@@ -229,13 +229,12 @@ private struct CeilingRow: View {
     let title: String, onAC: Bool
     @Binding var value: Double
     var body: some View {
-        let inUse = model.battery.onAC == onAC
         LabeledContent("\(title): at most \(Int(value)) %") {
             HStack {
                 Slider(value: $value, in: 10...100, step: 5).frame(width: 150)
                     .accessibilityLabel("Brightness ceiling \(title.lowercased())").accessibilityValue("\(Int(value)) percent")
                 Button("Preview") { model.previewCeiling(value) }.controlSize(.small).disabled(!model.mayPreviewCeiling(onAC: onAC))
-                    .help(inUse ? "This ceiling is in use now, so the slider shows it at once." : "Shows this ceiling for a few seconds.")
+                    .help(model.ceilingPreviewHelp(onAC: onAC))
             }
         }
     }

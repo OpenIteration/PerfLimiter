@@ -121,8 +121,11 @@ checks used a pretend helper and pretend hardware. The helper changed, so the ap
   both and `plctl fan` left the GPU memory. A script that needs them has to ask for them again.
 - `plctl`: a value or option it cannot read is refused and changes nothing. A later command without `--minutes` keeps the longer time that
   was left. `plctl performance off` and `plctl overclock off` end Sustained performance, a fixed fan speed and a GPU memory size equal to
-  the offered one; CPU and GPU limits stay. In 2.5.0 they gave everything back, which `plctl off` still does. They and `plctl fan auto` leave app budgets alone.
+  the offered one; CPU and GPU limits stay. In 2.5.0 they gave everything back, which `plctl off` still does. They and `plctl fan auto`
+  leave app budgets alone.
 - PerfLimiter reads less often when nothing is on screen, and starts no GPU measurement while the Mac is too hot.
+- Closed, PerfLimiter does a small part of the work that 2.5.0 did. An open History page, opening Settings pages and the memory held
+  after the windows have been used cost more than in 2.5.0. [The figures](https://github.com/OpenIteration/PerfLimiter/blob/main/docs/overhead.md).
 
 ### Fixed
 
@@ -142,6 +145,8 @@ checks used a pretend helper and pretend hardware. The helper changed, so the ap
 - Switching limits off and quickly on again leaves them on.
 - A setting could stay changed when the helper stopped between writing it and reading it back.
 - Quitting gives your limits back even while another logged-in person has PerfLimiter open.
+- Pressed while the helper is being updated, Off is not lost when the new helper takes the limits up again.
+- Changing the Mac's clock no longer ends limits early or keeps them longer than `plctl --minutes` asked for.
 
 **Fans**
 - A fan that refuses its speed, or takes only part of it, goes back to macOS. If another tool changes one fan, PerfLimiter
@@ -157,6 +162,7 @@ checks used a pretend helper and pretend hardware. The helper changed, so the ap
 
 **GPU limit, profiles and Optimize**
 - **Calibrate** could store a maximum measured in Low Power Mode.
+- Whatever you change while **Calibrate** runs ends it, and your choice stays. Its end used to bring the settings from before back.
 - **Link CPU and GPU** could set a GPU limit before you had allowed it.
 - Profiles, comparisons and Optimize keep what you changed by hand and put back only their own changes.
 - **Resume limits after a normal restart** did not work while the app was running. Limits that come back belong to the person who switched
@@ -167,6 +173,7 @@ checks used a pretend helper and pretend hardware. The helper changed, so the ap
 - The panel no longer says "Limited" or "capped" when nothing is, and does not go on describing the Mac after the helper stopped
   answering.
 - A missing CPU power reading is left out instead of counting as 0 W. A sensor that does not answer leaves a gap.
+- In History a mean counts time, not the number of readings, so an hour with a window open no longer outweighs a day in the background.
 - **Does my model fit?** measured only one part of a split model, and did not look at the GPU memory limit in force.
 - A shorter **Keep history for** deletes at once. A damaged line no longer hides the rest of the history.
 - The display ceiling was not applied when the limits were already on at launch. The charge reminder went on showing after unplugging.

@@ -1010,6 +1010,10 @@ final class AppModel: ObservableObject {
 
     /// The ceiling of the power source in use is on the screen already, so there is nothing to preview or to go back to.
     func mayPreviewCeiling(onAC: Bool) -> Bool { config.enabled && !optimizeOn && battery.onAC != onAC }
+    func ceilingPreviewHelp(onAC: Bool) -> String {
+        guard config.enabled, !optimizeOn else { return "Works while limits are on and Optimize is off." }
+        return battery.onAC == onAC ? "This ceiling is in use now, so the slider shows it at once." : "Shows this ceiling for a few seconds."
+    }
     /// Shows a ceiling for a few seconds; it goes away unless kept.
     func previewCeiling(_ value: Double) {
         guard !HelperClient.readOnly, config.enabled, !optimizeOn, let t = userToken else { return }

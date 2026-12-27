@@ -38,6 +38,11 @@ private final class CountingHelper: HelperClient {
         window.isReleasedWhenClosed = false; window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua); window.contentView = host
     }
     func turn(_ s: Double = 0.5) async { for _ in 0..<4 { host.layoutSubtreeIfNeeded(); try? await Task.sleep(nanoseconds: UInt64(s / 4 * 1e9)) }; _ = host.accessibilityChildren() }
+    /// At least the given time, and on a slow Mac as long as it takes, up to half a minute. What is asked for is still checked afterwards.
+    func turn(_ s: Double, until ready: () -> Bool) async {
+        await turn(s); let end = Date().addingTimeInterval(30)
+        while !ready(), Date() < end { await turn(0.3) }
+    }
     /// Everything VoiceOver finds.
     var elements: [NSObject] {
         var out: [NSObject] = []
@@ -93,11 +98,11 @@ extension WholeApp { @MainActor @Suite(.serialized, .enabled(if: isolated)) stru
         let first = b.window.firstResponder
         let went = b.press("GPU: show inside this Mac"); #expect(went, "\(b.buttons)")
         if FeelState.shared.wanted, !FeelState.shared.saving, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion { #expect(m.inside.flight?.value == "71 %") }
-        await b.turn(1.2); b.shoot("app-inside")
+        await b.turn(1.2) { m.settingsTab == "hardware" && m.inside.flight == nil && b.buttons.contains("In Replay") }; b.shoot("app-inside")
         #expect(m.settingsTab == "hardware" && m.inside.asked == nil && m.inside.flight == nil && !m.inside.past)
         #expect(b.buttons.contains("Back to Now") && b.buttons.contains("In Replay"), "\(b.buttons)")
         #expect(b.press("Back to Now"))
-        await b.turn(1.5)
+        await b.turn(1.5) { m.settingsTab == "monitor" && m.inside.back == nil && m.inside.flight == nil && b.window.firstResponder !== b.window && b.window.firstResponder !== first }
         #expect(m.settingsTab == "monitor" && m.inside.back == nil && m.inside.flight == nil)
         #expect(b.window.firstResponder !== first && b.window.firstResponder !== b.window, "the graph's button has the keyboard: \(String(describing: b.window.firstResponder))")
         #expect(b.helper.asked == 0)
@@ -107,9 +112,9 @@ extension WholeApp { @MainActor @Suite(.serialized, .enabled(if: isolated)) stru
         let b = InsideBench(), m = b.model
         await b.turn()
         m.inside.ask(.memory, from: .panel); m.settingsTab = "hardware"
-        await b.turn(1)
+        await b.turn(1) { b.buttons.contains("Close") }
         #expect(b.buttons.contains("Close") && !b.buttons.contains("Back to Now"))
-        #expect(b.press("Close")); await b.turn()
+        #expect(b.press("Close")); await b.turn(0.5) { !b.buttons.contains("Close") }
         #expect(m.settingsTab == "hardware" && m.inside.back == nil && !b.buttons.contains("Close"))
     }
     @Test func aMomentOfReplayInsideTheMacChangesNothingAndLeadsToNoSetting() async throws {
@@ -118,7 +123,7 @@ extension WholeApp { @MainActor @Suite(.serialized, .enabled(if: isolated)) stru
         #expect(m.replay.isLive); m.showMomentInside(); #expect(m.settingsTab == "replay" && !m.inside.past, "Live has no moment to show")
         m.replay.move(to: Date().addingTimeInterval(-600)); await b.turn(); b.shoot("app-replay")
         #expect(b.press("Show this moment inside the Mac"), "\(b.buttons)")
-        await b.turn(1); b.shoot("app-past")
+        await b.turn(1) { m.settingsTab == "hardware" && b.buttons.contains("Back to Live") }; b.shoot("app-past")
         #expect(m.settingsTab == "hardware" && m.inside.past && m.replay.moment[.gpuUsage] == 97)
         #expect(b.elements.contains { e in ["accessibilityLabel", "accessibilityValue"].map { InsideBench.text(e, $0) }.contains { $0.contains("REPLAY, the past") || $0.contains("Replay, the past") } })
         // Every part opened, and nothing on the page but looking.

@@ -298,8 +298,7 @@ import SceneKit
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 440, height: 340), styleMask: [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         let shape = MachineShape(form: .laptop, fans: 2), l = MachineLayout(shape)
-        var after10 = 0.0
-        for i in 0..<100 {
+        func open(_ i: Int) {
             autoreleasepool {
                 let pose = MachinePose(camera: .overview(l), chosen: i % 2 == 0 ? .gpu : nil), w = Weak()
                 let host = NSHostingView(rootView: MachineView(shape: shape, pose: pose, dark: i % 4 < 2, moves: true, onPick: { _ in }, onTurn: { _, _ in }).frame(width: 440, height: 340))
@@ -311,14 +310,19 @@ import SceneKit
                 kept.append(w)
                 window.contentView = NSView()
             }
-            if i == 9 { wait(0.4); after10 = Double(footprint()) }
         }
-        wait(1)
+        for i in 0..<10 { open(i) }
+        // The figure is that of the whole test program, and other tests may run in it. A leak grows in every round, their memory does not.
+        var grown = 0.0
+        for round in 0..<3 where round == 0 || grown >= 60 {
+            wait(0.4); let before = Double(footprint())
+            for i in 10..<100 { open(i) }
+            wait(1); grown = (Double(footprint()) - before) / 1_048_576
+            print("PICTURE MEMORY, unoptimised, round \(round + 1): \(Int(before / 1_048_576)) MB before 90 openings, \(Int(before / 1_048_576 + grown)) MB after")
+        }
         let alive = (view: kept.filter { $0.view != nil }.count, stage: kept.filter { $0.stage != nil }.count, scene: kept.filter { $0.scene != nil }.count, host: kept.filter { $0.host != nil }.count)
         #expect(alive == (0, 0, 0, 0), "\(alive)")
-        let grown = (Double(footprint()) - after10) / 1_048_576
-        print("PICTURE MEMORY, unoptimised: after 10 openings \(Int(after10 / 1_048_576)) MB, after 100 \(Int(after10 / 1_048_576 + grown)) MB")
-        #expect(grown < 60, "\(grown) MB more after 90 further openings")
+        #expect(grown < 60, "\(grown) MB more after 90 further openings, three times in a row")
     }
     private func footprint() -> UInt64 {
         var u = rusage_info_v4()
