@@ -63,11 +63,16 @@ jobs:
             plctl status | grep -iE "cpu|gpu" | head -6; plctl report --json | head -c 1500; echo
           fi
           app 2.6.0
-          echo "=== a limit on this disposable Mac"
-          yes > /dev/null & y=$!; sleep 2; echo "before: $(ps -o %cpu= -p $y)"; plctl set --cpu 40 --minutes 2; sleep 12
-          t1=$(ps -o time= -p $y); sleep 10; t2=$(ps -o time= -p $y); echo "one busy test process, CPU time over 10 s: $t1 -> $t2"; plctl status | head -8
-          plctl off --preview; plctl off; sleep 3; plctl status | head -6
-          t1=$(ps -o time= -p $y); sleep 5; t2=$(ps -o time= -p $y); echo "after off, 5 s: $t1 -> $t2"; [ "$(ps -o state= -p $y | cut -c1)" != T ] && ok "test process runs on after off" || fail "test process still paused"; kill $y
+          echo "=== a limit on this disposable Mac: one busy test process for each core"
+          n=$(sysctl -n hw.ncpu); y=(); for ((i=0;i<n;i++)); do yes > /dev/null & y+=($!); done; sleep 2
+          used() { ps -o time= -p "$(IFS=,; echo "${y[*]}")" | awk -F: '{s+=$1*60+$2} END {printf "%.2f", s}'; }
+          over() { local a=$(used); sleep 10; local b=$(used); echo "$a $b" | awk -v n=$n '{printf "%.1f", ($2-$1)*10/n}'; }   # % of the whole CPU over 10 s
+          free=$(over); plctl set --cpu 40 --minutes 3; sleep 15; held=$(over); plctl status | sed -n 1,12p; plctl off --preview; plctl off; sleep 4; after=$(over)
+          echo "CPU used by the $n test processes: free $free %, limited to 40 %: $held %, after off $after %"
+          awk -v a=$free -v b=$held 'BEGIN{exit !(b < 0.75*a)}' && ok "the limit slows the test processes" || fail "the limit did not hold"
+          awk -v a=$free -v b=$after 'BEGIN{exit !(b > 0.85*a)}' && ok "full speed again after off" || fail "still slowed after off"
+          ps -o state= -p "$(IFS=,; echo "${y[*]}")" | grep -q T && fail "a test process is still paused" || ok "no test process is paused"
+          kill "${y[@]}"
           if [ "$FROM" != nothing ]; then
             echo "=== back to $FROM"; put old.dmg; xattr -dr $Q "$A"; helper "back to $FROM"; [ "v$(version)" = "$FROM" ] && ok "old version is back" || fail "going back"; app "back to $FROM"
           fi
