@@ -6,6 +6,11 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- Only the PerfLimiter app itself can add itself to the login items. A copy started by a test tool could add that tool, which then opened a
+  Terminal window at every login.
+
 ## [2.6.0] — 2026-12-27
 
 See what is active, stop exactly one thing, look back at what the Mac did, and set limits for the work in front of you. The menu-bar panel

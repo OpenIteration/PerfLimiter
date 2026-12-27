@@ -29,15 +29,21 @@ protocol LoginService {
 }
 
 struct SystemLoginService: LoginService {
+    struct NotTheApp: LocalizedError { var errorDescription: String? { "Only the PerfLimiter app itself can open at login." } }
+    /// macOS registers whatever program is running. A test runner or a bare copy would then open at every login.
+    static func isApp(path: String, id: String?) -> Bool { path.hasSuffix(".app") && id == "com.perflimiter.app" }
+    private var isApp: Bool { Self.isApp(path: Bundle.main.bundlePath, id: Bundle.main.bundleIdentifier) }
+
     var status: LoginStatus {
+        guard isApp else { return .off }
         switch SMAppService.mainApp.status {
         case .enabled: return .on
         case .requiresApproval: return .needsApproval
         default: return .off           // never registered, or removed
         }
     }
-    func register() throws { try SMAppService.mainApp.register() }
-    func unregister() throws { try SMAppService.mainApp.unregister() }
+    func register() throws { guard isApp else { throw NotTheApp() }; try SMAppService.mainApp.register() }
+    func unregister() throws { guard isApp else { throw NotTheApp() }; try SMAppService.mainApp.unregister() }
     static func openSettings() { SMAppService.openSystemSettingsLoginItems() }
 }
 
