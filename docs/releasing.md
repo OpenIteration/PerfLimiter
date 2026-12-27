@@ -10,12 +10,26 @@ For maintainers. The last section is also for anybody who wants to go back to an
 
 The [Release workflow](../.github/workflows/release.yml) then stops at the first thing that fails: the tag must match the
 app's version, the secrets check and the unit tests must pass, the bundle must verify, the donation wallets must check out,
-and `CHANGELOG.md` must have an entry. Only then does it publish the DMG, the zip, their SHA-256 files and the notes.
+and `CHANGELOG.md` must have an entry. Only then does it publish the DMG, the zip, their SHA-256 files, the full programs and the notes.
 `scripts/release-notes.sh <version>` prints the notes beforehand.
 If a run ends as failed or cancelled after about 15 minutes with no steps at all, look at its annotations. "The job was not
 acquired by Runner of type hosted" means that GitHub had no Mac free. Nothing was built or tested; run it again.
 
 After it has finished, `python3 web/release.py` checks what the website now offers (see [web/README.md](../web/README.md)).
+
+### Reading a crash report
+
+The programs in the app carry no names of their own functions. The step "Zip and checksums" packs the full ones, from
+`build/symbols`, as `PerfLimiter-X.Y.Z-symbols.zip`, and "Publish" adds it to the release. No other build can stand in for it:
+the identifier (UUID) in the crash report must be the one that `dwarfdump --uuid` shows. Then, with the load address and the
+address from the report:
+
+```bash
+atos -arch arm64 -o symbols/PerfLimiter -l 0x<load address> 0x<address>
+```
+
+Test builds from `build.yml` keep theirs for as long as the test disk image, in the artifact that ends in `-symbols`. This has been
+tried with a build on one Mac, not yet with a release made on GitHub.
 
 `scripts/check-secrets.sh` looks for well-known key and token shapes and for private file names, in the tracked files and in
 the built app. It does not read the git history, and passing it is not proof that nothing is secret. If it finds a real key,

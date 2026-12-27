@@ -1,8 +1,8 @@
 #!/bin/bash
-# Measures what the app itself costs, for one or more versions side by side. Read-only.
+# Measures what the app itself costs, for one or more versions side by side. It changes nothing of PerfLimiter
+# on this Mac. `prepare` fills <folder>: a new or empty one, or one that it filled before, which is then replaced.
 #
 #   scripts/measure-app.sh prepare <folder> [<tag>]        a private copy of <tag>, or of this working tree
-#        (<folder> must be new or empty, or an earlier copy: everything in that is replaced)
 #   scripts/measure-app.sh run <runs> <raw folder> <folder> [<folder> ...]     the versions take turns
 #   scripts/measure-app.sh report <raw folder> [<version> ...]     medians, spreads and run counts
 #
@@ -10,33 +10,39 @@
 # cannot reach the helper (scripts/measure/prepare.py), and `run` starts that copy with a new home
 # folder and settings of its own. It draws outside every screen and has no menu-bar item.
 # One run takes about seven minutes; PLM_SECONDS (60) shortens the idle stretches to try the script out.
-# PLM_PICTURES=<folder> also saves what was drawn.
+# PLM_PICTURES=<folder> also saves what was drawn. Method and limits: docs/overhead.md.
 set -euo pipefail
-ROOT=$(cd "$(dirname "$0")/.." && pwd)
+ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
+MARK=.made-by-measure-app                          # only a folder with this file in it is ever emptied
 DOMAIN=PLMeasure                                  # the copy's own settings, named after the program file
-usage() { sed -n 4,7p "$0" | sed 's/^# *//' >&2; exit 2; }
+usage() { sed -n 5,7p "$0" | sed 's/^# *//' >&2; exit 2; }
 
-# Empties a folder for a new copy, but only one that is empty already or that an earlier `prepare` marked.
-# The build products stay, so a second preparation is quick; the sources are always new.
-MARK=.pl-measure-copy
-empty_own_folder() {
-  local dir=$1 entries
-  entries=$(ls -A "$dir") || { echo "$dir cannot be read" >&2; return 2; }
-  if [ -n "$entries" ] && { [ ! -f "$dir/$MARK" ] || [ -L "$dir/$MARK" ]; }; then
-    echo "$dir holds files that this script did not put there: choose a new or empty folder" >&2; return 2
+# Makes <folder> ready for the sources and prints its full path. It empties only what an earlier `prepare` filled. claim <folder> [<tag>]
+claim() {
+  local dir=$1 tag=${2:-}
+  if [ -n "$tag" ] && ! git -C "$ROOT" rev-parse --verify --quiet "$tag^{commit}" >/dev/null; then echo "there is no version $tag here" >&2; return 1; fi
+  if [ -e "$dir" ] || [ -L "$dir" ]; then
+    dir=$(cd "$dir" 2>/dev/null && pwd -P) || { echo "$1 is not a folder that can be opened" >&2; return 1; }
+    local held; held=$(ls -A "$dir") || return 1
+    if [ -n "$held" ] && { [ ! -f "$dir/$MARK" ] || [ -L "$dir/$MARK" ]; }; then
+      echo "$dir holds files that this script did not make. Nothing was changed; choose a new or empty folder." >&2; return 1; fi
   fi
-  : > "$dir/$MARK" || return 2
-  find "$dir" -mindepth 1 -maxdepth 1 ! -name .build ! -name measure ! -name "$MARK" -exec rm -rf {} +
+  local up=$dir; while [ ! -d "$up" ]; do up=$(dirname "$up"); done; up=$(cd "$up" && pwd -P)
+  case "$up/" in
+    /Applications/*) echo "choose a private folder" >&2; return 1;;
+    # Inside the repository only where git ignores it, or the copy would become a part of the next one.
+    "$ROOT"/*) git -C "$ROOT" check-ignore -q "$dir/$MARK" || { echo "inside the repository choose a folder that git ignores, such as .build-after" >&2; return 1; };;
+  esac
+  mkdir -p "$dir" && dir=$(cd "$dir" && pwd -P) || return 1
+  # The build products stay, so a second preparation is quick; the sources are always new.
+  [ ! -f "$dir/$MARK" ] || find "$dir" -mindepth 1 -maxdepth 1 ! -name .build ! -name measure ! -name "$MARK" -exec rm -rf {} + || return 1
+  echo "scripts/measure-app.sh made this folder and empties it when it is prepared again." > "$dir/$MARK" || return 1
+  echo "$dir"
 }
 
 prepare() {
-  local dir=$1 tag=${2:-}
-  # Before anything is emptied: a mistyped tag must not cost the earlier copy.
-  [ -z "$tag" ] || git -C "$ROOT" rev-parse --verify --quiet "$tag^{tree}" >/dev/null || { echo "no such tag: $tag" >&2; exit 2; }
-  mkdir -p "$dir"; dir=$(cd "$dir" && pwd -P)
-  case "$dir" in /Applications*) echo "choose a private folder" >&2; exit 2;; esac
-  case "$(cd "$ROOT" && pwd -P)/" in "${dir%/}"/*) echo "choose a folder that does not hold this project" >&2; exit 2;; esac
-  empty_own_folder "$dir" || exit 2
+  local dir tag=${2:-}
+  dir=$(claim "$1" "$tag") || exit 1
   if [ -n "$tag" ]; then git -C "$ROOT" archive "$tag" | tar -x -C "$dir"
   else (cd "$ROOT" && git ls-files -z --cached --others --exclude-standard | while IFS= read -r -d '' f; do [ -f "$f" ] && printf '%s\0' "$f"; done |
         tar --null -T - -cf -) | tar -x -C "$dir"; fi
@@ -113,6 +119,7 @@ run() {
   rm -f "$HOME/Library/Preferences/$DOMAIN.plist"
 }
 
+[ "${BASH_SOURCE[0]}" = "$0" ] || return 0        # scripts/test-measure-app.sh takes the functions only
 case "${1:-}" in
   prepare) [ $# -ge 2 ] || usage; prepare "$2" "${3:-}";;
   run) [ $# -ge 4 ] || usage; shift; run "$@";;

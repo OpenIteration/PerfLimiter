@@ -22,7 +22,8 @@ Why they differ:
 - With the debug symbols removed (`strip -S`, at that time only a test), `plctl` and the app differed only
   in the 16-byte identifier the linker writes (`LC_UUID`). The helper also differed in a few constants that hold the length of a
   source file's path.
-- After 2.5.0 `scripts/build-app.sh` removes the symbols from the three programs and keeps the full ones in `build/symbols`.
+- After 2.5.0 `scripts/build-app.sh` removes the symbols from the three programs and keeps the full ones in `build/symbols`;
+  a release offers them as `PerfLimiter-<version>-symbols.zip`.
   The comparison above has not been repeated with it.
 - **Dates.** A zip records when each file was written: zipping the same bundle twice gave the same zip, zipping an identical
   rebuild did not. Two disk images made from the very same bundle differed.

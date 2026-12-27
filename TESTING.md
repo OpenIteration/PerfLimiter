@@ -6,6 +6,7 @@
 - `scripts/measure-app.sh`: what the app itself costs, one version beside another, from private copies that cannot reach the helper
   (read-only, about seven minutes a run). Method and results: `docs/overhead.md`.
 - `./scripts/test-bench-rate.sh`: checks how the benchmark reads the output of its load and of `plctl watch` (safe, starts no load).
+- `./scripts/test-measure-app.sh`: checks which folders that script may fill and empty (safe, builds and starts nothing).
 - `swift build`: debug build. `scripts/build-app.sh`: app bundle (without `--install`).
 - `scripts/verify.sh`: LIVE stress test with real limits. Ask the owner first.
 - `python3 -B scripts/test-compare-runs.py`: the Compare runs exporter, with a pretend server and a pretend `plctl` (safe).

@@ -96,6 +96,8 @@ jobs:
             shasum -a 256 "$f" > "$f.sha256"
             cat "$f.sha256"
           done
+          # The full programs: only they can put function names into a crash report of this very build.
+          ditto -c -k --keepParent build/symbols "PerfLimiter-$v-symbols.zip"
 
       - name: Release notes from CHANGELOG
         # Also joins wrapped lines, which GitHub would show as line breaks.
@@ -109,4 +111,5 @@ jobs:
           gh release create "$GITHUB_REF_NAME" --verify-tag \
             --title "PerfLimiter $v" --notes-file notes.md \
             "PerfLimiter-$v.dmg" "PerfLimiter-$v.dmg.sha256" \
-            "PerfLimiter-$v.zip" "PerfLimiter-$v.zip.sha256"
+            "PerfLimiter-$v.zip" "PerfLimiter-$v.zip.sha256" \
+            "PerfLimiter-$v-symbols.zip"
