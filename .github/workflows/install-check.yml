@@ -63,20 +63,26 @@ jobs:
             plctl status | grep -iE "cpu|gpu" | head -6; plctl report --json | head -c 1500; echo
           fi
           app 2.6.0
-          echo "=== a limit on this disposable Mac: one busy test process for each core"
           # our own program: the helper leaves everything in macOS's folders (such as /usr/bin/yes) alone on purpose
-          printf 'int main(void){volatile unsigned long x=0;for(;;)x++;}' > "$HOME/pl-busy.c"; clang -O1 -o "$HOME/pl-busy" "$HOME/pl-busy.c"
-          n=$(sysctl -n hw.ncpu); y=(); for ((i=0;i<n;i++)); do "$HOME/pl-busy" & y+=($!); done; sleep 2
+          printf 'int main(void){volatile unsigned long x=0;for(;;)x++;}' > "$HOME/pl-busy.c"; clang -O1 -o "$HOME/pl-busy" "$HOME/pl-busy.c"; n=$(sysctl -n hw.ncpu)
           used() { ps -o time= -p "$(IFS=,; echo "${y[*]}")" | awk -F: '{s+=$1*60+$2} END {printf "%.2f", s}'; }
-          over() { local a=$(used); sleep 10; local b=$(used); echo "$a $b" | awk -v n=$n '{printf "%.1f", ($2-$1)*10/n}'; }   # % of the whole CPU over 10 s
-          free=$(over); plctl set --cpu 40 --minutes 3; sleep 15; held=$(over); plctl status | sed -n 1,12p; plctl off --preview; plctl off; sleep 4; after=$(over)
-          echo "CPU used by the $n test processes: free $free %, limited to 40 %: $held %, after off $after %"
-          awk -v a=$free -v b=$held 'BEGIN{exit !(b < 0.75*a)}' && ok "the limit slows the test processes" || fail "the limit did not hold"
-          awk -v a=$free -v b=$after 'BEGIN{exit !(b > 0.85*a)}' && ok "full speed again after off" || fail "still slowed after off"
-          ps -o state= -p "$(IFS=,; echo "${y[*]}")" | grep -q T && fail "a test process is still paused" || ok "no test process is paused"
-          kill "${y[@]}"
+          # "ours all": % of the whole CPU used by the test programs, and by everything on this Mac (top's own count)
+          over() { local a=$(used) t; t=$(top -l 2 -s 10 -n 0 | awk '/CPU usage/{v=100-$7} END{print v}'); local b=$(used); echo "$a $b $t" | awk -v n=$n '{printf "%.1f %.1f", ($2-$1)*10/n, $3}'; }
+          limit() { # the same steps for every version
+            echo "=== a limit on this disposable Mac, version $1: one busy test program for each core"
+            y=(); for ((i=0;i<n;i++)); do "$HOME/pl-busy" & y+=($!); done; sleep 2; free=$(over)
+            plctl set --cpu 40 --minutes 3 >/dev/null 2>&1 || plctl set --cpu 40 >/dev/null; sleep 15
+            for k in 1 2 3; do held=$(over); echo "  $1 at 40 %, look $k: test programs and all: $held | $(plctl status | grep -E 'pause/resume' | cut -c1-120)"; done
+            echo "  busiest others:"; ps -Aro %cpu=,comm= | grep -v pl-busy | head -6
+            plctl off >/dev/null; sleep 4; after=$(over)
+            echo "SUM $1 $FROM: test programs, all | free $free | limited $held | after off $after"
+            awk -v a=${free% *} -v b=${held% *} 'BEGIN{exit !(b < 0.75*a)}' && ok "$1: the limit slows the test programs" || fail "$1: the limit did not hold"
+            awk -v a=${free% *} -v b=${after% *} 'BEGIN{exit !(b > 0.85*a)}' && ok "$1: full speed again after off" || fail "$1: still slowed after off"
+            ps -o state= -p "$(IFS=,; echo "${y[*]}")" | grep -q T && fail "$1: a test program is still paused" || ok "$1: no test program is paused"
+            kill "${y[@]}"; wait "${y[@]}" 2>/dev/null; }
+          limit 2.6.0
           if [ "$FROM" != nothing ]; then
-            echo "=== back to $FROM"; put old.dmg; xattr -dr $Q "$A"; helper "back to $FROM"; [ "v$(version)" = "$FROM" ] && ok "old version is back" || fail "going back"; app "back to $FROM"
+            echo "=== back to $FROM"; put old.dmg; xattr -dr $Q "$A"; helper "back to $FROM"; [ "v$(version)" = "$FROM" ] && ok "old version is back" || fail "going back"; app "back to $FROM"; limit "$FROM"
           fi
           echo "=== remove"; sudo /bin/bash "$A/Contents/Resources/uninstall.sh"; sudo launchctl print system/$L >/dev/null 2>&1 && fail "helper still loaded" || ok "helper removed"
           exit $bad
