@@ -158,7 +158,13 @@ private extension View {
         }
         func ratio(_ a: UInt32, _ b: UInt32) -> Double { let x = light(a), y = light(b); return (max(x, y) + 0.05) / (min(x, y) + 0.05) }
         func over(_ top: UInt32, _ share: Double, _ ground: UInt32) -> UInt32 {
-            [16, 8, 0].reduce(0) { $0 | UInt32((Double(top >> $1 & 0xff) * share + Double(ground >> $1 & 0xff) * (1 - share)).rounded()) << $1 }
+            var out: UInt32 = 0
+            for shift: UInt32 in [16, 8, 0] {
+                let a = Double((top >> shift) & 0xff), b = Double((ground >> shift) & 0xff)
+                let mixed: Double = a * share + b * (1 - share)
+                out |= UInt32(mixed.rounded()) << shift
+            }
+            return out
         }
         for (name, p) in FanInk.pairs {
             #expect(ratio(p.light, over(p.light, 0.05, 0xececec)) >= 4.5, "\(name) on light")
