@@ -26,7 +26,7 @@ jobs:
       - run: ioreg -r -c AGXAccelerator -d 1 | head -3; sysctl -n machdep.cpu.brand_string hw.ncpu; swift build --build-tests 2>&1 | tail -3; swift run --skip-build plctl chip 2>&1 | head -20 || true
       - env: { ARGS: "${{ matrix.args }}" }
         run: |
-          home=$(mktemp -d); set -f
+          home=$(mktemp -d); set -f; set +e
           CFFIXED_USER_HOME="$home" PERFLIMITER_SNAPSHOT_DIR="$home/p" PERFLIMITER_SNAPSHOT_ISOLATED=1 swift test --skip-build $ARGS > log.txt 2>&1; c=$?
           sed -E 's/\x1b\[[0-9;]*m//g' log.txt | grep -E "✘|✔ Test run|error:|atal|rash" | cut -c1-600; echo "== exit $c, last lines"; tail -12 log.txt | cut -c1-400
           sleep 5; ls ~/Library/Logs/DiagnosticReports /Library/Logs/DiagnosticReports 2>/dev/null
