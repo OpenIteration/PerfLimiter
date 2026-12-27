@@ -49,7 +49,7 @@ do { file = try WalletVerifier.loadFile(root) } catch {
     print("  FAIL  cannot read wallets.json: \(error)"); exit(1)
 }
 check(Set(file.wallets.map(\.id)) == Set(approved.keys), "wallet ids match the approved list")
-check(file.wallets.contains { $0.id == file.default }, "default wallet exists")
+check(file.wallets.contains { $0.id == file.default && $0.disabled == nil }, "default wallet exists and is not paused")
 for w in file.wallets {
     check(approved[w.id] == w.address, "\(w.id): address is the approved one")
     var unpaused = w; unpaused.disabled = nil

@@ -75,6 +75,11 @@ public struct AppHistory: Sendable, Equatable {
         return time > 0 ? (sum / time, time) : nil
     }
     public var peakBytes: Double? { points.compactMap(\.bytes).max() }
+    /// For the small graph in a list row: CPU use in cores since the last hole, oldest first.
+    public var recentCores: [Double] {
+        guard let last = points.last, last.cores != nil else { return [] }
+        return lines(\.cores).last?.map(\.v) ?? []
+    }
 }
 
 // MARK: the editor
@@ -144,13 +149,13 @@ public enum AppText {
     }
     public static func budget(_ cores: Double, _ u: CPUUnit, _ n: Int) -> String {
         let v = CPUBudget.fromCores(cores, u, n)
-        switch u { case .cores: return v == 1 ? "1 core" : number(v, digits: 2) + " cores"; case .percent: return number(v, digits: 0) + "% CPU"; case .share: return number(v, digits: v < 1 ? 2 : 1) + "% of this Mac" }
+        switch u { case .cores: return v == 1 ? "1 core" : number(v, digits: 2) + " cores"; case .percent: return number(v, digits: 0) + " % CPU"; case .share: return number(v, digits: v < 1 ? 2 : 1) + " % of this Mac" }
     }
-    /// "1.5 core budget", "Budget of 9.4% of this Mac"
+    /// "1.5 core budget", "Budget of 9.4 % of this Mac"
     public static func budgetName(_ cores: Double, _ u: CPUUnit, _ n: Int) -> String { u == .cores ? number(cores, digits: 2) + " core budget" : "Budget of " + budget(cores, u, n) }
-    /// "1.5 cores = 150% CPU = 9.4% of this Mac"
+    /// "1.5 cores = 150 % CPU = 9.4 % of this Mac"
     public static func allUnits(_ cores: Double, _ n: Int) -> String { CPUUnit.allCases.map { budget(cores, $0, n) }.joined(separator: " = ") }
-    public static func percent(_ cores: Double?) -> String { cores.map { String(format: "%.0f%%", $0 * 100) } ?? "–" }
+    public static func percent(_ cores: Double?) -> String { cores.map { String(format: "%.0f %%", $0 * 100) } ?? "–" }
     public static func cores(_ c: Double) -> String { String(format: "%.2f cores", c) }
     public static func megabytes(_ b: UInt64) -> String { number((Double(b) / 1e6).rounded(), digits: 0) + " MB" }
     public static func time(_ s: Double) -> String { let m = Int((s / 60).rounded(.up)); return s < 60 ? "\(Int(s.rounded(.up))) s" : m < 90 ? "\(m) min" : "\(m / 60) h \(m % 60) min" }
@@ -162,5 +167,29 @@ public enum AppText {
         let p = [r > 0 ? count(r, "renderer", "renderers") : nil, g > 0 ? count(g, "GPU helper", "GPU helpers") : nil, h > 0 ? count(h, "helper", "helpers") : nil].compactMap { $0 }
         guard let last = p.last else { return "Main app only" }
         return "Main app" + (p.count > 1 ? ", " + p.dropLast().joined(separator: ", ") : "") + " and " + last
+    }
+}
+
+/// How much is known about one app, in one of four words.
+public enum AppReadingState: String, Sendable, CaseIterable {
+    case measured = "Measured"
+    case partial = "Partial"
+    case unavailable = "Unavailable"
+    /// A CPU budget is set and the app uses less than it, so nothing is being slowed.
+    case waitingForActivity = "Waiting for activity"
+
+    public static func of(_ item: AppListItem, belowLimit: Bool) -> AppReadingState {
+        if item.cores == nil { return .unavailable }
+        if item.partial { return .partial }
+        return belowLimit ? .waitingForActivity : .measured
+    }
+
+    public func detail(_ item: AppListItem) -> String {
+        switch self {
+        case .measured: return "All \(item.members) of this app's processes are read."
+        case .partial: return "\(item.measured) of \(item.members) processes measured, so the figures are at least this much."
+        case .unavailable: return "No CPU reading yet."
+        case .waitingForActivity: return "Using less than its budget, so nothing is slowed."
+        }
     }
 }

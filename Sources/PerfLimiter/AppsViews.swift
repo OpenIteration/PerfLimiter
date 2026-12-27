@@ -2,14 +2,15 @@
 import SwiftUI
 import AppKit
 import PerfLimiterShared
+import PerfLimiterCore
 
 /// What is in force for one app, in a few words. Color is never the only sign.
 enum RuleLook {
     static func symbol(_ i: AppListItem, _ m: ManagedApp?, warned: Bool, silent: Bool = false) -> (name: String, color: Color, words: String)? {
-        if warned { return ("exclamationmark.triangle.fill", .orange, "above its memory alert") }
-        if m?.isFailing == true || silent && i.budget { return ("exclamationmark.circle", .orange, "CPU budget not working right now") }
-        if m?.note != nil { return ("exclamationmark.circle", .orange, m?.rule == nil ? (m?.last == nil ? "budget not set" : "budget ended") : "CPU budget, last change not applied") }
-        if i.budget { return (i.alert ? "gauge.with.dots.needle.33percent" : "gauge.with.dots.needle.33percent", Palette.limited, i.alert ? "CPU budget and memory alert" : "CPU budget") }
+        if warned { return ("exclamationmark.triangle.fill", Ink.warning, "above its memory alert") }
+        if m?.isFailing == true || silent && i.budget { return ("exclamationmark.circle", Ink.warning, "CPU budget not working right now") }
+        if m?.note != nil { return ("exclamationmark.circle", Ink.warning, m?.rule == nil ? (m?.last == nil ? "budget not set" : "budget ended") : "CPU budget, last change not applied") }
+        if i.budget { return (i.alert ? "gauge.with.dots.needle.33percent" : "gauge.with.dots.needle.33percent", Ink.limited, i.alert ? "CPU budget and memory alert" : "CPU budget") }
         if i.alert { return ("bell.fill", .secondary, "memory alert only") }
         if i.lock != nil { return ("lock.fill", Color.secondary.opacity(0.7), "protected, shown only") }
         return nil
@@ -32,39 +33,58 @@ struct AppIcon: View {
 // MARK: - in the menu
 
 struct AppsSection: View {
+    @Environment(\.textScale) private var textScale
     @ObservedObject var apps: AppsModel
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 6) {
-                Text("Apps").font(.system(size: 12.5, weight: .semibold)).accessibilityAddTraits(.isHeader)
-                if apps.budgetCount > 0 { Text(AppText.count(apps.budgetCount, "budget", "budgets")).font(.system(size: 10.5, weight: .medium)).foregroundStyle(Palette.limited) }
-                if apps.alertCount > 0 { Text(AppText.count(apps.alertCount, "alert", "alerts")).font(.system(size: 10.5)).foregroundStyle(.secondary) }
+                Text("Apps").scaledFont(.system(size: 12.5, weight: .semibold)).accessibilityAddTraits(.isHeader)
+                if apps.budgetCount > 0 { Text(AppText.count(apps.budgetCount, "budget", "budgets")).scaledFont(.system(size: 10.5, weight: .medium)).foregroundStyle(Ink.limited) }
+                if apps.alertCount > 0 { Text(AppText.count(apps.alertCount, "alert", "alerts")).scaledFont(.system(size: 10.5)).foregroundStyle(Ink.muted) }
                 Spacer()
-                Button { apps.openWindow() } label: { HStack(spacing: 2) { Text("All Apps"); Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold)) } }
-                    .buttonStyle(.borderless).font(.system(size: 11.5)).accessibilityLabel("Show all apps")
+                Button { apps.openWindow() } label: { HStack(spacing: 2) { Text("All Apps"); Image(systemName: "chevron.right").scaledFont(.system(size: 9, weight: .semibold)) } }
+                    .quietBubble().scaledFont(.system(size: 11.5)).accessibilityLabel("Show all apps")
             }
             ForEach(apps.warnings) { w in WarningRow(apps: apps, w: w) }
-            if apps.menuOrder.isEmpty { Text("Measuring…").font(.system(size: 11)).foregroundStyle(.secondary).frame(height: 72, alignment: .top) }
+            if !apps.menuOrder.isEmpty {
+                let answer = apps.busyAnswer(gpuUsage: apps.app.sample.gpuUsage, memoryPressure: apps.app.sample.memPressure)
+                WhatIsBusyCard(answer: answer, explain: !apps.busyExplained, understood: { apps.busyExplained = true },
+                               tryIt: { if let n = answer.tryOn, let c = answer.cores { apps.prepareBudget(for: n, cores: c) } })
+            }
+            if apps.menuOrder.isEmpty { Text("Measuring…").scaledFont(.system(size: 11)).foregroundStyle(Ink.muted).frame(height: 72, alignment: .top) }
             else {
-                HStack(spacing: 0) { Spacer(); Text("CPU").frame(width: 48, alignment: .trailing); Text("Memory").frame(width: 82, alignment: .trailing); Color.clear.frame(width: 22, height: 1) }
-                    .font(.system(size: 9.5)).foregroundStyle(.secondary).accessibilityHidden(true)
-                ForEach(apps.menuOrder, id: \.self) { id in if let i = apps.item(id) { row(i) } }
+                HStack(spacing: 0) { Spacer(); Text("CPU").frame(width: 48 * textScale, alignment: .trailing); Text("Memory").frame(width: 82 * textScale, alignment: .trailing); Color.clear.frame(width: 22, height: 1) }
+                    .scaledFont(.system(size: 9.5)).foregroundStyle(Ink.muted).accessibilityHidden(true)
+                ForEach(apps.menuOrder, id: \.self) { id in if let i = apps.item(id) { row(i); budgetLine(i) } }
             }
         }
         .onHover { apps.hovering = $0 }
+    }
+    /// Under an app with a budget: how long it still runs, and the way to end it now.
+    @ViewBuilder private func budgetLine(_ i: AppListItem) -> some View {
+        if let m = apps.managed[i.id], let rule = m.rule {
+            HStack(spacing: 6) {
+                Text(m.status.map { $0.showsAsActive ? "CPU budget, " + PanelWords.timeLeft($0.secondsLeft) : $0.state.isLive ? "CPU budget, " + PanelWords.timeLeft(0) : "CPU budget not in force" }
+                     ?? "CPU budget asked for, \(rule.seconds == nil ? "until the app quits" : "timed")")
+                    .foregroundStyle(Ink.muted)
+                Spacer(minLength: 4)
+                Button("Release now") { apps.release(i.id) }.quietBubble(resting: true).endsTheRow().accessibilityLabel("Release the budget of \(i.name) now")
+            }
+            .scaledFont(.system(size: 10)).padding(.leading, 24)
+        }
     }
     private func row(_ i: AppListItem) -> some View {
         let warned = apps.warnings.contains { $0.id == i.id }, m = apps.managed[i.id], look = RuleLook.symbol(i, m, warned: warned, silent: apps.silent)
         return Button { apps.openWindow(i.id) } label: {
             HStack(spacing: 7) {
                 AppIcon(apps: apps, item: i)
-                Text(i.name).font(.system(size: 11.5)).lineLimit(1).truncationMode(.middle)
+                Text(i.name).scaledFont(.system(size: 11.5)).lineLimit(1).truncationMode(.middle)
                 Spacer(minLength: 4)
-                Text(AppText.percent(i.cores)).frame(width: 44, alignment: .trailing)
-                Text(i.footprint.map { (i.partial ? "≥ " : "") + AppText.megabytes($0) } ?? "–").frame(width: 82, alignment: .trailing)
-                Image(systemName: look?.name ?? "chevron.right").font(.system(size: look == nil ? 8.5 : 10.5, weight: .semibold)).foregroundStyle(look?.color ?? Color.secondary.opacity(0.6)).frame(width: 15)
+                Text(AppText.percent(i.cores)).frame(width: 44 * textScale, alignment: .trailing)
+                Text(i.footprint.map { (i.partial ? "≥ " : "") + AppText.megabytes($0) } ?? "–").frame(width: 82 * textScale, alignment: .trailing)
+                Image(systemName: look?.name ?? "chevron.right").scaledFont(.system(size: look == nil ? 8.5 : 10.5, weight: .semibold)).foregroundStyle(look?.color ?? Color.secondary.opacity(0.6)).frame(width: 15)
             }
-            .font(.system(size: 11.5).monospacedDigit()).padding(.vertical, 2.5).contentShape(Rectangle())
+            .scaledFont(.system(size: 11.5).monospacedDigit()).padding(.vertical, 2.5).contentShape(Rectangle())
         }
         .buttonStyle(.plain).accessibilityElement(children: .ignore).accessibilityLabel(RuleLook.spoken(i, m, warned: warned, silent: apps.silent)).accessibilityHint("Opens CPU and memory settings for this app").accessibilityAddTraits(.isButton)
     }
@@ -73,14 +93,18 @@ struct AppsSection: View {
 private struct WarningRow: View {
     let apps: AppsModel; let w: MemoryWarning
     var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
-            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange).font(.system(size: 10.5))
-            Text("\(w.name) is above \(AppText.megabytes(w.limit)).").font(.system(size: 11)).fixedSize(horizontal: false, vertical: true)
+            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Ink.warning).scaledFont(.system(size: 10.5))
+            Text("\(w.name) is above \(AppText.megabytes(w.limit)).").scaledFont(.system(size: 11)).fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 2)
             Button("View") { apps.openWindow(w.id) }.accessibilityLabel("View \(w.name)")
             Button("Snooze") { apps.snooze(w.id) }.help("No memory alert for this app for 30 minutes.")
+            Button { ActivityMonitor.open() } label: { Image(systemName: "waveform.path.ecg.rectangle") }.accessibilityLabel("Open Activity Monitor").help("Open Activity Monitor")
         }
-        .buttonStyle(.borderless).font(.system(size: 11)).padding(7).background(RoundedRectangle(cornerRadius: 7).fill(Color.orange.opacity(0.12)))
+        if let item = apps.item(w.id) { QuickBudgetRow(apps: apps, item: item) }     // asks first, and says what it cannot do
+        }
+        .quietBubble().scaledFont(.system(size: 11)).padding(7).background(RoundedRectangle(cornerRadius: 7).fill(Color.orange.opacity(0.12)))
     }
 }
 
@@ -88,16 +112,17 @@ private struct WarningRow: View {
 struct AppsAwareHeader: View {
     @ObservedObject var apps: AppsModel
     let line: String, limiting: Bool, overclock: Bool, macLimited: Bool
+    var unknown = false, pending = false
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text("PerfLimiter").font(.system(size: 14, weight: .semibold))
-            Text(line == "Managed by macOS" ? apps.summary(macLimited: macLimited) ?? line : line + (apps.budgetCount > 0 ? " · " + AppText.count(apps.budgetCount, "app budget", "app budgets") : "")).font(.system(size: 10.5)).foregroundStyle(.secondary).lineLimit(2)
+            Text("PerfLimiter").scaledFont(.system(size: 14, weight: .semibold))
+            Text(line == "Managed by macOS" ? apps.summary(macLimited: macLimited) ?? line : line + (apps.budgetCount > 0 ? " · " + AppText.count(apps.budgetCount, "app budget", "app budgets") : "")).scaledFont(.system(size: 10.5)).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
         }
         Spacer()
-        if !limiting, !overclock, apps.budgetCount > 0 {
-            HStack(spacing: 5) { Circle().fill(Palette.limited).frame(width: 7, height: 7); Text(AppText.count(apps.budgetCount, "app", "apps")).font(.system(size: 10.5, weight: .semibold)) }
-                .padding(.horizontal, 8).padding(.vertical, 3).background(Capsule().fill(Palette.limited.opacity(0.15))).accessibilityElement(children: .ignore).accessibilityLabel(AppText.count(apps.budgetCount, "app has a CPU budget", "apps have a CPU budget"))
-        } else { StatusPill(limiting: limiting, overclock: overclock) }
+        if !limiting, !overclock, !unknown, !pending, apps.budgetCount > 0 {
+            HStack(spacing: 5) { Circle().fill(Ink.limited).frame(width: 7, height: 7); Text(AppText.count(apps.budgetCount, "app", "apps")).scaledFont(.system(size: 10.5, weight: .semibold)) }
+                .padding(.horizontal, 8).padding(.vertical, 3).background(Capsule().fill(Palette.limited.opacity(0.15)).rimmed(Capsule())).accessibilityElement(children: .ignore).accessibilityLabel(AppText.count(apps.budgetCount, "app has a CPU budget", "apps have a CPU budget"))
+        } else { StatusPill(limiting: limiting, overclock: overclock, unknown: unknown, pending: pending) }
     }
 }
 
@@ -108,14 +133,17 @@ struct AppsWindow: View {
     @FocusState private var searching: Bool
     var body: some View {
         Group { if apps.windowVisible || apps.example { content } else { Color.clear } }
+            .appAccessibility(apps.app.textSize, shown: apps.windowVisible || apps.example)
             .frame(minWidth: 400, minHeight: 420)
             .background(WindowVisibilityReader { v in if apps.windowVisible != v { apps.windowVisible = v } })
     }
     private var content: some View {
         GeometryReader { g in
             let wide = g.size.width >= 720
+            // Larger text needs a wider list; the other side keeps at least 330 points.
+            let width = wide ? max(min(370 * apps.app.textSize.scale, g.size.width - 330), g.size.width * 0.52) : g.size.width
             HStack(spacing: 0) {
-                if wide || apps.selectedItem == nil { list.frame(width: wide ? max(370, g.size.width * 0.47) : g.size.width) }
+                if wide || apps.selectedItem == nil { list(gpuFits: gpuFits(width)).frame(width: width) }
                 if wide { Divider() }
                 if wide || apps.selectedItem != nil {
                     Group { if let i = apps.selectedItem { AppInspector(apps: apps, item: i, back: !wide).id(i.id) } else { nothing } }.frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -125,18 +153,25 @@ struct AppsWindow: View {
     }
     private var nothing: some View {
         VStack(spacing: 8) {
-            Image(systemName: "gauge.with.dots.needle.33percent").font(.system(size: 28)).foregroundStyle(.secondary)
-            Text("Choose an app").font(.headline)
-            Text("Give it a CPU budget, or get a warning when its memory use rises. Everything else keeps running as it is.").font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: 280)
+            Image(systemName: "gauge.with.dots.needle.33percent").scaledFont(.system(size: 28)).foregroundStyle(.secondary)
+            Text("Choose an app").scaledFont(.headline)
+            Text("Give it a CPU budget, or get a warning when its memory use rises. Everything else keeps running as it is.").scaledFont(.callout).foregroundStyle(Ink.muted).multilineTextAlignment(.center).frame(maxWidth: 280)
         }.padding()
     }
 
     private static let filters: [(AppFilter, String)] = [(.running, "Running"), (.managed, "Managed"), (.alerts, "Alerts"), (.saved, "Saved"), (.background, "Background")]
-    private var list: some View {
-        VStack(spacing: 0) {
+    /// With larger text, leave the GPU column out before the names are cut to nothing. The number is
+    /// still in the app's own page and in what VoiceOver reads.
+    private func gpuFits(_ width: CGFloat) -> Bool {
+        let s = apps.app.textSize.scale
+        return s == 1 || width - (56 + 88 + 66) * s - 56 >= 120 * s
+    }
+    private func list(gpuFits: Bool) -> some View {
+        let gpu = gpuFits && gpuShown
+        return VStack(spacing: 0) {
             VStack(spacing: 8) {
                 HStack(spacing: 6) {
-                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary).font(.system(size: 11)).accessibilityHidden(true)
+                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary).scaledFont(.system(size: 11)).accessibilityHidden(true)
                     TextField("Search by name or bundle identifier", text: $apps.search).textFieldStyle(.plain).focused($searching).onExitCommand { if apps.search.isEmpty { searching = false } else { apps.search = "" } }
                     if !apps.search.isEmpty { Button { apps.search = "" } label: { Image(systemName: "xmark.circle.fill") }.buttonStyle(.borderless).accessibilityLabel("Clear search") }
                 }
@@ -145,28 +180,29 @@ struct AppsWindow: View {
             }
             .padding(10)
             .background { Button("") { searching = true }.keyboardShortcut("f").opacity(0).accessibilityHidden(true) }
-            columns
+            columns(gpu: gpu)
             Divider()
             if apps.windowOrder.isEmpty { empty } else {
                 List(selection: Binding(get: { apps.selected }, set: { apps.select($0) })) {
-                    ForEach(apps.windowOrder, id: \.self) { id in if let i = apps.item(id) { AppRowView(apps: apps, i: i, gpu: gpuShown).tag(id).listRowSeparator(.hidden) } }
+                    ForEach(apps.windowOrder, id: \.self) { id in if let i = apps.item(id) { AppRowView(apps: apps, i: i, gpu: gpu).tag(id).listRowSeparator(.hidden) } }
                 }
                 .listStyle(.inset).onHover { apps.hovering = $0 }
             }
+            SeveralBudgetsButton(apps: apps).padding(.horizontal, 10).padding(.vertical, 4)
             Divider(); footer
         }
     }
     private var gpuShown: Bool { apps.items.contains { $0.gpu != nil } }
-    private var columns: some View {
+    private func columns(gpu: Bool) -> some View {
         HStack(spacing: 0) {
-            head("Name", .name, nil, .leading); head("CPU", .cpu, 56, .trailing).help("100 % means one fully busy core.")
-            head("Memory", .memory, 88, .trailing); if gpuShown { head("GPU ms/s", .gpu, 66, .trailing).help("Estimated GPU time, in milliseconds per second, from the graphics driver.") }
+            head("Name", .name, nil, .leading); head("CPU", .cpu, 56 * apps.app.textSize.scale, .trailing).help("100 % means one fully busy core.")
+            head("Memory", .memory, 88 * apps.app.textSize.scale, .trailing); if gpu { head("GPU ms/s", .gpu, 66 * apps.app.textSize.scale, .trailing).help("Estimated GPU time, in milliseconds per second, from the GPU driver.") }
             Color.clear.frame(width: 24, height: 1)
-        }.font(.system(size: 10.5, weight: .medium)).padding(.horizontal, 16).padding(.bottom, 5)
+        }.scaledFont(.system(size: 10.5, weight: .medium)).padding(.horizontal, 16).padding(.bottom, 5)
     }
     @ViewBuilder private func head(_ t: String, _ s: AppSort, _ w: CGFloat?, _ a: Alignment) -> some View {
-        let b = Button { apps.sort = s } label: { HStack(spacing: 2) { Text(t); if apps.sort == s { Image(systemName: s == .name ? "chevron.up" : "chevron.down").font(.system(size: 7, weight: .bold)) } }.frame(maxWidth: w == nil ? .infinity : nil, alignment: a).contentShape(Rectangle()) }
-            .buttonStyle(.plain).foregroundStyle(apps.sort == s ? .primary : .secondary).accessibilityLabel("Sort by \(t)").accessibilityAddTraits(apps.sort == s ? .isSelected : [])
+        let b = Button { apps.sort = s } label: { HStack(spacing: 2) { Text(t); if apps.sort == s { Image(systemName: s == .name ? "chevron.up" : "chevron.down").scaledFont(.system(size: 7, weight: .bold)) } }.frame(maxWidth: w == nil ? .infinity : nil, alignment: a).contentShape(Rectangle()) }
+            .buttonStyle(.plain).foregroundStyle(apps.sort == s ? Color.primary : Ink.muted).accessibilityLabel("Sort by \(t)").accessibilityAddTraits(apps.sort == s ? .isSelected : [])
         if let w { b.frame(width: w, alignment: a) } else { b }
     }
     private var empty: some View {
@@ -174,30 +210,43 @@ struct AppsWindow: View {
             Spacer()
             if !apps.search.isEmpty { Text("No app matches “\(apps.search)”.") } else {
                 switch apps.filter {
-                case .managed: Text("No app has a CPU budget."); Text("Choose a running app to set one.").foregroundStyle(.secondary)
+                case .managed: Text("No app has a CPU budget."); Text("Choose a running app to set one.").foregroundStyle(Ink.muted)
                 case .alerts: Text("No memory alerts are on.")
                 case .saved: Text(apps.saved.isEmpty ? "Nothing is saved yet." : "No app with a saved setting is running.")
-                default: Text("Measuring…").foregroundStyle(.secondary)
+                default: Text("Measuring…").foregroundStyle(Ink.muted)
                 }
             }
             Spacer()
-        }.font(.callout).frame(maxWidth: .infinity)
+        }.scaledFont(.callout).frame(maxWidth: .infinity)
     }
     private var footer: some View {
         VStack(alignment: .leading, spacing: 6) {
             if apps.filter == .saved, !apps.saved.isEmpty { SavedList(apps: apps) }
-            Text(apps.budgetCount > 0 ? apps.summary(macLimited: apps.app.config.enabled) ?? "" : AppText.count(apps.windowOrder.count, "app", "apps")).foregroundStyle(.secondary)
+            Text(apps.budgetCount > 0 ? apps.summary(macLimited: apps.app.config.enabled) ?? "" : AppText.count(apps.windowOrder.count, "app", "apps")).foregroundStyle(Ink.muted)
             if apps.alertCount + apps.budgetCount > 0 {
                 HStack(spacing: 8) {
                     if apps.budgetCount > 0 { Button("Release all app budgets") { apps.releaseAllBudgets() }.help("Ends every app budget now. Alerts and all other settings stay.") }
                     if apps.alertCount > 0 { Button("Turn off all alerts") { apps.turnOffAllAlerts() } }
                 }
             }
-        }.controlSize(.small).font(.system(size: 11)).padding(10).frame(maxWidth: .infinity, alignment: .leading)
+        }.controlSize(.small).scaledFont(.system(size: 11)).padding(10).frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// What is in force for the app of a row. On the chosen row it is as light as the name: the colours are made for the window's
+/// ground, and on the accent colour they reach 1.1:1.
+struct RuleSign: View {
+    @Environment(\.backgroundProminence) private var prominence
+    let name: String?, color: Color
+    var body: some View {
+        Image(systemName: name ?? "circle").scaledFont(.system(size: 11))
+            .foregroundStyle(prominence == .increased && name != nil ? AnyShapeStyle(.primary) : AnyShapeStyle(color))
     }
 }
 
 private struct AppRowView: View {
+    @Environment(\.backgroundProminence) private var prominence      // on the chosen row, macOS makes .secondary light
+    @Environment(\.textScale) private var textScale
     let apps: AppsModel; let i: AppListItem; let gpu: Bool
     var body: some View {
         let warned = apps.warnings.contains { $0.id == i.id }, m = apps.managed[i.id], look = RuleLook.symbol(i, m, warned: warned, silent: apps.silent)
@@ -205,19 +254,20 @@ private struct AppRowView: View {
             HStack(spacing: 8) {
                 AppIcon(apps: apps, item: i, size: 20)
                 Text(i.name).lineLimit(1).truncationMode(.middle)
-                if i.pinned { Image(systemName: "pin.fill").font(.system(size: 8)).foregroundStyle(.secondary) }
+                if i.pinned { Image(systemName: "pin.fill").scaledFont(.system(size: 8)).foregroundStyle(.secondary) }
                 Spacer(minLength: 4)
+                if textScale <= 1 { CPUSpark(values: apps.history[i.id]?.recentCores ?? []) }
             }
-            Text(AppText.percent(i.cores)).frame(width: 52, alignment: .trailing)
-            Text(i.footprint.map { (i.partial ? "≥ " : "") + AppText.megabytes($0) } ?? "–").frame(width: 88, alignment: .trailing)
-            if gpu { Text(i.gpu.map { String(format: "%.0f", $0) } ?? "–").frame(width: 66, alignment: .trailing).foregroundStyle(.secondary) }
-            Image(systemName: look?.name ?? "circle").font(.system(size: 11)).foregroundStyle(look?.color ?? .clear).frame(width: 24, alignment: .trailing).help(look?.words ?? "")
+            Text(AppText.percent(i.cores)).frame(width: 52 * textScale, alignment: .trailing)
+            Text(i.footprint.map { (i.partial ? "≥ " : "") + AppText.megabytes($0) } ?? "–").frame(width: 88 * textScale, alignment: .trailing)
+            if gpu { Text(i.gpu.map { String.localizedStringWithFormat("%.0f", $0) } ?? "–").frame(width: 66 * textScale, alignment: .trailing).foregroundStyle(prominence == .increased ? AnyShapeStyle(.secondary) : AnyShapeStyle(Ink.muted)) }
+            RuleSign(name: look?.name, color: look?.color ?? .clear).frame(width: 24, alignment: .trailing).help(look?.words ?? "")
         }
-        .font(.system(size: 12).monospacedDigit()).padding(.vertical, 2)
+        .scaledFont(.system(size: 12).monospacedDigit()).padding(.vertical, 2)
         .accessibilityElement(children: .ignore).accessibilityLabel(RuleLook.spoken(i, m, warned: warned, silent: apps.silent) + (i.gpu.map { ", GPU \(Int($0)) milliseconds per second" } ?? ""))
         .contextMenu {
             if !i.bundleID.isEmpty { Button(i.pinned ? "Unpin" : "Pin to the top") { apps.togglePin(i) } }
-            if i.budget { Button("Release this app") { apps.release(i.id) } }
+            if i.budget { Button("Release now") { apps.release(i.id) } }
         }
     }
 }
@@ -226,9 +276,9 @@ private struct SavedList: View {
     @ObservedObject var apps: AppsModel
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
-            Text("Saved settings do nothing by themselves.").foregroundStyle(.secondary)
+            Text("Saved settings do nothing by themselves.").foregroundStyle(Ink.muted)
             ForEach(apps.saved.values.sorted { $0.name < $1.name }, id: \.bundleID) { s in
-                HStack { VStack(alignment: .leading, spacing: 1) { Text(s.name).fontWeight(.medium); Text(words(s)).foregroundStyle(.secondary) }; Spacer()
+                HStack { VStack(alignment: .leading, spacing: 1) { Text(s.name).fontWeight(.medium); Text(words(s)).foregroundStyle(Ink.muted) }; Spacer()
                     Toggle("Use at launch", isOn: Binding(get: { s.automatic }, set: { apps.setAutomatic(s.bundleID, $0) })).toggleStyle(.checkbox).disabled(s.requirement == nil)
                         .help(s.requirement == nil ? "Only for apps signed by an identified developer, so the right app can be recognised." : "Applies this setting each time \(s.name) is started while PerfLimiter is running. Never after a crash or restart of PerfLimiter.")
                     Button("Remove") { apps.removeSaved(s.bundleID) }.accessibilityLabel("Remove the saved setting of \(s.name)") }
@@ -243,6 +293,7 @@ private struct SavedList: View {
 // MARK: - one app
 
 struct AppInspector: View {
+    @Environment(\.textScale) private var textScale
     @ObservedObject var apps: AppsModel
     let item: AppListItem
     var back = false
@@ -271,37 +322,47 @@ struct AppInspector: View {
             if back { Button { apps.select(nil) } label: { Label("Apps", systemImage: "chevron.left") }.buttonStyle(.borderless) }
             AppIcon(apps: apps, item: item, size: 34)
             VStack(alignment: .leading, spacing: 1) {
-                Text(item.name).font(.system(size: 16, weight: .semibold)).lineLimit(1).accessibilityAddTraits(.isHeader)
-                Text(item.partial ? "\(item.measured) of \(item.members) processes measured" : AppText.count(item.members, "process", "processes")).font(.system(size: 11)).foregroundStyle(.secondary)
+                Text(item.name).scaledFont(.system(size: 16, weight: .semibold)).lineLimit(1).accessibilityAddTraits(.isHeader)
+                HStack(spacing: 6) {
+                    Badge(text: readingState.rawValue.uppercased(), color: .gray)
+                    Text(AppText.count(item.members, "process", "processes")).scaledFont(.system(size: 11)).foregroundStyle(Ink.muted)
+                }
+                .help(readingState.detail(item))
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("\(readingState.rawValue). \(readingState.detail(item))")
             }
             Spacer()
             if !item.bundleID.isEmpty { Button { apps.togglePin(item) } label: { Image(systemName: item.pinned ? "pin.fill" : "pin") }.buttonStyle(.borderless).accessibilityLabel(item.pinned ? "Unpin" : "Pin to the top of the list") }
         }
     }
 
+    private var readingState: AppReadingState { AppReadingState.of(item, belowLimit: m?.status?.state == .waiting) }
+
     /// What was asked for, what the helper says, and what was measured: three different things.
     private var status: some View {
         let s = m?.status, mean = apps.history[item.id]?.mean(last: 10)
         return VStack(alignment: .leading, spacing: 3) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text(headline).font(.system(size: 13, weight: .medium))
+                Text(headline).scaledFont(.system(size: 13, weight: .medium))
                 if m?.sending == true { ProgressView().controlSize(.mini) }
                 Spacer()
                 if m?.note != nil, m?.last != nil { Button("Try again") { apps.retry(item.id) }.controlSize(.small).disabled(!apps.helperCanBudget || item.lock != nil) }
-                if m?.rule != nil { Button("Release this app") { apps.release(item.id) }.controlSize(.small).help("Ends the CPU budget now. The memory alert stays.") }
+                if m?.rule != nil { Button("Release now") { apps.release(item.id) }.controlSize(.small).help("Ends the CPU budget now. The memory alert stays.") }
             }
-            if let note = m?.note, m?.rule != nil { Label("The last change was not applied. " + note, systemImage: "exclamationmark.circle").font(.system(size: 12)).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true) }
+            if let note = m?.note, m?.rule != nil { Label("The last change was not applied. " + note, systemImage: "exclamationmark.circle").scaledFont(.system(size: 12)).foregroundStyle(Ink.warning).fixedSize(horizontal: false, vertical: true) }
             if let c = s?.useCores ?? mean?.cores {
                 let sec = s?.useCores != nil ? s!.useSeconds : mean!.seconds
-                Text("Using \(AppText.cores(c)) over the last \(max(1, Int(sec.rounded()))) seconds").font(.system(size: 12).monospacedDigit()).foregroundStyle(.secondary)
-            } else { Text("Measuring…").font(.system(size: 12)).foregroundStyle(.secondary) }
+                Text("Using \(AppText.cores(c)) over the last \(max(1, Int(sec.rounded()))) seconds").scaledFont(.system(size: 12).monospacedDigit()).foregroundStyle(Ink.muted)
+            } else { Text("Measuring…").scaledFont(.system(size: 12)).foregroundStyle(Ink.muted) }
             if apps.warnings.contains(where: { $0.id == item.id }) {
-                HStack { Label("Above your memory alert", systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange); Button("Snooze 30 min") { apps.snooze(item.id) }.controlSize(.small); Button("Dismiss") { apps.dismissWarning(item.id) }.controlSize(.small) }.font(.system(size: 12))
+                HStack { Label("Above your memory alert", systemImage: "exclamationmark.triangle.fill").foregroundStyle(Ink.warning); Button("Snooze 30 min") { apps.snooze(item.id) }.controlSize(.small); Button("Dismiss") { apps.dismissWarning(item.id) }.controlSize(.small) }.scaledFont(.system(size: 12))
             }
-            if let a = m?.alert { Text("Memory alert at \(AppText.megabytes(a.threshold.bytes(installed: apps.installed)))").font(.system(size: 12)).foregroundStyle(.secondary) }
-            if let e = s?.secondsLeft { Text("Ends in \(AppText.time(e))").font(.system(size: 12)).foregroundStyle(.secondary) }
-            if apps.budgetCount > 0 || m?.alert != nil { Text(apps.app.config.enabled ? "Mac limits are on." : "Mac limits are off.").font(.system(size: 12)).foregroundStyle(.secondary) }
-            if let why = item.lock { Label(why, systemImage: "lock.fill").font(.system(size: 11.5)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
+            QuickBudgetRow(apps: apps, item: item)
+            if let a = m?.alert { Text("Memory alert at \(AppText.megabytes(a.threshold.bytes(installed: apps.installed)))").scaledFont(.system(size: 12)).foregroundStyle(Ink.muted) }
+            if let e = s?.secondsLeft { Text("Ends in \(AppText.time(e))").scaledFont(.system(size: 12)).foregroundStyle(Ink.muted) }
+            if apps.budgetCount > 0 || m?.alert != nil { Text(apps.app.config.enabled ? "Mac limits are on." : "Mac limits are off.").scaledFont(.system(size: 12)).foregroundStyle(Ink.muted) }
+            if m?.alert != nil || apps.warnings.contains(where: { $0.id == item.id }) { ActivityMonitorButton().controlSize(.small) }
+            if let why = item.lock { Label(why, systemImage: "lock.fill").scaledFont(.system(size: 11.5)).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true) }
         }
     }
     private var headline: String {
@@ -333,14 +394,14 @@ struct AppInspector: View {
     // Small, typed pieces: an older compiler gives up on one large view.
     private func helperRow(_ why: String) -> some View {
         HStack {
-            Label(why, systemImage: "lock.shield").font(.system(size: 11.5)); Spacer()
+            Label(why, systemImage: "lock.shield").scaledFont(.system(size: 11.5)); Spacer()
             Button(apps.app.helperInstalled ? "Update Helper…" : "Install Helper…") { apps.app.installHelper() }.controlSize(.small).disabled(apps.app.installing)
         }
     }
     private var cpuUnit: Binding<CPUUnit> { Binding(get: { apps.draft.cpuUnit }, set: { apps.draft.setCPUUnit($0, logicalCPUs: n) }) }
     private var cpuFields: some View {
         HStack(spacing: 8) {
-            TextField("CPU budget", text: $apps.draft.cpuText).textFieldStyle(.roundedBorder).multilineTextAlignment(.trailing).frame(width: 74).monospacedDigit().focused($focus, equals: .cpu).onSubmit(applyIfPossible)
+            TextField("CPU budget", text: $apps.draft.cpuText).textFieldStyle(.roundedBorder).multilineTextAlignment(.trailing).frame(width: 74 * textScale).monospacedDigit().focused($focus, equals: .cpu).onSubmit(applyIfPossible)
             Stepper("CPU budget", value: cores, in: 0.1...Double(n), step: 0.1).labelsHidden()
             Picker("Unit", selection: cpuUnit) { Text("Core equivalents").tag(CPUUnit.cores); Text("CPU %").tag(CPUUnit.percent); Text("% of this Mac").tag(CPUUnit.share) }.labelsHidden().fixedSize()
             Spacer(minLength: 0)
@@ -361,9 +422,9 @@ struct AppInspector: View {
         return HStack(spacing: 6) { ForEach(list, id: \.self) { (c: Double) in Button(AppText.budget(c, .cores, n)) { cores.wrappedValue = c } } }.controlSize(.small)
     }
     @ViewBuilder private var cpuNotes: some View {
-        if let p = problem?.cpu { note(p, .orange) } else { note(AppText.allUnits(cores.wrappedValue, n)) }
-        note("100% CPU means one fully busy core. macOS still chooses where the work runs. This is an approximate upper limit, not a reserved core.")
-        if !UserDefaults.standard.bool(forKey: "apps.warned") || cores.wrappedValue < 0.5 { note("Tight budgets may cause stutter, long loads, dropped frames or audio interruptions.", .orange) }
+        if let p = problem?.cpu { note(p, Ink.warning) } else { note(AppText.allUnits(cores.wrappedValue, n)) }
+        note("100 % CPU means one fully busy core. macOS still chooses where the work runs. This is an approximate upper limit, not a reserved core.")
+        if !UserDefaults.standard.bool(forKey: "apps.warned") || cores.wrappedValue < 0.5 { note("Tight budgets may cause stutter, long loads, dropped frames or audio interruptions.", Ink.warning) }
     }
     private var cores: Binding<Double> {
         Binding(get: { if case .success(let b) = apps.draft.budget(logicalCPUs: n) { return b.cores(logicalCPUs: n) }; return 0.1 }, set: { apps.draft.setCores(min(max($0, 0.1), Double(n)), logicalCPUs: n) })
@@ -374,7 +435,7 @@ struct AppInspector: View {
     private var memory: some View {
         VStack(alignment: .leading, spacing: 8) {
             switchRow("Memory", "ALERT ONLY", $apps.draft.memoryOn)
-            Text(memoryNow).font(.system(size: 12).monospacedDigit()).foregroundStyle(.secondary)
+            Text(memoryNow).scaledFont(.system(size: 12).monospacedDigit()).foregroundStyle(Ink.muted)
             if apps.draft.memoryOn { memoryFields; memoryHold; memoryNotes }
             note("This warns you. macOS still manages memory.")
         }
@@ -389,23 +450,23 @@ struct AppInspector: View {
     private var memoryFields: some View {
         HStack(spacing: 8) {
             Text("Alert above")
-            TextField("Memory alert", text: $apps.draft.memoryText).textFieldStyle(.roundedBorder).multilineTextAlignment(.trailing).frame(width: 84).monospacedDigit().focused($focus, equals: .memory).onSubmit(applyIfPossible)
+            TextField("Memory alert", text: $apps.draft.memoryText).textFieldStyle(.roundedBorder).multilineTextAlignment(.trailing).frame(width: 84 * textScale).monospacedDigit().focused($focus, equals: .memory).onSubmit(applyIfPossible)
             Picker("Unit", selection: memoryUnit) { Text("MB").tag(MemoryUnit.megabytes); Text("% of installed RAM").tag(MemoryUnit.percent) }.labelsHidden().fixedSize()
             Spacer(minLength: 0)
-        }.font(.system(size: 12))
+        }.scaledFont(.system(size: 12))
     }
     private var memoryHold: some View {
         let list: [Double] = [5, 10, 30, 60]
-        return Picker("after", selection: $apps.draft.hold) { ForEach(list, id: \.self) { (t: Double) in Text("\(Int(t)) seconds above it").tag(t) } }.fixedSize().font(.system(size: 12))
+        return Picker("after", selection: $apps.draft.hold) { ForEach(list, id: \.self) { (t: Double) in Text("\(Int(t)) seconds above it").tag(t) } }.fixedSize().scaledFont(.system(size: 12))
     }
     @ViewBuilder private var memoryNotes: some View {
-        if let p = problem?.memory { note(p, .orange) } else if let words = memoryWords { note(words) }
+        if let p = problem?.memory { note(p, Ink.warning) } else if let words = memoryWords { note(words) }
         if apps.app.notificationStatus == "denied" || apps.app.notificationStatus == "off" { note("Notifications are off for PerfLimiter in System Settings. The alert still shows in the menu bar and here.") }
     }
     private var memoryWords: String? {
         guard case .success(let t) = apps.draft.threshold(installed: apps.installed) else { return nil }
         let share: String = AppText.number(t.percent(installed: apps.installed), digits: 1), size: String = AppText.megabytes(t.bytes(installed: apps.installed))
-        return "\(size) = \(share)% of the \(AppText.megabytes(apps.installed)) installed."
+        return "\(size) = \(share) % of the \(AppText.megabytes(apps.installed)) installed."
     }
 
     // MARK: GPU, time, parts
@@ -413,14 +474,18 @@ struct AppInspector: View {
     private var gpu: some View {
         VStack(alignment: .leading, spacing: 4) {
             title("GPU activity", "ESTIMATE")
-            if let g = item.gpu { Text("About \(Int(g.rounded())) ms of GPU time per second").font(.system(size: 12).monospacedDigit()); note("Read from the graphics driver. It was within about 25% of Metal’s own timing in tests, and lower when several apps filled the GPU together. It does not include the drawing macOS does to show this app’s windows.") }
-            else { Text("This Mac doesn’t report reliable GPU use for this app.").font(.system(size: 12)).foregroundStyle(.secondary) }
-            note("GPU power limits apply to the whole Mac.")
+            if let g = item.gpu { Text("About \(Int(g.rounded())) ms of GPU time per second").scaledFont(.system(size: 12).monospacedDigit()); note("Read from the GPU driver. It was within about 25 % of Metal’s own timing in tests, and lower when several apps filled the GPU together. It does not include the drawing macOS does to show this app’s windows.") }
+            else { Text("This Mac doesn’t report reliable GPU use for this app.").scaledFont(.system(size: 12)).foregroundStyle(Ink.muted) }
+            HStack(alignment: .firstTextBaseline) {
+                note("GPU power limits apply to the whole Mac.")
+                Spacer(minLength: 4)
+                Button("Open the GPU limit settings") { apps.app.openSettings(tab: "limits") }.controlSize(.small)
+            }
         }
     }
     private var duration: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Picker("Keep it for", selection: $apps.draft.seconds) { Text("Until \(item.name) quits").tag(Double?.none); Text("15 minutes").tag(Double?(900)); Text("1 hour").tag(Double?(3600)) }.fixedSize().font(.system(size: 12))
+            Picker("Keep it for", selection: $apps.draft.seconds) { Text("Until \(item.name) quits").tag(Double?.none); Text("15 minutes").tag(Double?(900)); Text("1 hour").tag(Double?(3600)) }.fixedSize().scaledFont(.system(size: 12))
             HStack(spacing: 8) {
                 if let s = apps.isSaved(item) {
                     Button("Use saved setting") { apps.loadSaved(item) }.help("Fills in the saved numbers. Nothing changes until you press Apply.")
@@ -435,12 +500,12 @@ struct AppInspector: View {
         DisclosureGroup(isExpanded: $apps.showProcesses) {
             VStack(alignment: .leading, spacing: 3) {
                 ForEach(apps.parts, id: \.id) { p in
-                    HStack(spacing: 6) { Text(p.name).lineLimit(1).truncationMode(.middle); if !p.controllable { Badge(text: "PROTECTED", color: .gray) }; Spacer(); Text(AppText.percent(p.cores)).frame(width: 50, alignment: .trailing); Text(p.bytes.map(AppText.megabytes) ?? "–").frame(width: 80, alignment: .trailing) }.accessibilityElement(children: .combine)
+                    HStack(spacing: 6) { Text(p.name).lineLimit(1).truncationMode(.middle); if !p.controllable { Badge(text: "PROTECTED", color: .gray) }; Spacer(); Text(AppText.percent(p.cores)).frame(width: 50 * textScale, alignment: .trailing); Text(p.bytes.map(AppText.megabytes) ?? "–").frame(width: 80 * textScale, alignment: .trailing) }.accessibilityElement(children: .combine)
                 }
                 if item.unresolved > 0 { note(AppText.count(item.unresolved, "process belongs", "processes belong") + " to one of several running copies and could not be assigned. It is not counted or slowed down.") }
                 note("Only programs inside this app’s own bundle count. PerfLimiter cannot see tabs, documents or content.")
-            }.font(.system(size: 11).monospacedDigit()).padding(.top, 5)
-        } label: { Text(members).font(.system(size: 12)) }
+            }.scaledFont(.system(size: 11).monospacedDigit()).padding(.top, 5)
+        } label: { Text(members).scaledFont(.system(size: 12)) }
     }
     private var members: String { apps.parts.isEmpty ? "Processes" : AppText.members(apps.parts.dropFirst().map(\.name)) }
 
@@ -466,6 +531,7 @@ struct AppInspector: View {
         if let b = c.budget {
             let no = apps.parts.filter { !$0.controllable }.count
             s.append("CPU: at most about \(AppText.budget(b.cores(logicalCPUs: n), b.unit, n)) for \(members.prefix(1).lowercased() + members.dropFirst()) together" + (no > 0 ? "; \(no) protected and never paused" : "") + ".")
+            s.append(BudgetEnd.preview(app: item.name, endsAt: apps.draft.seconds.map { Date().addingTimeInterval($0).formatted(date: .omitted, time: .shortened) }))
         } else if m?.rule != nil { s.append("CPU: the budget ends.") }
         if let a = c.alert { s.append("Memory: a warning above \(AppText.megabytes(a.threshold.bytes(installed: apps.installed))).") } else if m?.alert != nil { s.append("Memory: the alert is turned off.") }
         return s.isEmpty ? "Nothing would change." : s.joined(separator: " ")
@@ -474,8 +540,8 @@ struct AppInspector: View {
     private func switchRow(_ t: String, _ badge: String, _ on: Binding<Bool>) -> some View {
         HStack { title(t, badge).accessibilityHidden(true); Spacer(); Toggle(badge == "BUDGET" ? "CPU budget" : "Memory alert", isOn: on).labelsHidden().toggleStyle(.switch).controlSize(.small).tint(Palette.limited) }
     }
-    private func title(_ t: String, _ badge: String) -> some View { HStack(spacing: 6) { Text(t).font(.system(size: 13, weight: .semibold)); Badge(text: badge, color: .gray) } }
-    private func note(_ t: String, _ c: Color = .secondary) -> some View { Text(t).font(.system(size: 11)).foregroundStyle(c).fixedSize(horizontal: false, vertical: true) }
+    private func title(_ t: String, _ badge: String) -> some View { HStack(spacing: 6) { Text(t).scaledFont(.system(size: 13, weight: .semibold)); Badge(text: badge, color: .gray) } }
+    private func note(_ t: String, _ c: Color = Ink.muted) -> some View { Text(t).scaledFont(.system(size: 11)).foregroundStyle(c).fixedSize(horizontal: false, vertical: true) }
 }
 
 // MARK: - the last 60 seconds
@@ -496,22 +562,22 @@ struct AppCharts: View {
         let h = apps.history[item.id] ?? AppHistory(), m = apps.managed[item.id]
         let target = m?.rule?.budget.cores(logicalCPUs: apps.logicalCPUs), limit = m?.alert.map { Double($0.threshold.bytes(installed: apps.installed)) }
         VStack(spacing: 6) {
-            chart("CPU", h.lines(\.cores), Palette.cpu, target, h.points.compactMap(\.cores).max(), 0.5, { String(format: $0 < 10 ? "%.1f cores" : "%.0f cores", $0) }, target.map { AppText.budget($0, .cores, apps.logicalCPUs) })
+            chart("CPU", h.lines(\.cores), Palette.cpu, target, h.points.compactMap(\.cores).max(), 0.5, { String.localizedStringWithFormat($0 < 10 ? "%.1f cores" : "%.0f cores", $0) }, target.map { AppText.budget($0, .cores, apps.logicalCPUs) })
             chart("Memory", h.lines(\.bytes), Palette.ane, limit, h.points.compactMap(\.bytes).max(), 1e8, { AppText.megabytes(UInt64($0)) }, limit.map { "alert " + AppText.megabytes(UInt64($0)) })
-            HStack { Text("60 s ago"); Spacer(); Text("now") }.font(.system(size: 9.5)).foregroundStyle(.secondary).accessibilityHidden(true)
+            HStack { Text("60 s ago"); Spacer(); Text("now") }.scaledFont(.system(size: 9.5)).foregroundStyle(Ink.muted).accessibilityHidden(true)
         }
     }
     private func chart(_ name: String, _ lines: [[(t: Double, v: Double)]], _ color: Color, _ target: Double?, _ peak: Double?, _ least: Double, _ words: @escaping (Double) -> String, _ label: String?) -> some View {
         let top = max(peak ?? 0, target ?? 0, least) * 1.15, last = lines.last?.last?.v
         let change = apps.ruleChangedAt[item.id].map { 1 - (apps.now - $0) / AppHistory.span }
         return VStack(alignment: .leading, spacing: 2) {
-            HStack { Text(name).fontWeight(.medium); Spacer(); if let label { HStack(spacing: 4) { Rule(at: 0.5, vertical: false).stroke(Palette.limited, style: StrokeStyle(lineWidth: 1.5, dash: [4, 3])).frame(width: 16, height: 6); Text(label) } }; Text("top \(words(top))").foregroundStyle(.secondary) }.font(.system(size: 10).monospacedDigit())
+            HStack { Text(name).fontWeight(.medium); Spacer(); if let label { HStack(spacing: 4) { Rule(at: 0.5, vertical: false).stroke(Palette.limited, style: StrokeStyle(lineWidth: 1.5, dash: [4, 3])).frame(width: 16, height: 6); Text(label) } }; Text("top \(words(top))").foregroundStyle(Ink.muted) }.scaledFont(.system(size: 10).monospacedDigit())
             ZStack(alignment: .topLeading) {
                 RoundedRectangle(cornerRadius: 5).fill(.quaternary.opacity(0.35))
-                if let c = change, c > 0, c < 1 { Rule(at: c, vertical: true).stroke(Color.secondary.opacity(0.5), lineWidth: 1); GeometryReader { g in if c > 0.16, name == "CPU" { Text("before").font(.system(size: 9)).foregroundStyle(.secondary).position(x: g.size.width * c - 20, y: g.size.height - 8) } } }
+                if let c = change, c > 0, c < 1 { Rule(at: c, vertical: true).stroke(Color.secondary.opacity(0.5), lineWidth: 1); GeometryReader { g in if c > 0.16, name == "CPU" { Text("before").scaledFont(.system(size: 9)).foregroundStyle(Ink.muted).position(x: g.size.width * c - 20, y: g.size.height - 8) } } }
                 if let target { Rule(at: target / top, vertical: false).stroke(Palette.limited, style: StrokeStyle(lineWidth: 1.5, dash: [4, 3])) }
                 TraceShape(lines: lines, end: apps.now, top: top).stroke(color, style: StrokeStyle(lineWidth: 1.6, lineCap: .round, lineJoin: .round))
-                if lines.isEmpty { Text("Measuring…").font(.system(size: 10)).foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity) }
+                if lines.isEmpty { Text("Measuring…").scaledFont(.system(size: 10)).foregroundStyle(Ink.muted).frame(maxWidth: .infinity, maxHeight: .infinity) }
             }.frame(height: 58).clipShape(RoundedRectangle(cornerRadius: 5))
         }
         .accessibilityElement(children: .ignore).accessibilityLabel("\(name) in the last minute").accessibilityValue((last.map { "now " + words($0) } ?? "measuring") + (label.map { ", line at \($0)" } ?? ""))

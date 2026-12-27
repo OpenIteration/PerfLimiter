@@ -71,10 +71,11 @@ extension Engine {
             let result = book.submit(r, from: o, consoleUID: consoleUser(), logicalCPUs: ProcessInfo.processInfo.activeProcessorCount, now: Self.uptime())
             if case .failure(let why) = result { gate.refused(r); pushAppsLocked(); var s = appsStatusLocked(for: o); s.problem = Self.text(why); return s }
             let known = appJobs; appJobs = [:]; if let x = r.excluded { appExcluded = x }
-            let never = Set(appExcluded)
+            let never = Set(appExcluded), entries = NeverSlow.entries(appExcluded), bundles = BundleNames()
+            func listed(_ pid: Int32) -> Bool { let path = ProcessTable.path(pid); return NeverSlow.lists(name: "", path: path, entries: entries, shownNames: bundles.of) }
             for l in book.live {
                 let cores = l.rule.budget.cores(logicalCPUs: ProcessInfo.processInfo.activeProcessorCount)
-                if var k = known[l.rule.id], k.main == l.rule.target.main, !never.contains((ProcessTable.path(k.main.pid) as NSString).lastPathComponent) { k.cap = cores; appJobs[l.rule.id] = k; continue }
+                if var k = known[l.rule.id], k.main == l.rule.target.main, !listed(k.main.pid) { k.cap = cores; appJobs[l.rule.id] = k; continue }
                 switch Self.resolve(l.rule.target, uid: o.uid, excluded: never) {
                 case .success(let (main, path)): appJobs[l.rule.id] = ProcessLimiter.App(id: l.rule.id, main: main, uid: o.uid, bundlePath: path, cap: cores)
                 case .failure(let e): book.end(l.rule.id, e.state, e.note)

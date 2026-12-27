@@ -16,15 +16,30 @@ struct OptimizeTarget: Equatable {
     var gpuLevel: Int?
     var lowPower = false
     var brightness: Double?
+
+    /// The levels asked for now are still the ones this target set.
+    func isSet(in c: LimitConfig) -> Bool {
+        !c.linked && c.cpuLevel == 100 && c.gpuLevel == LimitConfig.clampLevel(gpuLevel ?? 100) && c.lowPowerModeAtOrBelow == (lowPower ? 100 : nil)
+    }
 }
 
 extension AppModel {
-    private static let snapshotKey = "manualSlidersBeforeOptimize"
-
     // MARK: battery
 
-    func refreshBattery() {
-        var b = BatteryReader.read()
+    /// Reads the battery off the main thread. `then` runs afterwards, also when no new reading came.
+    func refreshBattery(then: (() -> Void)? = nil) {
+        if HelperClient.pictures { apply(reading: BatteryReader.read()); then?(); return }
+        let started = batteryProbe.run({ BatteryReader.read() }) { [weak self] r in
+            MainActor.assumeIsolated {
+                if case .value(let b) = r { self?.apply(reading: b) }
+                then?()
+            }
+        }
+        if !started { then?() }
+    }
+
+    private func apply(reading: BatteryReading) {
+        var b = reading
         // macOS's own verdict: asked rarely (one short Apple tool), off the main thread.
         if b.facts.hasBattery, Date().timeIntervalSince(officialHealthAt) > 6 * 3600 {
             officialHealthAt = Date()
@@ -43,7 +58,9 @@ extension AppModel {
             b.facts.condition = h.condition
             if let c = h.maxCapacityPercent { b.facts.maxCapacityPercent = c; b.capacitySource = "macOS System Information" }
         }
+        let wasOnAC = battery.onAC
         battery = b
+        if b.onAC != wasOnAC { followPowerSource() }
         batteryChanged()
     }
 
@@ -56,36 +73,128 @@ extension AppModel {
         }
     }
 
+    // MARK: saved choices
+
+    func loadOptimizeSettings() {
+        let loaded = optimizeStore.load()
+        optimizeSettings = loaded.settings; optimizeProblem = loaded.problem
+        // 2.5.0 and earlier keep the ticked controls in the preferences, and only those. This version writes
+        // them there as well, so where the two differ an earlier version was the last to change them.
+        if loaded.problem == nil, let ticks = OptimizeTicks.read(.standard) { optimizeSettings.allowed = ticks }
+    }
+
+    /// Every change goes through here: kept in order, and saved at once.
+    func changeOptimizeSettings(_ change: (inout OptimizeSettings) -> Void) {
+        var s = optimizeSettings
+        change(&s)
+        s.thresholds = s.thresholds.validated()
+        guard s != optimizeSettings else { return }
+        optimizeSettings = s
+        saveOptimizeSettings()
+        if optimizeOn { optimizeTick(force: true) }
+    }
+    private func saveOptimizeSettings() {
+        if HelperClient.readOnly || settingsRemoved { return }
+        OptimizeTicks.write(optimizeSettings.allowed, .standard)
+        do { try optimizeStore.save(optimizeSettings); optimizeProblem = nil }
+        catch { optimizeProblem = "Could not save the Optimize settings: \(error.localizedDescription)" }
+    }
+
+    /// The three-way choice. "Disabled" is saved before anything is given back, so a restore that
+    /// is interrupted can never be followed by Optimize starting again.
+    func setOptimizeActivation(_ a: OptimizeActivation) {
+        switch a {
+        case .on: if !config.enabled { startOptimize() }        // manual limits are turned off first
+        case .preview, .disabled:
+            optimizeSettings.activation = a
+            saveOptimizeSettings()
+            if optimizeOn { setEnabled(false) }
+        }
+    }
+
+    func undoOptimizeDecision() {
+        guard optimizeOn else { return }
+        policyState.undo()
+        note("You took back what Optimize had changed. It stays back until the battery level or power source moves to another band.")
+        optimizeTick(force: true)
+    }
+
+    /// The wall-clock time the current changes end by themselves.
+    var optimizeEnds: Date? {
+        optimizeDecision?.expiresAt.map { Date().addingTimeInterval($0 - ProcessInfo.processInfo.systemUptime) }
+    }
+
+    // MARK: resume after a restart
+
+    private static let resumeMark = "optimize.resumeMark"
+    /// As the app quits.
+    func rememberOptimizeForRestart() {
+        if HelperClient.readOnly || settingsRemoved { return }
+        if OptimizeResume.remember(poweringOff: powerOff.holds(ProcessInfo.processInfo.systemUptime), optimizeOn: optimizeOn, optedIn: resumeOptimizeAfterRestart) {
+            UserDefaults.standard.set(true, forKey: Self.resumeMark)
+        }
+    }
+    /// Once, after the helper has first answered. The mark is used up either way.
+    func resumeOptimizeIfDue() {
+        if HelperClient.readOnly { return }
+        let remembered = UserDefaults.standard.bool(forKey: Self.resumeMark)
+        UserDefaults.standard.removeObject(forKey: Self.resumeMark)
+        guard OptimizeResume.resume(remembered: remembered, optedIn: resumeOptimizeAfterRestart, disabled: optimizeSettings.activation == .disabled,
+                                    helperReady: helperAccess == .ready,
+                                    restorePending: !(helperStatus?.restorePending ?? []).isEmpty || userFields.contains { $0.state == .restorePending },
+                                    manualLimitsOn: config.enabled && config.automatic != true) else { return }
+        note("Resuming Optimize after the restart, as you chose.")
+        startOptimize()
+    }
+
     // MARK: preview
 
+    /// What else was true at this moment. Read without any permission; nothing typed is seen.
+    var policyContext: PolicyContext {
+        PolicyContext(cpuLoad: sample.cpuUsage, memoryPressure: sample.memPressure,
+                      idleSeconds: CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!),
+                      displayAsleep: CGDisplayIsAsleep(CGMainDisplayID()) != 0, excludedApps: config.excludedApps.count)
+    }
+
     private func input(allowed: Set<OptimizeControl>) -> PolicyInput {
-        PolicyInput(time: ProcessInfo.processInfo.systemUptime, batteryPercent: battery.facts.hasBattery ? battery.facts.chargePercent : nil,
-                    onAC: battery.onAC || !battery.facts.hasBattery, thermal: thermal, gpuSustained: gpuBusySeconds >= 15, allowed: allowed)
+        PolicyInput(time: ProcessInfo.processInfo.systemUptime,
+                    batteryPercent: battery.facts.hasBattery && !battery.isStale(now: Date()) ? battery.facts.chargePercent : nil,
+                    onAC: battery.onAC || (battery.hasArrived && !battery.facts.hasBattery), thermal: thermal, gpuSustained: gpuBusySeconds >= 15,
+                    allowed: consent.allows(.gpuPower) ? allowed : allowed.subtracting([.gpuCap]))
     }
 
     /// What Optimize would do right now with the ticked controls. Changes nothing.
     var optimizePreview: Decision {
         var scratch = PolicyState()
-        return Policy.evaluate(input(allowed: optimizeAllowed), state: &scratch)
+        return Policy.evaluate(input(allowed: optimizeAllowed), state: &scratch, config: optimizeSettings.thresholds)
     }
 
     func setOptimizeAllowed(_ c: OptimizeControl, _ on: Bool) {
-        if on { optimizeAllowed.insert(c) } else { optimizeAllowed.remove(c) }
-        if optimizeOn { optimizeDropped.remove(c); optimizeTick(force: true) }
+        if on, c == .gpuCap, !mayUse(.gpuPower) { return }
+        if optimizeOn { optimizeDropped.remove(c) }
+        changeOptimizeSettings { if on { $0.allowed.insert(c) } else { $0.allowed.remove(c) } }
     }
 
     // MARK: start / stop
 
     func startOptimize() {
         guard helperReachable, !optimizeAllowed.isEmpty, !optimizeOn else { return }
+        // Ticked and not allowed on this Mac yet: the question comes up instead of leaving it out in silence.
+        var used = optimizeAllowed
+        if used.contains(.gpuCap), !mayUse(.gpuPower) { used.remove(.gpuCap) }
+        guard !used.isEmpty else { return }
+        trials.abandon()                  // first, so that the sliders remembered below are the person's own
+        goals.limitsTaken()
+        optimizeSettings.activation = .on; saveOptimizeSettings()
         // Remember the manual slider positions; they come back when Optimize ends.
-        if UserDefaults.standard.data(forKey: Self.snapshotKey) == nil { UserDefaults.standard.set(config.json(), forKey: Self.snapshotKey) }
-        optimizeOn = true
+        SliderMemory().remember(config)
+        optimizeOn = true; optimizeResuming = []
         optimizeDropped = []; optimizeApplied = nil; optimizeBrightness = nil
         policyState = PolicyState(); pauseUntil = nil; pauseUntilUnplugged = false; optimizePause = nil
-        note("Optimize started with: \(optimizeAllowed.map(Self.name).sorted().joined(separator: ", ")).")
+        note("Optimize started with: \(used.map(Self.name).sorted().joined(separator: ", ")).")
+        if used != optimizeAllowed { note("The GPU limit waits until you have allowed it.") }
         // Start from "no limits": the manual sliders must not apply for even a moment.
-        config.linked = false; config.cpuLevel = 100; config.gpuLevel = 100; config.lowPowerModeAtOrBelow = nil; config.automatic = true
+        config.linked = false; config.cpuLevel = 100; config.gpuLevel = 100; config.lowPowerModeAtOrBelow = nil; config.automatic = true; config.ownLevels = nil
         if config.enabled { applyNow(); optimizeTick(force: true) } else { setEnabled(true) }
     }
 
@@ -94,29 +203,45 @@ extension AppModel {
         guard optimizeOn else { return }
         optimizeOn = false; optimizePause = nil; pauseUntil = nil; pauseUntilUnplugged = false
         optimizeApplied = nil; optimizeBrightness = nil; optimizeDecision = nil
+        if optimizeSettings.activation == .on { optimizeSettings.activation = .preview; saveOptimizeSettings() }
         note("Optimize stopped.")
+    }
+
+    /// The same without telling the helper: done at once when switching off, so that switching on again
+    /// before the helper has answered starts from the person's own sliders.
+    func takeSlidersBack() {
+        if !config.enabled, !optimizeOn, SliderMemory().giveBack(to: &config) { config.automatic = nil }
     }
 
     /// Puts the manual slider positions back after Optimize (also after a crash during Optimize).
     @discardableResult
     func restoreManualSlidersIfNeeded() -> Bool {
-        guard !config.enabled, !optimizeOn, let d = UserDefaults.standard.data(forKey: Self.snapshotKey), let snap = LimitConfig.from(d) else { return false }
-        UserDefaults.standard.removeObject(forKey: Self.snapshotKey)
-        config.linked = snap.linked; config.cpuLevel = snap.cpuLevel; config.gpuLevel = snap.gpuLevel
-        config.lowPowerModeAtOrBelow = snap.lowPowerModeAtOrBelow; config.automatic = nil
+        guard !config.enabled, !optimizeOn, SliderMemory().giveBack(to: &config) else { return false }
+        config.automatic = nil
         pushConfigQuietly()
         return true
     }
 
-    /// A slider was moved by hand while Optimize was running: the person takes over.
+    /// The person set something: the next request is theirs, not an automatic one. While Optimize
+    /// runs its requests stay automatic.
+    func byHand() { if !optimizeOn { config.automatic = nil } }
+
+    /// The person's own Low Power Mode threshold, also while Optimize is setting the live one.
+    var lowPowerThreshold: Int? { optimizeOn ? SliderMemory().saved?.lowPowerModeAtOrBelow : config.lowPowerModeAtOrBelow }
+    func setLowPowerThreshold(_ value: Int?) {
+        guard value != lowPowerThreshold else { return }
+        guard optimizeOn else { update { $0.lowPowerModeAtOrBelow = value }; return }
+        objectWillChange.send()
+        SliderMemory().change { $0.lowPowerModeAtOrBelow = value }
+    }
+
+    /// A slider was moved by hand while Optimize was running: the person takes over. Their own
+    /// sliders come back first, and the moved one then changes only its own value.
     func takeOverFromOptimize() {
         config.automatic = nil
         guard optimizeOn else { return }
         endOptimize()
-        if let d = UserDefaults.standard.data(forKey: Self.snapshotKey), let snap = LimitConfig.from(d) {
-            config.lowPowerModeAtOrBelow = snap.lowPowerModeAtOrBelow
-            UserDefaults.standard.removeObject(forKey: Self.snapshotKey)
-        }
+        SliderMemory().giveBack(to: &config)
         syncUserControls()
         note("You moved a limit yourself — Optimize is off and your manual limits apply.")
     }
@@ -143,6 +268,7 @@ extension AppModel {
     /// The person lets Optimize manage a control again after taking it back.
     func resumeControl(_ c: OptimizeControl) {
         optimizeDropped.remove(c)
+        optimizeResuming.insert(c)                  // until the helper has answered with this request
         if c == .brightness { resumeBrightnessField() }
         optimizeApplied = nil
         optimizeTick(force: true, byHand: true)    // this one request is the person's own word
@@ -171,15 +297,14 @@ extension AppModel {
         if pauseUntilUnplugged, !battery.onAC { resumeOptimize(); return }
 
         // A control the person changed by hand leaves Optimize until they resume it.
-        for f in (helperStatus?.fields ?? []) + userFields where f.state == .userOverride {
-            let c: OptimizeControl? = f.key.field == "gpu.cap" ? .gpuCap : f.key.field == "power.mode" ? .lowPowerMode : f.key.field == "display.brightness" ? .brightness : nil
-            if let c, optimizeAllowed.contains(c), !optimizeDropped.contains(c) {
-                optimizeDropped.insert(c)
-                note("\(Self.name(c)): you changed it yourself, so Optimize let go of it. Resume it on the Optimize page when you want.")
-            }
+        for c in Policy.newlyTakenBack((helperStatus?.fields ?? []) + userFields, allowed: optimizeAllowed, dropped: optimizeDropped, resumed: optimizeResuming) {
+            optimizeDropped.insert(c)
+            note("\(Self.name(c)): you changed it yourself, so Optimize let go of it. Resume it on the Optimize page when you want.")
         }
 
-        let d = Policy.evaluate(input(allowed: optimizeAllowed.subtracting(optimizeDropped)), state: &policyState)
+        var reading = input(allowed: optimizeAllowed.subtracting(optimizeDropped))
+        reading.context = policyContext
+        let d = policyRecord.evaluate(reading, state: &policyState, config: optimizeSettings.thresholds)
         optimizeDecision = d
         if let a = d.announce { note(a) }
         guard optimizePause == nil else { return }
@@ -194,7 +319,8 @@ extension AppModel {
             case .brightness: t.brightness = v; reasons.append("Brightness at most \(Int(v)) % (\(a.reason)). Trade-off: \(a.tradeoff)")
             }
         }
-        if force || t != optimizeApplied { apply(t, reasons: reasons, byHand: byHand) }
+        // Levels that are no longer this target's are set again, except where a person asked for them (plctl).
+        if force || t != optimizeApplied || config.automatic == true && !t.isSet(in: config) { apply(t, reasons: reasons, byHand: byHand) }
     }
 
     private func apply(_ t: OptimizeTarget, reasons: [String], byHand: Bool = false) {
@@ -206,6 +332,7 @@ extension AppModel {
         c.lowPowerModeAtOrBelow = t.lowPower ? 100 : nil
         // Automatic requests never take back a control the person changed; a Resume click may.
         c.automatic = byHand ? nil : true
+        c.ownLevels = nil
         let helperChanged = c != config || was == nil
         config = c
         if helperChanged { applyNow() }
@@ -232,6 +359,6 @@ extension AppModel {
         if optimizeLog.count > 60 { optimizeLog.removeFirst(optimizeLog.count - 60) }
     }
     func openBatterySettings() {
-        if let u = URL(string: "x-apple.systempreferences:com.apple.Battery-Settings.extension") { NSWorkspace.shared.open(u) }
+        SystemPage.battery.open()
     }
 }

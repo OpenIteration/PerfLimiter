@@ -18,7 +18,7 @@ struct OverclockProfile {
 
     /// Something here can make a difference beyond switching Low Power Mode off.
     var useful: Bool { highPower || !fanMax.isEmpty || gpuMemoryMB != nil }
-    var fanText: String { (fanMax.max() ?? 0).formatted() + " RPM" }
+    var fanText: String { (fanMax.max() ?? 0).formatted() + " rpm" }
 }
 
 extension AppModel {
@@ -40,6 +40,9 @@ extension AppModel {
     func startOverclock(fullFans: Bool, moreGPUMemory: Bool = true) {
         overclockAsking = false
         guard overclockAvailable, !overclockOn else { return }
+        switchings += 1
+        trials.abandon()                  // first: a comparison would switch it off again between runs
+        goals.limitsTaken()
         applyWork?.cancel(); applyWork = nil
         // Overclock and limits contradict each other: the newest choice wins, so limits and Optimize end here.
         if optimizeOn { endOptimize() }
@@ -73,7 +76,7 @@ extension AppModel {
     func stopOverclock() {
         forgetOverclock()
         logEvent(.mode, "Sustained performance turned off — energy mode and fans are back as they were.")
-        if heldAlone, config.session != nil { applyWork?.cancel(); applyWork = nil; applyNow() } else { releaseNow() }
+        if heldAlone, config.session != nil { applyWork?.cancel(); applyWork = nil; applyNow(stopping: true) } else { releaseNow() }
     }
 
     /// Takes Overclock out of the request and puts the person's own fan choice back.
@@ -97,13 +100,13 @@ extension AppModel {
             parts.append(helperStatus?.highPowerMode == true ? "High Power Mode on"
                          : overclockProfile.highPower ? "High Power Mode was not taken" : helperStatus?.lowPowerMode == true ? "Low Power Mode is still on" : "Low Power Mode off")
             if !overclockProfile.fanMax.isEmpty {
-                parts.append(!fan.isEmpty && fan.allSatisfy { $0.state == .applied } ? "fans held at \(Int(sample.fanRPM.max() ?? 0).formatted()) RPM" : "fans run by macOS")
+                parts.append(!fan.isEmpty && fan.allSatisfy { $0.state == .applied } ? "fans held at \(Int(sample.fanRPM.max() ?? 0).formatted()) rpm" : "fans run by macOS")
             }
         }
         if let m = fields.first(where: { $0.key.field == "gpu.memory" && $0.state == .applied })?.applied?.number {
-            parts.append(String(format: "GPU may use %.0f GB", m / 1024))
+            parts.append(String.localizedStringWithFormat("GPU may use %.0f GB", m / 1024))
         }
-        if sample.pClusterMHz > 0 { parts.append(String(format: "CPU at %.2f of %.2f GHz", sample.pClusterMHz / 1000, overclockProfile.cpuGHz)) }
+        if sample.pClusterMHz > 0 { parts.append(String.localizedStringWithFormat("CPU at %.2f of %.2f GHz", sample.pClusterMHz / 1000, overclockProfile.cpuGHz)) }
         return parts.joined(separator: " · ")
     }
 }
@@ -120,24 +123,24 @@ struct OverclockRow: View {
         VStack(alignment: .leading, spacing: 8) {
                 Toggle(isOn: Binding(get: { model.overclockOn || model.overclockAsking }, set: { model.overclockSwitched($0) })) {
                     HStack(spacing: 8) {
-                        Image(systemName: "flame.fill").foregroundStyle(model.overclockOn ? Color.red : .orange).frame(width: 16)
+                        Image(systemName: "flame.fill").foregroundStyle(model.overclockOn ? FanInk.warn : Ink.limited).signColumn().signBubble(model.overclockOn ? FanInk.warn : Palette.limited)
                         VStack(alignment: .leading, spacing: 1) {
-                            Text("Sustained performance").font(.system(size: 12.5, weight: .semibold))
-                            Text(model.overclockStateLine).font(.system(size: 10.5)).foregroundStyle(.secondary)
+                            Text("Sustained performance").scaledFont(.system(size: 12.5, weight: .semibold))
+                            Text(model.overclockStateLine).scaledFont(.system(size: 10.5)).foregroundStyle(Ink.muted)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                         Spacer(minLength: 0)
                     }
                 }
                 .toggleStyle(.switch).tint(.red)
-                if model.overclockAsking { warning(p).transition(.opacity) }
+                if model.overclockAsking { warning(p).arrives(from: .topTrailing, before: .opacity) }
         }
     }
 
     private func warning(_ p: OverclockProfile) -> some View {
         VStack(alignment: .leading, spacing: 7) {
             Label("Read this before you turn it on", systemImage: "exclamationmark.triangle.fill")
-                .font(.system(size: 12, weight: .bold)).foregroundStyle(.red)
+                .scaledFont(.system(size: 12, weight: .bold)).foregroundStyle(FanInk.warn)
             WarningLine("thermometer.high", "Long, heavy work makes your Mac hot. The case can get uncomfortable to touch: keep it on a hard surface, not on your lap or a bed.")
             WarningLine("bolt.fill", EnergyModeText.before(highPower: p.highPower, lowNow: ProcessInfo.processInfo.isLowPowerModeEnabled,
                                                            lowAnywhere: model.helperStatus?.lowPowerMode == true, onAC: model.battery.onAC))
@@ -149,18 +152,19 @@ struct OverclockRow: View {
             if model.battery.facts.hasBattery {
                 WarningLine("battery.25percent", model.battery.onAC ? "It uses more power. Stay on the power adapter." : "You are on battery. It will drain much faster: plug in first.")
             }
-            WarningLine("gauge.with.dots.needle.100percent", String(format: "Clocks and voltage stay under Apple’s control: the %@ tops out at %.2f GHz (GPU %.2f GHz). Short tasks don’t get faster. %@",
+            WarningLine("gauge.with.dots.needle.100percent", String.localizedStringWithFormat("Clocks and voltage stay under Apple’s control: the %@ tops out at %.2f GHz (GPU %.2f GHz). Short tasks don’t get faster. %@",
                                                             model.chip.name, p.cpuGHz, p.gpuGHz,
                                                             p.highPower ? "On the M4 Max we measured, with the fans at full speed, the GPU was 2 % faster over four minutes, the CPU the same and the chip 11 °C cooler."
                                                                 : p.useful ? "Here only the extras below can help, and only under long, heavy load."
                                                                 : "On this Mac it can only make sure Low Power Mode is off."))
             WarningLine("arrow.uturn.backward", (model.isLimiting || model.optimizeOn ? "Your limits are on now and end here. " : "Limits and Optimize stay off meanwhile. ") + "Off or Quit gives everything back, and macOS can still slow the chip down to protect it.")
+            if let ends = model.goalEndsWithTakeOver { WarningLine("target", ends) }
             if !p.fanMax.isEmpty {
-                Toggle("Also run the fans at full speed", isOn: $fullFans).toggleStyle(.checkbox).font(.system(size: 11.5))
+                Toggle("Also run the fans at full speed", isOn: $fullFans).toggleStyle(.checkbox).scaledFont(.system(size: 11.5))
             }
             if let mb = p.gpuMemoryMB {
-                Toggle(String(format: "Also let the GPU use up to %.0f of %.0f GB: helps big AI models you open after this", Double(mb) / 1024, p.totalMemoryGB), isOn: $moreGPUMemory)
-                    .toggleStyle(.checkbox).font(.system(size: 11.5))
+                Toggle(String.localizedStringWithFormat("Also let the GPU use up to %.0f of %.0f GB: helps big AI models you open after this", Double(mb) / 1024, p.totalMemoryGB), isOn: $moreGPUMemory)
+                    .toggleStyle(.checkbox).scaledFont(.system(size: 11.5))
                     .help("Raises macOS's own limit until this ends. If a model really fills it, other apps can run short of memory. Memory speed itself is fixed by Apple.")
             }
             HStack {
@@ -172,5 +176,6 @@ struct OverclockRow: View {
             .controlSize(.small).padding(.top, 2)
         }
         .padding(.top, 2)
+        .background { WarningGround().padding(.horizontal, -6).padding(.top, -2).padding(.bottom, -5) }
     }
 }

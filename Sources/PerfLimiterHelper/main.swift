@@ -3,7 +3,7 @@ import Foundation
 import IOKit
 import IOKit.pwr_mgt
 import Darwin
-import SystemConfiguration
+import notify
 import PerfLimiterShared
 
 setvbuf(stdout, nil, _IOLBF, 0)
@@ -13,19 +13,28 @@ if argv.count >= 3, argv[1] == "--watchdog", let p = Int32(argv[2]) {
 }
 if argv.count >= 2, argv[1] == "--recover" {
     // Used by the uninstaller: resume anything paused, then undo every journaled change that is
-    // still ours (ownership-checked, verified). Exit status 3 = something could not be restored.
-    HoldFile.recover(reason: "--recover")
-    let core = ControlCoordinator(adapters: [GPUCapAdapter(), PowerModeAdapter(.ac), PowerModeAdapter(.battery), GPUMemoryAdapter()] + HelperAdapters.fans(),
+    // still ours (ownership-checked, verified). Exit status 0 = all of it is done,
+    // 3 = something could not be restored, 4 = a record of changes cannot be read.
+    let holds = HoldFile.recover(reason: "--recover")
+    let gpu = GPUCapAdapter()
+    let core = ControlCoordinator(adapters: [gpu, PowerModeAdapter(.ac), PowerModeAdapter(.battery), GPUMemoryAdapter()] + HelperAdapters.fans(),
                                   store: FileJournalStore(path: PL.journalPath), log: { Log.write("recover: \($0)") })
-    core.start()
-    let r = core.turnOff(reason: "--recover", to: .disabled)
+    HelperLifecycle.handBackInterruptedFans(FileJournalStore(path: PL.journalPath)) { Fans.driver.requestAutomaticAll() }
+    HelperLifecycle.liftUnrecordedGPULimit(FileJournalStore(path: PL.journalPath)) {
+        guard AGX.isCapSupported else { return }
+        do { try gpu.release(to: .systemManaged) } catch { print("a GPU limit may still be set: \(error)") }
+    }
+    let r = HelperLifecycle.recover(core: core)
     if let d = FileManager.default.contents(atPath: PL.statePath),
        let st = try? JSONDecoder().decode(PersistedState.self, from: d) {
         if st.gpuApplied { GPUCap.remove() }                 // helper 1.x leftovers
         if st.lpmApplied, PowerMode.isLow { PowerMode.set(st.savedPowerMode ?? PowerMode.Values(ac: 0, battery: 0)) }
     }
     for i in r.pending { print("restore pending: \(i.key) — \(i.outcome)") }
-    exit(core.ownedCount == 0 ? 0 : 3)
+    if !holds.readable { print("cannot be read: \(HoldFile.standardPath)") }
+    if !core.journalIsHealthy { print("cannot be read: \(PL.journalPath)") }
+    exit(HelperLifecycle.recoverStatus(owned: core.ownedCount, journalReadable: core.journalIsHealthy,
+                                       stuckProcesses: holds.stuck, processRecordReadable: holds.readable).rawValue)
 }
 if argv.count >= 2, argv[1] == "--selftest-core" {
     // Developer self-test of the REAL adapters. As root it applies a 50 % GPU cap for two seconds
@@ -95,6 +104,7 @@ final class Session: NSObject, PerfLimiterHelperProtocol {
     weak var connection: NSXPCConnection?
     var isApp = false
     var saidGoodbye = false
+    var powerOff = PowerOffNotice()              // this connection's calls only
     /// Set by the listener from the connection itself, never from a message.
     var owner = RuleOwner(connection: 0, uid: .max)
 
@@ -107,26 +117,40 @@ final class Session: NSObject, PerfLimiterHelperProtocol {
 
     func status(reply: @escaping (Data) -> Void) { mac.async { reply(Engine.shared.status().json()) } }
     func apply(config: Data, reply: @escaping (Data) -> Void) {
-        mac.async { [self] in
-            guard let c = LimitConfig.from(config) else { reply(Engine.shared.status().json()); return }
-            reply(Engine.shared.apply(c, valid: { [self] in !closed }).json())
-        }
+        guard let c = LimitConfig.from(config) else { mac.async { reply(Engine.shared.status().json()) }; return }
+        // Held to "at the screen": the app, and any request nobody made just now.
+        let user = isApp || c.automatic == true ? owner.uid : nil
+        let work = { [self] in reply(Engine.shared.apply(c, app: user, valid: { [self] in !closed }).json()) }
+        // Switching the fans (or everything) off may have to interrupt the request ahead of it on `mac`.
+        if c.wantsFixedFans { mac.async(execute: work) } else { Engine.shared.urgentGate.queue(on: mac, work) }
     }
-    func releaseAll(reply: @escaping (Data) -> Void) { mac.async { reply(Engine.shared.releaseAll(reason: "requested").json()) } }
-    func beginSession(minutes: Int, reply: @escaping (UInt64) -> Void) { mac.async { [self] in reply(closed ? 0 : Engine.shared.begin(minutes: minutes)) } }
+    func releaseAll(reply: @escaping (Data) -> Void) {
+        let user = isApp ? owner.uid : nil
+        Engine.shared.urgentGate.queue(on: mac) { reply(Engine.shared.releaseAll(reason: "requested", app: user).json()) }
+    }
+    func beginSession(minutes: Int, reply: @escaping (UInt64) -> Void) {
+        let user = isApp ? owner.uid : nil
+        mac.async { [self] in reply(closed ? 0 : Engine.shared.begin(minutes: minutes, app: user)) }
+    }
     func retryRestore(reply: @escaping (Data) -> Void) { mac.async { reply(Engine.shared.retryRestore().json()) } }
     func giveUpRestore(field: String, scope: String, reply: @escaping (Data) -> Void) {
         // Only keys of controls this helper owns are accepted; nothing is derived from the strings.
         let key = FieldKey(field, scope: scope)
         mac.async { reply((Keys.all.contains(key) ? Engine.shared.giveUp(key) : Engine.shared.status()).json()) }
     }
+    func controlAction(field: String, scope: String, action: String, reply: @escaping (Data) -> Void) {
+        // Fans have their own Auto; nothing else is derived from the strings.
+        let key = FieldKey(field, scope: scope)
+        mac.async { reply(([Keys.gpu, Keys.lpmAC, Keys.lpmBattery, Keys.gpuMemory].contains(key) ? Engine.shared.controlAction(key, action) : Engine.shared.status()).json()) }
+    }
     func heartbeat(reply: @escaping (Bool) -> Void) {
-        if !isApp { isApp = true; Engine.shared.appConnected() }
-        Engine.shared.heartbeat()
+        if !isApp { isApp = true; Engine.shared.appConnected(owner.uid) }
+        Engine.shared.heartbeat(owner.uid)
         Engine.shared.appsHeartbeat(owner)
         reply(true)
     }
     func appWillQuit(reply: @escaping (Bool) -> Void) { saidGoodbye = true; closed = true; Engine.shared.appsOwnerGone(owner); reply(true) }
+    func appWillPowerOff(reply: @escaping (Bool) -> Void) { powerOff.announce(Engine.uptime()); reply(true) }
     func beginAppRules(automatic: Bool, reply: @escaping (UInt64, String) -> Void) { apps.async { [self] in closed ? reply(0, "") : Engine.shared.beginApps(owner, automatic: automatic, reply) } }
     func setAppRules(request: Data, reply: @escaping (Data) -> Void) {
         Engine.shared.endMissingApps(request, from: owner)                                       // at once
@@ -135,6 +159,10 @@ final class Session: NSObject, PerfLimiterHelperProtocol {
     func appRules(reply: @escaping (Data) -> Void) { apps.async { [self] in reply(Engine.shared.appsStatus(for: owner).json()) } }
     func powermetricsSnapshot(reply: @escaping (String) -> Void) {
         DispatchQueue.global().async {
+            guard OwnWork.allowed(ProcessInfo.processInfo.thermalState) else {
+                reply("macOS reports that the Mac is too hot, so PerfLimiter is not sampling now.")
+                return
+            }
             reply(run("/usr/bin/powermetrics", ["-i", "1000", "-n", "1", "--samplers", "cpu_power,gpu_power,ane_power"]))
         }
     }
@@ -164,13 +192,6 @@ final class Session: NSObject, PerfLimiterHelperProtocol {
 enum TelemetryService {
     static let q = DispatchQueue(label: "telemetry")
     static let monitor = TelemetryMonitor()
-}
-
-/// The person logged in at the screen right now, or nil.
-func consoleUser() -> uid_t? {
-    var id: uid_t = 0
-    guard let name = SCDynamicStoreCopyConsoleUser(nil, &id, nil) as String?, name != "loginwindow", !name.isEmpty, id >= 501 else { return nil }
-    return id
 }
 
 /// Who may talk to the helper at all: root, the person logged in at this Mac, or an
@@ -204,7 +225,7 @@ final class ListenerDelegate: NSObject, NSXPCListenerDelegate {
         c.invalidationHandler = { [s] in
             s.closed = true
             Engine.shared.appsOwnerGone(s.owner)
-            if s.isApp { Engine.shared.appDisconnected(clean: s.saidGoodbye) }
+            if s.isApp { Engine.shared.appDisconnected(s.owner.uid, clean: s.saidGoodbye, poweringOff: s.powerOff.holds(Engine.uptime())) }
         }
         c.resume()
         return true
@@ -236,6 +257,19 @@ rootPort = IORegisterForSystemPower(nil, &notifyPort, { _, _, messageType, messa
 }, &notifier)
 if let np = notifyPort {
     CFRunLoopAddSource(CFRunLoopGetMain(), IONotificationPortGetRunLoopSource(np).takeUnretainedValue(), .defaultMode)
+}
+
+// MARK: Restart and shutdown
+
+// At a restart macOS quits the app before it stops this helper. These notices are how that quit
+// is meant to be told apart from a person quitting, so "resume after restart" can work (Lifecycle.swift).
+for (names, action) in [(HelperLifecycle.restartNotifications, { Engine.shared.restartAnnounced() }),
+                        (HelperLifecycle.cancelNotifications, { Engine.shared.restartCancelled() })] {
+    for name in names {
+        var token: Int32 = 0
+        let status = notify_register_dispatch(name, &token, .main) { _ in action() }
+        if status != 0 { Log.write("Not listening for \(name) (status \(status)): limits may not come back after a restart") }
+    }
 }
 
 // MARK: Signals — always leave the Mac unthrottled on the way out.

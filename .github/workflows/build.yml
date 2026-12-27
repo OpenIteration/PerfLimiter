@@ -26,6 +26,21 @@ jobs:
           sw_vers
           swift --version
 
+      - name: Secrets check (tracked files)
+        run: scripts/check-secrets.sh
+
+      - name: Unit tests
+        # Fake hardware only; nothing on the runner is limited. The script also runs WholeAppTests, which `swift test` skips.
+        run: scripts/test.sh
+
+      - name: Compare runs exporter
+        # A pretend model server and a pretend plctl: no model runs, nothing is limited.
+        run: python3 -B scripts/test-compare-runs.py
+
+      - name: Release notes
+        # Only prints them; nothing is published.
+        run: scripts/test-release-notes.sh
+
       - name: Build all targets
         run: swift build -c release
 
@@ -39,6 +54,9 @@ jobs:
           test -x build/PerfLimiter.app/Contents/MacOS/plctl
           test -f build/PerfLimiter.app/Contents/Library/LaunchServices/com.perflimiter.helper
           test -f build/PerfLimiter.app/Contents/Resources/donate/wallets.json
+
+      - name: Secrets check (app bundle)
+        run: scripts/check-secrets.sh build/PerfLimiter.app
 
       - name: Verify donation wallets
         # Approved addresses, network checksums, QR fingerprints and QR read-back.

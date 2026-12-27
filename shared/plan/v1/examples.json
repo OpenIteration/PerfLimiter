@@ -1,0 +1,21 @@
+{
+  "schema": "perflimiter.plan.v1",
+  "note": "Made-up plans that show the format. The range is not a promise.",
+  "records": [
+    {"about": "With earlier runs to predict from",
+     "record": {"id": "plan-1", "goal": "goal-1", "madeAt": "2026-01-15T10:00:00Z", "expires": "2026-01-15T11:00:00Z", "madeFor": {"device": "Example laptop", "owner": "user-501", "powerSource": "adapter", "basedOn": "runs-7"}, "changes": [{"control": "gpu.cap", "from": "managed by the system", "to": "30", "unit": "%", "reversible": true}], "predicted": {"quantity": "generation.speed", "low": 94, "high": 97, "unit": "% of limits off"}, "uncertainty": "Two runs per setting on one computer.", "durationSeconds": 3600, "stopWhen": ["chip.temperature cannot be read", "the person takes the control back"], "alternatives": ["gpu.cap 50 %", "change nothing"]},
+     "checks": [
+       {"at": "2026-01-15T10:30:00Z", "now": {"device": "Example laptop", "owner": "user-501", "powerSource": "adapter", "basedOn": "runs-7"}, "expiredBy": []},
+       {"at": "2026-01-15T11:00:00Z", "now": {"device": "Example laptop", "owner": "user-501", "powerSource": "adapter", "basedOn": "runs-7"}, "expiredBy": ["time"]},
+       {"at": "2026-01-15T10:30:00Z", "now": {"device": "Example laptop", "owner": "user-501", "powerSource": "battery", "basedOn": "runs-7"}, "expiredBy": ["powerSource"]},
+       {"at": "2026-01-15T10:30:00Z", "now": {"device": "Example desktop", "owner": "user-502", "powerSource": "adapter", "basedOn": "runs-8"}, "expiredBy": ["device", "owner", "basedOn"]}
+     ]},
+    {"about": "Without evidence there is no predicted range, and the plan says so",
+     "record": {"id": "plan-2", "goal": "goal-2", "madeAt": "2026-01-15T10:00:00Z", "expires": "2026-01-15T10:10:00Z", "madeFor": {"device": "Example desktop", "owner": "user-501", "powerSource": "adapter", "basedOn": "none"}, "changes": [{"control": "cpu.limit", "from": "100", "to": "70", "unit": "%", "reversible": true}], "uncertainty": "Never measured on this computer.", "durationSeconds": 600, "stopWhen": ["the person takes the control back"], "alternatives": ["change nothing"]},
+     "checks": []}
+  ],
+  "refused": [
+    {"why": "a range that runs backwards", "record": {"id": "plan-3", "goal": "goal-1", "madeAt": "2026-01-15T10:00:00Z", "expires": "2026-01-15T11:00:00Z", "madeFor": {"device": "Example laptop", "owner": "user-501", "powerSource": "adapter", "basedOn": "runs-7"}, "changes": [{"control": "gpu.cap", "from": "100", "to": "30", "unit": "%", "reversible": true}], "predicted": {"quantity": "generation.speed", "low": 97, "high": 94, "unit": "% of limits off"}, "uncertainty": "One run.", "durationSeconds": 60, "stopWhen": ["the person takes the control back"], "alternatives": []}},
+    {"why": "nothing that would stop it", "record": {"id": "plan-4", "goal": "goal-1", "madeAt": "2026-01-15T10:00:00Z", "expires": "2026-01-15T11:00:00Z", "madeFor": {"device": "Example laptop", "owner": "user-501", "powerSource": "adapter", "basedOn": "runs-7"}, "changes": [{"control": "gpu.cap", "from": "100", "to": "30", "unit": "%", "reversible": true}], "uncertainty": "One run.", "durationSeconds": 60, "stopWhen": [], "alternatives": []}}
+  ]
+}

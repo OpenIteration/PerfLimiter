@@ -16,16 +16,36 @@ extension AppModel {
         historyFiles.load(into: history, now: Date())
         lastEventSeen = Date()
     }
-    func flushHistory() { if Self.historyWritable { historyFiles.flush(history) } }
+    /// Appends what is new. About once an hour what is older than "Keep history for" leaves the memory, and once a
+    /// day the file, if it really begins with something that old: that writes all of it anew.
+    func flushHistory(now: Date = Date(), quitting: Bool = false) {
+        if historyDeleted { return }          // deleted on the way out: write none again
+        if !quitting, now.timeIntervalSince(historyPrunedAt) >= 3600 {
+            historyPrunedAt = now
+            history.prune(now: now)
+            if Self.historyWritable, now.timeIntervalSince(historyTrimmedAt) >= 86400, historyFiles.beginsBefore(now.addingTimeInterval(-Double(historyRetentionDays) * 86400)) { trimHistory(now: now); return }
+        }
+        if Self.historyWritable { historyFiles.flush(history) }
+    }
+    private func trimHistory(now: Date = Date()) {
+        if historyDeleted { return }
+        historyTrimmedAt = now; historyPrunedAt = now
+        if Self.historyWritable { historyFiles.trim(history, now: now) } else { history.prune(now: now) }
+    }
 
-    func record(_ s: TelemetrySample) {
-        var v: [HistoryMetric: Double] = [.cpuUsage: s.cpuUsage * 100, .gpuUsage: s.gpuUsage * 100, .cpuPower: s.cpuPowerW, .gpuPower: s.gpuPowerW]
+    func record(_ s: TelemetrySample, keepCPUPower: Bool = true) {
+        var v: [HistoryMetric: Double] = [.cpuUsage: s.cpuUsage * 100, .gpuUsage: s.gpuUsage * 100]
+        if s.quality(of: .gpu) != .unavailable { v[.gpuPower] = s.gpuPowerW }
+        if keepCPUPower, let w = s.cpuPowerReading { v[.cpuPower] = w }
         // 0 means "this Mac did not report it" for these three — leave them out instead of storing a false zero.
         if s.systemPowerW > 0 { v[.systemPower] = s.systemPowerW }
         if s.memTotalGB > 0 { v[.memoryUsed] = s.memUsedGB }
         if s.socTempC > 0 { v[.temperature] = s.socTempC }
-        if battery.facts.hasBattery, !battery.simulated, let p = battery.facts.chargePercent { v[.batteryCharge] = p }
-        history.add(HistorySample(time: Date(), values: v))
+        if battery.facts.hasBattery, !battery.simulated, !battery.isStale(now: Date()), let p = battery.facts.chargePercent { v[.batteryCharge] = p }
+        let limits = config.enabled && !config.wantsOverclock
+        v.merge(HistoryMetric.gpuLimit(level: limits ? config.effectiveGPU : nil, capWatts: s.gpuCapW)) { a, _ in a }
+        v.merge(HistoryMetric.alsoHeld(cpuLevel: limits ? config.effectiveCPU : nil, appBudgets: apps.budgetCount, fans: s.fanRPM, memoryPressure: s.memTotalGB > 0 ? s.memPressure : nil)) { a, _ in a }
+        history.add(HistorySample(time: Date(), values: v, every: readingInterval, estimated: s.cpuPowerEstimated && v[.cpuPower] != nil ? [.cpuPower] : []))
     }
 
     func logEvent(_ kind: HistoryEvent.Kind, _ text: String, at time: Date = Date()) {
@@ -72,40 +92,69 @@ extension AppModel {
         for e in fresh where !e.text.hasPrefix("Off (") { logEvent(e.text.hasPrefix("You changed") ? .userOverride : .change, e.text, at: e.time) }
         if let last = fresh.last { lastEventSeen = last.time }
         evaluateReminder()
+        evaluatePowerAlerts()
     }
 
     func setHistoryRetention(_ days: Int) {
         historyRetentionDays = days
         history.retentionDays = days
+        trimHistory()                                       // at once: what is no longer wanted goes now
+        // Written on its own queue; the size on disk is shown again when that is done.
+        historyFiles.whenDone { [weak self] in self?.historyRevision += 1 }
+        historyRevision += 1
+        replay.forget()                                     // also while its page is not on screen
     }
     func purgeHistory() {
         if Self.historyWritable { historyFiles.purge(history) } else { history.purge() }
         historyRevision += 1
+        replay.forget()
     }
-    func exportHistory() {
+    func exportHistory() { export("PerfLimiter-history.csv") { [history] in Data(history.exportCSV().utf8) } }
+    func exportHistoryJSON() { export("PerfLimiter-history.json") { [history] in history.exportJSON() } }
+    private func export(_ name: String, _ data: () -> Data) {
         let panel = NSSavePanel()
-        panel.nameFieldStringValue = "PerfLimiter-history.csv"
+        panel.nameFieldStringValue = name
         panel.canCreateDirectories = true
         NSApp.activate(ignoringOtherApps: true)
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        do { try history.exportCSV().write(to: url, atomically: true, encoding: .utf8); exportNote = "Saved \(url.lastPathComponent)." }
+        history.prune(now: Date())                          // nothing older than "Keep history for" leaves
+        do { try data().write(to: url, options: .atomic); exportNote = "Saved \(url.lastPathComponent)." }
         catch { exportNote = "Could not save the file: \(error.localizedDescription)" }
     }
     var historyStorageLine: String {
         let kb = Double(historyFiles.bytesOnDisk) / 1024
-        let size = kb < 1 ? "nothing" : kb < 1024 ? String(format: "%.0f KB", kb) : String(format: "%.1f MB", kb / 1024)
+        let size = kb < 1 ? "nothing" : kb < 1024 ? String.localizedStringWithFormat("%.0f KB", kb) : String.localizedStringWithFormat("%.1f MB", kb / 1024)
         return "\(history.storedMinutes) minutes kept · \(size) on disk"
     }
 
     // MARK: hardware
 
-    func refreshFans() {
-        let f = Fans.driver.all
+    /// Its own driver, used only on the probe's queue (a driver keeps state between calls).
+    private static let fanReader = FanDriver(bus: SMCFanBus())
+    func refreshFans(then: (() -> Void)? = nil) {
+        if HelperClient.pictures { refreshFansNow(); then?(); return }
+        let started = fanProbe.run({ Self.fanReader.all }) { [weak self] r in
+            MainActor.assumeIsolated {
+                if case .value(let f) = r, let self { self.fansReadAt = Date(); if f != self.fans { self.fans = f } }
+                then?()
+            }
+        }
+        if !started { then?() }
+    }
+    /// For the self-checks, which compare what they asked for with what is read straight after.
+    func refreshFansNow() {
+        let f = Fans.driver.all; fansReadAt = Date()
         if f != fans { fans = f }
     }
     func refreshHardware() {
-        refreshFans()
-        hardware = HardwareInventory.scan(chip: chip, fans: fans)
+        refreshFans { [weak self] in
+            guard let self else { return }
+            let screens = HardwareInventory.screens(), chip = self.chip, fans = self.fans
+            if HelperClient.pictures { self.hardware = HardwareInventory.scan(chip: chip, fans: fans, screens: screens); return }
+            self.hardwareProbe.run({ HardwareInventory.scan(chip: chip, fans: fans, screens: screens) }) { [weak self] r in
+                MainActor.assumeIsolated { if case .value(let h) = r { self?.hardware = h } }
+            }
+        }
     }
     // MARK: fan speed
     //
@@ -165,13 +214,14 @@ extension AppModel {
     /// One speed for every fan; nil = macOS manages the fans.
     func setFanRPM(_ requested: Int?) {
         guard let r = requested else { commitFans(one: nil, each: nil); return }
+        guard mayUse(.fans) else { return }
         // Never ask for more or less than every fan can do.
         commitFans(one: fanCommonRange.map { Self.step50(Double(r), in: $0) } ?? r, each: nil)
     }
 
     /// One speed per fan, each kept inside that fan's own range.
     func setFanSpeeds(_ requested: [Int]) {
-        guard requested.count == fans.count, fanPerFanAvailable else { return }
+        guard requested.count == fans.count, fanPerFanAvailable, mayUse(.fans) else { return }
         let each = zip(requested, fans).map { r, f in Self.step50(Double(r), in: f.minRPM.rounded(.up)...f.maxRPM.rounded(.down)) }
         commitFans(one: nil, each: each)
     }
@@ -191,7 +241,10 @@ extension AppModel {
     private func commitFans(one: Int?, each: [Int]?) {
         guard one != config.fanRPM || each != config.fanRPMs else { return }
         let wasCustom = fanCustom
+        byHand()
         config.fanRPM = one; config.fanRPMs = each
+        // The newest choice made by hand is the one that stays after Sustained performance.
+        if overclockOn { fansBeforeOverclock = (one, each) }
         if !overclockOn, let keep = each ?? one.map({ [$0] }) { UserDefaults.standard.set(keep, forKey: "fan.lastSpeeds") }
         if !config.enabled, !overclockOn, !fansAloneAvailable { pushConfigQuietly() }         // older helper: stored until the limits are on
         else { sendHeld(alreadyHeld: wasCustom || gpuMemoryCustom) }
@@ -202,9 +255,9 @@ extension AppModel {
                 guard let self else { return }
                 let tail = self.config.enabled || self.fansAloneAvailable ? "." : " (saved; applies when Limit performance is on)."
                 if let each = self.config.fanRPMs, !each.isEmpty {
-                    self.logEvent(.mode, "Fan speeds set to " + each.enumerated().map { "\(self.fanName($0.offset)) \($0.element) RPM" }.joined(separator: ", ") + tail)
+                    self.logEvent(.mode, "Fan speeds set to " + each.enumerated().map { "\(self.fanName($0.offset)) \($0.element) rpm" }.joined(separator: ", ") + tail)
                 } else if let one = self.config.fanRPM {
-                    self.logEvent(.mode, "Fixed fan speed set to \(one) RPM" + tail)
+                    self.logEvent(.mode, "Fixed fan speed set to \(one) rpm" + tail)
                 } else {
                     self.logEvent(.mode, "Fans handed back to macOS.")
                 }
@@ -247,28 +300,33 @@ extension AppModel {
     /// Auto chosen and nothing else is held: give everything back and end the session.
     private func releaseHeldAlone() {
         applyWork?.cancel(); applyWork = nil
+        let session = config.session
         config.session = nil
-        guard helperReachable else { return }
+        guard helperReachable else { stops.owed = OwedStop(session: session); return }
         applying = true
         releaseMacControls { [weak self] s in
             guard let self else { return }
             self.applying = false
-            if let s { self.helperStatus = s }
+            if let s { self.helperStatus = s } else { self.stops.owed = OwedStop(session: session) }
         }
     }
+    /// The speed just chosen crossed with the fans going back to macOS, so the helper left it out.
+    private var fanChoiceLeftOut: Bool { !fanCustom && !applying && helperReachable && helperStatus?.rejected == LimitConfig.staleFans }
     /// One sentence on what the fans are doing right now. Never "held" unless the helper read it back.
     var fanStateLine: String {
+        if fanChoiceLeftOut { return LimitConfig.staleFans }
         // Auto was just chosen: the hand-back takes two or three seconds and is not claimed early.
         guard fanCustom else { return applying && fans.contains(where: \.isManual) ? "Handing the fans back to macOS…" : "macOS manages the fans." }
         if !config.enabled, !fansAloneAvailable { return "Saved, but not applied: with this helper version the fans are held only while \"Limit performance\" is on. Update the helper to use the fans by themselves." }
         let fields = (helperStatus?.fields ?? []).filter { $0.key.field == "fan.speed" }
         if fields.contains(where: { $0.state == .userOverride }) { return "Something else changed the fans, so PerfLimiter let go of them." }
         if fields.contains(where: { $0.state == .restorePending }) { return "The fans have not been handed back yet — see \"What's being applied\" to retry." }
-        if !fields.isEmpty, fields.allSatisfy({ $0.state == .applied }) { return "Fixed speed is being held." }
+        if !fields.isEmpty, fields.allSatisfy({ $0.state == .applied }) { return helperReachable ? "Fixed speed is being held." : "A fixed speed was held when the helper last answered." }
         if applying || fans.contains(where: \.isManual) { return "Applying… (macOS needs about 10 seconds to let go of the fans)" }
         return "Not held right now: the fixed speed was not accepted (chip too warm, or the fan controller refused). macOS manages the fans."
     }
     var fanStateNeedsAttention: Bool {
+        if fanChoiceLeftOut { return true }
         guard fanCustom else { return false }
         if !config.enabled, !fansAloneAvailable { return true }
         let fields = (helperStatus?.fields ?? []).filter { $0.key.field == "fan.speed" }
@@ -361,6 +419,16 @@ final class ReminderNotifier: NSObject, UNUserNotificationCenterDelegate {
             c.add(UNNotificationRequest(identifier: "charge-reminder", content: content, trigger: nil))
         }
     }
+    /// A battery or memory note. It has no buttons, and a new one of the same kind replaces the old.
+    func post(note text: String, title: String, id: String) {
+        guard Self.available else { return }
+        let c = UNUserNotificationCenter.current(), content = UNMutableNotificationContent()
+        content.title = title; content.body = text
+        c.getNotificationSettings { s in
+            guard s.authorizationStatus == .authorized || s.authorizationStatus == .provisional else { return }
+            c.add(UNNotificationRequest(identifier: "note-" + id, content: content, trigger: nil))
+        }
+    }
     /// One per episode; macOS hides the app's name while previews are hidden.
     func postMemory(_ w: MemoryWarning) {
         guard Self.available else { return }
@@ -379,6 +447,7 @@ final class ReminderNotifier: NSObject, UNUserNotificationCenterDelegate {
     }
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
                                 withCompletionHandler completionHandler: @escaping () -> Void) {
+        if response.notification.request.identifier.hasPrefix("note-") { completionHandler(); return }
         let snooze = response.actionIdentifier == "snooze"
         if let key = response.notification.request.content.userInfo["app"] as? String {
             let action = response.actionIdentifier

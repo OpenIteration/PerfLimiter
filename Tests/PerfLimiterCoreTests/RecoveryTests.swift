@@ -237,3 +237,23 @@ let acKey = FieldKey("power.mode", scope: "ac"), battKey = FieldKey("power.mode"
         }
     }
 }
+
+/// The helper dies after a second write reached the hardware and before it was read back.
+@Suite struct DeathDuringASecondWrite {
+    @Test(arguments: [false, true]) func theNewValueIsStillOurs(firstRestoreFails: Bool) {
+        let a = mode("ac", 0)
+        let (c, store) = rig([a])
+        let t = c.beginSession()!
+        #expect(c.apply(acKey, .number(1), token: t) == .applied(.number(1)))
+        var atDeath: JournalFile?
+        a.duringApply = { atDeath = store.file }
+        _ = c.apply(acKey, .number(2), token: t)
+        a.duringApply = nil
+        a.hardware = .number(2)                                   // what the dead helper left
+        a.failRelease = firstRestoreFails
+        let left = MemoryJournalStore(); left.file = atDeath
+        let (next, _) = rig([a], store: left)
+        if firstRestoreFails { a.failRelease = false; next.retryPending() }
+        #expect(a.hardware == .number(0) && next.ownedCount == 0)
+    }
+}

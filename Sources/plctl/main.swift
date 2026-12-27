@@ -1,10 +1,13 @@
 // plctl — command-line client for the PerfLimiter helper.
 //   plctl status                 show requested + applied limits
+//   plctl report --json          the status for programs (StatusReport.swift)
 //   plctl set [--cpu N] [--gpu N] [--link] [--no-lpm] [--no-duty]   apply limits (N = 0…100, step 10)
 //   plctl off                    let macOS manage (removes everything, verifies, reports)
+//   plctl off --preview          what "plctl off" would give back and what stays (changes nothing)
 //   plctl retry                  try unfinished restores again
 //   plctl selftest               run the restore tests on pretend hardware (changes nothing)
-//       set --minutes N          how long the helper may keep managing without the app (default 60)
+//       set --minutes N          how long the helper may keep managing while the app is not running
+//                                (default 60, or what is left of an earlier longer one)
 //   plctl watch [seconds] [--helper]  live telemetry (--helper: sampled by the root helper, includes CPU watts)
 //   plctl pm                     one powermetrics sample, taken by the root helper
 //   plctl chip                   what this Mac has and which controls exist
@@ -55,6 +58,7 @@ func show(_ s: HelperStatus) {
             if !f.note.isEmpty { print("      \(f.note)") }
         }
     }
+    if s.recordUnreadable == true { print("Attention: \(ManagerLine.recordUnreadable).") }
     if let r = s.rejected { print("Rejected:  \(r)") }
     if !s.lastEvent.isEmpty { print("Last event: \(s.lastEvent)") }
 }
@@ -77,17 +81,56 @@ func value(_ flag: String) -> Int? {
     guard let i = args.firstIndex(of: flag), i + 1 < args.count else { return nil }
     return Int(args[i + 1])
 }
+func currentStatus() -> HelperStatus { HelperStatus.from(wait { helper().status(reply: $0) })! }
+func apply(_ c: LimitConfig) { show(HelperStatus.from(wait { helper().apply(config: c.json(), reply: $0) })!) }
+/// An explicit command opens a new management session; the helper ignores anything older.
+func openSession(_ now: HelperStatus) -> UInt64 {
+    let minutes = CtlArguments.minutes(asked: value("--minutes"), leaseSeconds: now.leaseSeconds)
+    let gen: UInt64 = wait { helper().beginSession(minutes: minutes, reply: $0) }
+    guard gen != 0 else { print("The helper refused to start managing (see: plctl status)."); exit(4) }
+    return gen
+}
+/// Nothing Mac-wide is left to hold. Release all would also end the app budgets set in the app, so
+/// with budgets set only the Mac-wide part is switched off.
+func handMacWideBack(_ now: HelperStatus) {
+    guard (now.appBudgetCount ?? 0) > 0 else { show(HelperStatus.from(wait { helper().releaseAll(reply: $0) })!); return }
+    var c = now.config
+    c.enabled = false; c.session = nil; c.automatic = nil; c.clearHeldRequests()
+    apply(c)
+}
+
+/// The helper's status, or nil when none comes within 3 s. Reads only and starts no session.
+func statusOrNil() -> HelperStatus? {
+    let connection = NSXPCConnection(machServiceName: PL.machService, options: .privileged)
+    connection.remoteObjectInterface = NSXPCInterface(with: PerfLimiterHelperProtocol.self)
+    connection.resume()
+    let answered = DispatchSemaphore(value: 0)
+    var status: HelperStatus?
+    let proxy = connection.remoteObjectProxyWithErrorHandler { _ in answered.signal() } as? PerfLimiterHelperProtocol
+    proxy?.status { data in status = HelperStatus.from(data); answered.signal() }
+    return answered.wait(timeout: .now() + 3) == .success ? status : nil
+}
+
+if let problem = CtlArguments.problem(args), cmd != "help" {
+    print("\(problem)\nNothing was changed. See: plctl help")
+    exit(1)
+}
 
 switch cmd {
+case "report":
+    // For programs. Reads only: no session is started, and it works without the helper.
+    guard args.contains("--json") else { print("usage: plctl report --json"); exit(1) }
+    let out = StatusReport.json(time: Date(), app: PL.helperVersion, memory: .now(), helper: statusOrNil())
+    print(String(decoding: out, as: UTF8.self))
 case "status":
     show(HelperStatus.from(wait { helper().status(reply: $0) })!)
 case "set":
-    var c = HelperStatus.from(wait { helper().status(reply: $0) })!.config
+    let before = currentStatus()
+    var c = before.config
+    // Switching limits on ends Sustained performance, with the fans and GPU memory it brought.
+    if c.wantsOverclock { c.endPerformance(offerMB: before.gpuMemoryOfferMB) }
     c.enabled = true; c.overclock = nil
-    // An explicit command opens a new management session; the helper ignores anything older.
-    let gen: UInt64 = wait { helper().beginSession(minutes: value("--minutes") ?? 60, reply: $0) }
-    guard gen != 0 else { print("The helper refused to start managing (see: plctl status)."); exit(4) }
-    c.session = gen
+    c.session = openSession(before)
     if let v = value("--cpu") { c.cpuLevel = v }
     if let v = value("--gpu") { c.gpuLevel = v }
     if let v = value("--gpu-ref") { c.gpuReferenceWatts = Double(v) }
@@ -101,12 +144,21 @@ case "set":
     if args.contains("--no-duty") { c.dutyCycleEnabled = false }
     if args.contains("--duty") { c.dutyCycleEnabled = true }
     show(HelperStatus.from(wait { helper().apply(config: c.json(), reply: $0) })!)
+case "off" where CtlArguments.previewsOff(args):
+    let status = statusOrNil(), installed = FileManager.default.fileExists(atPath: PL.helperPath)
+    if status == nil, installed {
+        print("The helper is not answering, so what it holds now is not known.")
+        exit(2)
+    }
+    print(StopPreview.of(.commandLine, RecoveryFacts(status: status, config: status?.config ?? LimitConfig(), installed: status != nil, answering: status != nil)).text)
+    if status == nil { print("Note: No helper is installed, so there is nothing for this command to give back.") }
 case "off":
     show(HelperStatus.from(wait { helper().releaseAll(reply: $0) })!)
 case "prefs":
     // Store slider positions without switching anything on (what the app does while it is off).
     var c = HelperStatus.from(wait { helper().status(reply: $0) })!.config
     guard !c.enabled else { print("Limits are on; use: plctl set"); exit(6) }
+    c.automatic = nil                                   // the stored settings may carry an automatic request's mark
     if let v = value("--cpu") { c.cpuLevel = v }
     if let v = value("--gpu") { c.gpuLevel = v }
     if args.contains("--unlink") { c.linked = false }
@@ -114,18 +166,14 @@ case "prefs":
 case "fan":
     // The fans by themselves: a fixed speed (or auto) without touching the CPU and GPU limits.
     guard args.count >= 2 else { print("usage: plctl fan RPM | RPM,RPM | auto  [--minutes M]"); exit(1) }
-    var c = HelperStatus.from(wait { helper().status(reply: $0) })!.config
+    let before = currentStatus()
+    var c = before.config
+    c.beginFansAlone(offerMB: before.gpuMemoryOfferMB)
     setFans(&c, from: args[1])
-    c.overclock = nil
-    guard c.wantsManaging else {
-        // Nothing left to hold: give everything back.
-        show(HelperStatus.from(wait { helper().releaseAll(reply: $0) })!); break
-    }
-    let gen: UInt64 = wait { helper().beginSession(minutes: value("--minutes") ?? 60, reply: $0) }
-    guard gen != 0 else { print("The helper refused to start managing (see: plctl status)."); exit(4) }
-    c.session = gen
+    guard c.wantsManaging else { handMacWideBack(before); break }
+    c.session = openSession(before)
     c.automatic = nil
-    show(HelperStatus.from(wait { helper().apply(config: c.json(), reply: $0) })!)
+    apply(c)
 case "gpu-memory":
     // How much of the shared memory the GPU may use. `now` prints only what a new program gets.
     let what = args.count > 1 ? args[1] : "info"
@@ -139,13 +187,12 @@ case "gpu-memory":
         break
     }
     var c = before.config
+    c.automatic = nil                                   // typed by a person, whatever the stored settings say
     if what == "auto" { c.gpuMemoryMB = nil }
     else if let gb = Int(what), r.clamp(gb * 1024) == gb * 1024 { c.gpuMemoryMB = gb * 1024 }
     else { print("usage: plctl gpu-memory <GB, \(r.minMB / 1024) to \(r.maxMB / 1024)> [--minutes M] | auto | info | now"); exit(1) }
     if c.gpuMemoryMB != nil {
-        let gen: UInt64 = wait { helper().beginSession(minutes: value("--minutes") ?? 60, reply: $0) }
-        guard gen != 0 else { print("The helper refused to start managing (see: plctl status)."); exit(4) }
-        c.session = gen
+        c.session = openSession(before)
     }
     show(HelperStatus.from(wait { helper().apply(config: c.json(), reply: $0) })!)
     if c.gpuMemoryMB != nil { print("Programs started from now on get \(what) GB. Quit and reopen an AI app that is already running.") }
@@ -176,18 +223,24 @@ case "overclock", "performance":
         break
     }
     guard what == "on" || what == "off" else { print("usage: plctl performance on [--fans] [--gpu-memory] [--minutes M] | off | info\n       plctl overclock on [--no-fans] [--no-gpu-memory] [--minutes M]   (earlier name, extras included)"); exit(1) }
-    if what == "off" { show(HelperStatus.from(wait { helper().releaseAll(reply: $0) })!); break }
-    let before = HelperStatus.from(wait { helper().status(reply: $0) })!
+    let before = currentStatus()
+    if what == "off" {
+        // Only Sustained performance and what came with it end; limits, fans and app budgets set on
+        // their own stay.
+        var c = before.config
+        guard c.wantsOverclock else { print("Sustained performance is not on. Nothing was changed."); show(before); break }
+        c.endPerformance(offerMB: before.gpuMemoryOfferMB); c.automatic = nil
+        if c.wantsManaging { c.session = before.config.session; apply(c) } else { handMacWideBack(before) }
+        break
+    }
     guard before.overclockAvailable == true else { print("The installed helper is too old for this. Update it in PerfLimiter."); exit(5) }
     print("Sustained performance: for long, heavy work. More heat and power\(extraFans && !fanMax.isEmpty ? ", and loud fans" : ""). Apple's top clocks stay as they are. Stop with: plctl performance off")
     var c = before.config
     c.enabled = false; c.overclock = true; c.clearFanRequest(); c.automatic = nil
     if extraFans, !fanMax.isEmpty { c.fanRPMs = fanMax }
     if extraMemory, c.gpuMemoryMB == nil, before.gpuMemoryLimitMB == 0 { c.gpuMemoryMB = before.gpuMemoryOfferMB }
-    let gen: UInt64 = wait { helper().beginSession(minutes: value("--minutes") ?? 60, reply: $0) }
-    guard gen != 0 else { print("The helper refused to start managing (see: plctl status)."); exit(4) }
-    c.session = gen
-    show(HelperStatus.from(wait { helper().apply(config: c.json(), reply: $0) })!)
+    c.session = openSession(before)
+    apply(c)
 case "fans":
     // Read-only: what the fans are doing now.
     let all = Fans.driver.all
@@ -403,6 +456,8 @@ default:
 
     Read only:
       status              what is applied now, control by control
+      off --preview       what "plctl off" would give back and what would stay; changes nothing
+      report --json       the same facts for programs (schema perflimiter.report, version 1)
       chip                this Mac's chip and what can be limited on it
       fans                fan speeds, range and who controls them
       battery             charge, capacity, cycles, condition
@@ -411,11 +466,12 @@ default:
       pm                  one CPU power reading from powermetrics
       selftest            checks the restore logic on pretend hardware; touches nothing on this Mac
 
-    Changes something (everything is given back by `plctl off`, after --minutes, and when the helper stops;
-    the fans also before the Mac sleeps):
+    Changes something (everything is given back by `plctl off` and when the helper stops; the fans also
+    before the Mac sleeps). --minutes ends it only while the PerfLimiter app is not running: an open app
+    keeps the authorization alive until it quits.
       set [--cpu N] [--gpu N] [--link|--unlink] [--fan RPM|RPM,RPM|auto] [--minutes M]
                           CPU % is approximate (apps are paused and resumed); GPU % is a real power target.
-                          Default --minutes 60.
+                          Default --minutes 60, or what is left of an earlier longer one.
       fan RPM|RPM,RPM|auto [--minutes M]
                           the fans by themselves, with the CPU and GPU limits left as they are:
                           one speed for every fan, or one per fan in the order `plctl fans` lists

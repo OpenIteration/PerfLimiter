@@ -238,6 +238,7 @@ final class DonationModel: ObservableObject {
 // MARK: - Views
 
 struct SupportView: View {
+    @Environment(\.textScale) private var textScale
     @ObservedObject var donation: DonationModel
     @ObservedObject private var prices: PriceService
 
@@ -266,10 +267,10 @@ struct SupportView: View {
     // Page 1 — choose an amount and a way to pay.
     private var home: some View {
         VStack(spacing: 14) {
-            Text("🍺").font(.system(size: 40))
-            Text("Buy me a beer").font(.title2.weight(.semibold))
+            Text("🍺").scaledFont(.system(size: 40))
+            Text("Buy me a beer").pageHeading(.title2.weight(.semibold))
             Text("Enjoying PerfLimiter? Your support helps maintain this free application and develop future improvements.")
-                .font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                .scaledFont(.callout).foregroundStyle(Ink.muted).multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true).frame(maxWidth: 420)
 
             HStack(spacing: 8) {
@@ -281,29 +282,29 @@ struct SupportView: View {
             if donation.amountUSD == nil {
                 HStack(spacing: 4) {
                     Text("$")
-                    TextField("Amount", text: $donation.customText).frame(width: 80).textFieldStyle(.roundedBorder)
-                    Text("USD").foregroundStyle(.secondary)
+                    TextField("Amount", text: $donation.customText).frame(width: 80 * textScale).textFieldStyle(.roundedBorder)
+                    Text("USD").foregroundStyle(Ink.muted)
                 }
-                .font(.callout)
+                .scaledFont(.callout)
             }
 
             VStack(spacing: 8) {
                 Button { donation.page = .crypto; donation.prices.refreshIfNeeded() } label: {
-                    Label("Send cryptocurrency", systemImage: "bitcoinsign.circle").frame(width: 230)
+                    Label("Send cryptocurrency", systemImage: "bitcoinsign.circle").frame(width: 230 * textScale)
                 }
                 .controlSize(.large).buttonStyle(.borderedProminent)
                 .disabled(!donation.loadError.isEmpty)
-                Button { donation.page = .noCrypto } label: { Text("I don't have crypto").frame(width: 230) }
+                Button { donation.page = .noCrypto } label: { Text("I don't have crypto").frame(width: 230 * textScale) }
                     .controlSize(.large)
                 Button("Maybe later") { NSApp.keyWindow?.performClose(nil) }
-                    .buttonStyle(.link).font(.callout).padding(.top, 2)
+                    .buttonStyle(.link).scaledFont(.callout).padding(.top, 2)
             }
 
             if !donation.loadError.isEmpty { warning(donation.loadError) }
             if !donation.links.isEmpty { cardAndPayPal }
 
             Text("PerfLimiter is free and open source, with every feature included. Tips are optional and never unlock anything.")
-                .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                .scaledFont(.caption).foregroundStyle(Ink.muted).multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
         }
         .frame(maxWidth: .infinity)
@@ -335,20 +336,20 @@ struct SupportView: View {
                             Image(nsImage: img).resizable().interpolation(.high).scaledToFit().padding(6)
                                 .transition(.opacity.combined(with: .scale(scale: 0.96)))
                         } else {
-                            Image(systemName: "qrcode").font(.system(size: 40)).foregroundStyle(.gray.opacity(0.4))
+                            Image(systemName: "qrcode").scaledFont(.system(size: 40)).foregroundStyle(.gray.opacity(0.4))
                         }
                     }
                     .frame(width: 150, height: 150)
-                    .animation(.easeInOut(duration: 0.25), value: donation.selected)
+                    .animation(.easeInOut(duration: 0.2), value: donation.selected)
 
                     VStack(alignment: .leading, spacing: 7) {
                         if let w = donation.current {
                             if case .disabled(let why)? = donation.status[w.id] {
                                 warning("\(w.asset) on \(w.network) is unavailable: \(why)")
                             } else {
-                                Text("\(w.asset) on \(w.network)").font(.headline)
+                                Text("\(w.asset) on \(w.network)").scaledFont(.headline)
                                 estimateLine(w)
-                                Text(w.address).font(.system(size: 11, design: .monospaced)).textSelection(.enabled)
+                                Text(w.address).scaledFont(.system(size: 11, design: .monospaced)).textSelection(.enabled)
                                     .fixedSize(horizontal: false, vertical: true)
                                 HStack(spacing: 8) {
                                     Button { donation.copyAddress() } label: {
@@ -362,8 +363,8 @@ struct SupportView: View {
                                 .controlSize(.small)
                                 .animation(.easeInOut(duration: 0.2), value: donation.copied)
                                 HStack(spacing: 5) {
-                                    Image(systemName: "checkmark.seal.fill").foregroundStyle(Palette.free)
-                                    Text("Verified: checksum, fingerprint and QR read-back").font(.caption2).foregroundStyle(.secondary)
+                                    Image(systemName: "checkmark.seal.fill").foregroundStyle(Ink.free)
+                                    Text("Verified: checksum, fingerprint and QR read-back").scaledFont(.caption2).foregroundStyle(Ink.muted)
                                 }
                             }
                         }
@@ -376,13 +377,13 @@ struct SupportView: View {
                 VStack(alignment: .leading, spacing: 5) {
                     Label("Send only \(w.asset) on \(w.network) to this address. Other coins or networks can be lost for good.",
                           systemImage: "exclamationmark.triangle.fill")
-                        .foregroundStyle(.orange)
-                    Text(info.feeNote).foregroundStyle(.secondary)
+                        .foregroundStyle(Ink.warning)
+                    Text(info.feeNote).foregroundStyle(Ink.muted)
                     Text("1. Open your wallet and choose Send.  2. Scan the code or paste the address.  3. Check the coin, network, amount and fee, then confirm yourself.")
-                        .foregroundStyle(.secondary)
-                    Text("Lowest fees: USDC on Solana, or ETH on Base.").foregroundStyle(.secondary)
+                        .foregroundStyle(Ink.muted)
+                    Text("Lowest fees: USDC on Solana, or ETH on Base.").foregroundStyle(Ink.muted)
                 }
-                .font(.caption)
+                .scaledFont(.caption)
                 .fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -393,7 +394,7 @@ struct SupportView: View {
         VStack(alignment: .leading, spacing: 12) {
             header("New to crypto?")
             Text("PerfLimiter can't take cards directly. You can still tip by buying a little crypto in an app you trust and sending it from there:")
-                .font(.callout).fixedSize(horizontal: false, vertical: true)
+                .scaledFont(.callout).fixedSize(horizontal: false, vertical: true)
             VStack(alignment: .leading, spacing: 6) {
                 step(1, "Buy crypto with a well-known provider (it will ask you to verify your identity).")
                 step(2, "Receive it into your own account or wallet with that provider.")
@@ -409,11 +410,11 @@ struct SupportView: View {
                             HStack(alignment: .top) {
                                 VStack(alignment: .leading, spacing: 2) {
                                     HStack(spacing: 6) {
-                                        Text(p.name).font(.system(size: 13, weight: .semibold))
+                                        Text(p.name).scaledFont(.system(size: 13, weight: .semibold))
                                         if !p.role.isEmpty { Badge(text: p.role.uppercased(), color: p.role == "recommended" ? Palette.free : .gray) }
                                     }
                                     if !p.note.isEmpty {
-                                        Text(p.note).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                                        Text(p.note).scaledFont(.caption).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
                                     }
                                 }
                                 Spacer()
@@ -424,10 +425,10 @@ struct SupportView: View {
                 }
             }
             if !donation.onrampNote.isEmpty {
-                Text(donation.onrampNote).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                Text(donation.onrampNote).scaledFont(.caption).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
             }
             Text("Card purchases have minimums and fees, so a very small tip by card can cost more in fees than the tip itself. If so, no worries — starring the project on GitHub or telling a friend helps too.")
-                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                .scaledFont(.caption).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
             HStack {
                 Button("Go to Send cryptocurrency") { donation.page = .crypto; donation.prices.refreshIfNeeded() }
                 Link("Star on GitHub", destination: URL(string: "https://github.com/OpenIteration/PerfLimiter")!)
@@ -442,14 +443,14 @@ struct SupportView: View {
                 let age = prices.age.map { Self.ago($0) } ?? ""
                 VStack(alignment: .leading, spacing: 1) {
                     Text("≈ \(NSDecimalNumber(decimal: e).stringValue) \(w.asset) for $\(usd)")
-                        .font(.system(size: 13, weight: .semibold).monospacedDigit())
+                        .scaledFont(.system(size: 13, weight: .semibold).monospacedDigit())
                     Text(info.stablecoin ? "Estimate: \(w.asset) is designed to track $1 (price \(age))."
                                          : "Estimate from CoinGecko, \(age)\(prices.isStale ? " — may be out of date" : ""). Your wallet shows the exact amount.")
-                        .font(.caption2).foregroundStyle(prices.isStale ? .orange : .secondary)
+                        .scaledFont(.caption2).foregroundStyle(prices.isStale ? Ink.warning : Ink.muted)
                 }
             } else {
                 Text(prices.note.isEmpty ? "No price yet — send any amount you like." : "\(prices.note) Send any amount you like.")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .scaledFont(.caption).foregroundStyle(Ink.muted)
             }
         }
     }
@@ -466,16 +467,16 @@ struct SupportView: View {
             Button { donation.page = .home } label: { Label("Back", systemImage: "chevron.left") }
                 .buttonStyle(.borderless)
             Spacer()
-            Text(title).font(.headline)
+            Text(title).scaledFont(.headline)
             Spacer()
-            Text(donation.effectiveUSD.map { "$\($0)" } ?? "").font(.callout.monospacedDigit()).foregroundStyle(.secondary)
-                .frame(width: 60, alignment: .trailing)
+            Text(donation.effectiveUSD.map { "$\($0)" } ?? "").scaledFont(.callout.monospacedDigit()).foregroundStyle(Ink.muted)
+                .frame(width: 60 * textScale, alignment: .trailing)
         }
     }
 
     private func amountChip(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Text(title).font(.system(size: 13, weight: .semibold))
+            Text(title).scaledFont(.system(size: 13, weight: .semibold))
                 .frame(minWidth: 52).padding(.vertical, 6).padding(.horizontal, 6)
                 .background(RoundedRectangle(cornerRadius: 8, style: .continuous)
                     .fill(selected ? Color.accentColor.opacity(0.85) : Color.secondary.opacity(0.15)))
@@ -487,15 +488,15 @@ struct SupportView: View {
 
     private func step(_ n: Int, _ text: String) -> some View {
         HStack(alignment: .top, spacing: 8) {
-            Text("\(n)").font(.caption.weight(.bold)).frame(width: 18, height: 18)
+            Text("\(n)").scaledFont(.caption.weight(.bold)).frame(width: 18, height: 18)
                 .background(Circle().fill(Color.accentColor.opacity(0.2)))
-            Text(text).font(.callout).fixedSize(horizontal: false, vertical: true)
+            Text(text).scaledFont(.callout).fixedSize(horizontal: false, vertical: true)
         }
     }
 
     private func warning(_ text: String) -> some View {
         Label(text, systemImage: "exclamationmark.triangle.fill")
-            .font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+            .scaledFont(.caption).foregroundStyle(Ink.warning).fixedSize(horizontal: false, vertical: true)
     }
 
     private var cardAndPayPal: some View {
@@ -510,7 +511,7 @@ struct SupportView: View {
                     Button { donation.open("paypal") } label: { Label("PayPal", systemImage: "p.circle") }
                 }
                 Text("Opens a secure payment page in your browser. PerfLimiter never sees card details.")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .scaledFont(.caption).foregroundStyle(Ink.muted)
             }
         }
     }

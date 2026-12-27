@@ -33,6 +33,45 @@ public final class ProcessTable {
         return b.pbi_status == UInt32(SSTOP) ? .stopped : .running
     }
 
+    /// Would a shell notice a pause of this process (`JobControl`)? True when it cannot be read.
+    public static func watchedByShell(_ pid: Int32) -> Bool {
+        guard let b = bsd(pid) else { return true }
+        return JobControl.watched(terminal: b.e_tdev, group: b.pbi_pgid, foreground: b.e_tpgid,
+                                  parent: bsd(Int32(bitPattern: b.pbi_ppid)).map { ($0.e_tdev, $0.pbi_pgid) })
+    }
+
+    /// XNU's PROC_FLAG_EXT_DARWINBG (the SDK does not name it): background priority given from
+    /// outside, which is also what a child inherits from a parent that was given it.
+    static let externalBackground: UInt32 = 0x10000
+    /// PROC_FLAG_DARWINBG: the process gave it to itself.
+    static let ownBackground: UInt32 = 0x8000
+
+    /// Is this process in the background already? `getpriority` cannot say: for another process
+    /// it answers 0 either way.
+    public static func isBackground(_ pid: Int32) -> Bool { (bsd(pid)?.pbi_flags ?? 0) & (externalBackground | ownBackground) != 0 }
+
+    /// What `roots` started, what those started and so on, and what is still in a process group a
+    /// root led (which finds children whose parent has exited). The roots themselves are left out.
+    public static func offspring(of roots: Set<ProcessIdentity>) -> [Offspring] {
+        if roots.isEmpty { return [] }
+        var all: [Int32: (id: ProcessIdentity, info: proc_bsdinfo)] = [:]
+        for pid in allPIDs() { if let b = bsd(pid) { all[pid] = (identity(pid, b), b) } }
+        var children: [Int32: [Int32]] = [:]
+        for (pid, p) in all { children[Int32(bitPattern: p.info.pbi_ppid), default: []].append(pid) }
+        let alive = roots.filter { all[$0.pid]?.id == $0 }
+        var next = alive.flatMap { children[$0.pid] ?? [] }
+        for r in roots where all[r.pid] == nil || alive.contains(r) {       // the number was not used again
+            next += all.values.filter { Int32(bitPattern: $0.info.pbi_pgid) == r.pid && r.startedNoLaterThan($0.id) }.map(\.id.pid)
+        }
+        var seen = Set(roots.map(\.pid)), out: [Offspring] = []
+        while let pid = next.popLast() {
+            guard pid > 1, seen.insert(pid).inserted, let p = all[pid] else { continue }
+            out.append(Offspring(id: p.id, background: p.info.pbi_flags & externalBackground != 0))
+            next += children[pid] ?? []
+        }
+        return out
+    }
+
     public static func path(_ pid: Int32) -> String {
         var buf = [CChar](repeating: 0, count: 4096)
         return proc_pidpath(pid, &buf, UInt32(buf.count)) > 0 ? String(cString: buf) : ""
@@ -104,6 +143,33 @@ public final class ProcessTable {
     }
 }
 
+/// The signals and priorities that really slow a process down.
+public final class SignalActuator: ProcessActuator {
+    public init() {}
+    public func look(_ id: ProcessIdentity) -> ProcessLook { ProcessTable.look(id) }
+    public func pause(_ pid: Int32) -> Bool { pid > 1 && kill(pid, SIGSTOP) == 0 }
+    public func resume(_ pid: Int32) -> Bool { pid > 1 && kill(pid, SIGCONT) == 0 }
+    public func setBackground(_ pid: Int32, _ on: Bool) -> Bool { setpriority(PRIO_DARWIN_PROCESS, id_t(pid), on ? PRIO_DARWIN_BG : 0) == 0 }
+    public func isBackground(_ pid: Int32) -> Bool { ProcessTable.isBackground(pid) }
+    public func watchedByShell(_ pid: Int32) -> Bool { ProcessTable.watchedByShell(pid) }
+    public func offspring(of roots: Set<ProcessIdentity>) -> [Offspring] { ProcessTable.offspring(of: roots) }
+}
+
+/// What app bundles call themselves (Info.plist), read once each.
+public final class BundleNames: @unchecked Sendable {
+    private let lock = NSLock()
+    private var known: [String: [String]] = [:]
+    public init() {}
+    public func of(_ bundle: String) -> [String] {
+        lock.lock(); defer { lock.unlock() }
+        if let n = known[bundle] { return n }
+        let info = NSDictionary(contentsOfFile: bundle + "/Contents/Info.plist")
+        let names = ["CFBundleDisplayName", "CFBundleName"].compactMap { info?[$0] as? String }
+        known[bundle] = names
+        return names
+    }
+}
+
 /// Programs that are never slowed down, by name. The app shows them as protected; the helper enforces it.
 public enum Protected {
     public static let names: Set<String> = [
@@ -116,7 +182,7 @@ public enum Protected {
         if bundleID == PL.appBundleID { return "PerfLimiter does not slow itself down." }
         if ProcessTable.isSystemPath(path) { return "Part of macOS. It is shown, never slowed down." }
         if names.contains(name) { return "Protected, because slowing it down could lock you out of the Mac or a running shell." }
-        if excluded.contains(name) { return "On your list of apps that are never slowed down." }
+        if NeverSlow.lists(name: name, path: path, entries: NeverSlow.entries(Array(excluded)), shownNames: BundleNames().of) { return "On your list of apps that are never slowed down." }
         return nil
     }
 }

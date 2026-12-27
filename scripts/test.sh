@@ -7,5 +7,14 @@ for attempt in 1 2 3 4; do
   echo "$out" | grep -q "TestingMacros' not found" || break
   [ $attempt = 4 ] && { echo "swift-testing macro plugin not found after 4 attempts"; exit 2; }
 done
-echo "$out" | grep -E "✘|Test run with|error:" | sed -E 's/\x1b\[[0-9;]*m//g' | cut -c1-220 | head -40
+show() { echo "$out" | grep -E "✘|Test run with|error:" | sed -E 's/\x1b\[[0-9;]*m//g' | cut -c1-220 | head -40; }
+show
+[ $code = 0 ] || exit $code
+# The app's own model over a pretend helper. It reads files in the home folder, so it gets an empty
+# one, in the read-only mode that also draws the pictures: no helper is asked and nothing is changed.
+home=$(mktemp -d "${TMPDIR:-/tmp}/perflimiter-test.XXXXXX") || exit 2
+trap 'rm -rf "$home"' EXIT
+out=$(CFFIXED_USER_HOME="$home" PERFLIMITER_SNAPSHOT_DIR="$home/pictures" PERFLIMITER_SNAPSHOT_ISOLATED=1 \
+      swift test --skip-build --filter WholeApp 2>&1); code=$?
+show
 exit $code

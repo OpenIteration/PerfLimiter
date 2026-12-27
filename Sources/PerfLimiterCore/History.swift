@@ -12,6 +12,12 @@ import Foundation
 
 public enum HistoryMetric: String, CaseIterable, Codable, Sendable {
     case systemPower, cpuPower, gpuPower, cpuUsage, gpuUsage, memoryUsed, batteryCharge, temperature
+    /// The GPU level that was asked for and the power target really held, while there is one.
+    case gpuAsked, gpuCap
+    /// The CPU level asked for and how many apps had a budget, while there is one; and the fastest fan.
+    case cpuAsked, appBudgets, fanSpeed
+    /// What macOS says about memory: 1 normal, 2 warning, 4 critical. Told in words, never as a mean.
+    case memoryPressure
 
     public var title: String {
         switch self {
@@ -23,16 +29,27 @@ public enum HistoryMetric: String, CaseIterable, Codable, Sendable {
         case .memoryUsed: return "Memory used"
         case .batteryCharge: return "Battery charge"
         case .temperature: return "Chip temperature"
+        case .gpuAsked: return "GPU level asked for"
+        case .gpuCap: return "GPU power target held"
+        case .cpuAsked: return "CPU level asked for"
+        case .appBudgets: return "Apps with a budget"
+        case .fanSpeed: return "Fan speed (fastest fan)"
+        case .memoryPressure: return "Memory pressure"
         }
     }
     public var unit: String {
         switch self {
-        case .systemPower, .cpuPower, .gpuPower: return "W"
-        case .cpuUsage, .gpuUsage, .batteryCharge: return "%"
+        case .systemPower, .cpuPower, .gpuPower, .gpuCap: return "W"       // a target is not energy used
+        case .cpuUsage, .gpuUsage, .batteryCharge, .gpuAsked, .cpuAsked: return "%"
+        case .appBudgets: return "apps"
+        case .fanSpeed: return "rpm"
         case .memoryUsed: return "GB"
         case .temperature: return "°C"
+        case .memoryPressure: return "level"
         }
     }
+    /// A step on a short scale of words, where only the highest one says something about a stretch of time.
+    public var isLevel: Bool { self == .memoryPressure }
     /// True for metrics measured in watts, where energy (Wh) can be added up.
     public var isPower: Bool { self == .systemPower || self == .cpuPower || self == .gpuPower }
 }
@@ -41,7 +58,13 @@ public enum HistoryMetric: String, CaseIterable, Codable, Sendable {
 public struct HistorySample: Sendable, Equatable {
     public var time: Date
     public var values: [HistoryMetric: Double]
-    public init(time: Date, values: [HistoryMetric: Double]) { self.time = time; self.values = values }
+    /// How far apart readings were meant to be when this one was taken.
+    public var every: TimeInterval
+    /// Metrics whose value here was estimated, not measured.
+    public var estimated: Set<HistoryMetric>
+    public init(time: Date, values: [HistoryMetric: Double], every: TimeInterval = 1, estimated: Set<HistoryMetric> = []) {
+        self.time = time; self.values = values; self.every = every; self.estimated = estimated
+    }
 }
 
 public struct Stat: Codable, Sendable, Equatable {
@@ -78,6 +101,8 @@ public struct HistoryBucket: Codable, Sendable, Equatable {
     public var stats: [String: Stat]
     /// Watt-seconds added up over observed seconds, per power metric.
     public var joules: [String: Double]
+    /// Metrics with at least one estimated reading in this minute; absent when there is none.
+    public var estimated: [String]? = nil
     /// The same minute with numbers rounded for saving.
     var rounded: HistoryBucket {
         var b = self
@@ -106,13 +131,13 @@ public struct BatteryDay: Codable, Sendable, Equatable {
 }
 
 public enum HistoryRange: String, CaseIterable, Sendable {
-    case minute = "1 min", quarter = "15 min", hour = "1 h", day = "24 h", week = "7 days"
+    case minute = "1 min", quarter = "15 min", hour = "1 h", day = "24 h", week = "7 days", month = "30 days"
     public var seconds: TimeInterval {
-        switch self { case .minute: return 60; case .quarter: return 900; case .hour: return 3600; case .day: return 86400; case .week: return 604800 }
+        switch self { case .minute: return 60; case .quarter: return 900; case .hour: return 3600; case .day: return 86400; case .week: return 604800; case .month: return 2_592_000 }
     }
     /// Width of one drawn point, in seconds.
     public var step: TimeInterval {
-        switch self { case .minute: return 1; case .quarter: return 5; case .hour: return 60; case .day: return 600; case .week: return 3600 }
+        switch self { case .minute: return 1; case .quarter: return 5; case .hour: return 60; case .day: return 600; case .week: return 3600; case .month: return 14400 }
     }
 }
 
@@ -132,6 +157,8 @@ public struct HistoryView: Sendable {
     /// Energy in watt-hours over the observed seconds only; nil for non-power metrics.
     public var wattHours: Double?
     public var events: [HistoryEvent]
+    /// Some or all of what is drawn was estimated.
+    public var estimated = false
 
     public var coverageText: String {
         func words(_ s: Double) -> String {
@@ -148,14 +175,19 @@ public struct HistoryView: Sendable {
 public final class HistoryStore: @unchecked Sendable {
     public static let rawSeconds: TimeInterval = 900
     public static let maxEvents = 400
-    /// A reading stands for at most this many seconds. Longer silences are gaps.
+    /// A reading stands for at most this many seconds, or one and a half reading intervals where
+    /// those are longer. Longer silences are gaps.
     public static let maxStep: TimeInterval = 5
+    /// The interval changes when a window opens or closes, so the reading before counts too.
+    static func longestStep(_ a: HistorySample, _ b: HistorySample) -> TimeInterval { Swift.max(maxStep, 1.5 * Swift.max(a.every, b.every)) }
 
     private let lock = NSLock()
     private var raw: [HistorySample] = []
     private var buckets: [HistoryBucket] = []          // finished minutes, oldest first
+    /// False after the clock was set back: some times are there twice then, or not in order.
+    private var inOrder = true
     private var open: HistoryBucket?
-    private var lastTime: Date?
+    private var lastSample: HistorySample?
     private var unsaved: [HistoryBucket] = []
     private var unsavedEvents: [HistoryEvent] = []
     public private(set) var events: [HistoryEvent] = []
@@ -169,13 +201,16 @@ public final class HistoryStore: @unchecked Sendable {
     public func add(_ s: HistorySample) {
         lock.lock(); defer { lock.unlock() }
         // Time going backwards (clock change) starts fresh rather than corrupting a bucket.
-        let dt: Double
-        if let l = lastTime { let d = s.time.timeIntervalSince(l); dt = d <= 0 ? 0 : Swift.min(d, Self.maxStep) } else { dt = 1 }
-        let gap = lastTime.map { s.time.timeIntervalSince($0) > Self.maxStep } ?? false
-        lastTime = s.time
+        let dt: Double, gap: Bool
+        if let l = lastSample {
+            let d = s.time.timeIntervalSince(l.time), limit = Self.longestStep(l, s)
+            dt = d <= 0 ? 0 : Swift.min(d, limit); gap = d > limit
+        } else { dt = 1; gap = false }
+        lastSample = s
         raw.append(s)
         let cutoff = s.time.addingTimeInterval(-Self.rawSeconds)
-        if let first = raw.first, first.time < cutoff { raw.removeAll { $0.time < cutoff } }
+        // After a gap also inside: a clock set back and put right again leaves older readings between newer ones.
+        if let first = raw.first, gap || first.time < cutoff { raw.removeAll { $0.time < cutoff } }
 
         let minute = Int(s.time.timeIntervalSince1970 / 60) * 60
         if let o = open, o.t != minute { finishLocked(o); open = nil }
@@ -186,14 +221,27 @@ public final class HistoryStore: @unchecked Sendable {
         for (m, v) in s.values where v.isFinite {
             if var st = b.stats[m.rawValue] { st.add(v); b.stats[m.rawValue] = st } else { b.stats[m.rawValue] = Stat(v) }
             if m.isPower { b.joules[m.rawValue, default: 0] += v * weight }
+            if s.estimated.contains(m), b.estimated?.contains(m.rawValue) != true { b.estimated = (b.estimated ?? []) + [m.rawValue] }
         }
         open = b
     }
 
     private func finishLocked(_ b: HistoryBucket) {
+        if let l = buckets.last, l.t >= b.t { inOrder = false }
         buckets.append(b); unsaved.append(b)
         let cutoff = b.t - retentionDays * 86400
         if let first = buckets.first, first.t < cutoff { buckets.removeAll { $0.t < cutoff } }
+    }
+
+    /// Under memory pressure: the second-by-second readings older than `seconds` go. The saved
+    /// per-minute history stays. Returns how many were dropped.
+    @discardableResult
+    public func trimRaw(keeping seconds: TimeInterval, now: Date) -> Int {
+        lock.lock(); defer { lock.unlock() }
+        let before = raw.count, cutoff = now.addingTimeInterval(-seconds)
+        raw.removeAll { $0.time < cutoff }
+        raw = Array(raw)                                    // gives the spare capacity back
+        return before - raw.count
     }
 
     public func log(_ e: HistoryEvent) {
@@ -226,7 +274,7 @@ public final class HistoryStore: @unchecked Sendable {
 
     public func purge() {
         lock.lock(); defer { lock.unlock() }
-        raw = []; buckets = []; open = nil; lastTime = nil; unsaved = []; unsavedEvents = []; events = []; batteryDays = []; batteryDirty = false
+        raw = []; buckets = []; inOrder = true; open = nil; lastSample = nil; unsaved = []; unsavedEvents = []; events = []; batteryDays = []; batteryDirty = false
     }
 
     // MARK: reading
@@ -239,20 +287,26 @@ public final class HistoryStore: @unchecked Sendable {
         var slots = [Stat?](repeating: nil, count: count)
         var observed = 0.0
         var joules = 0.0
+        var estimated = false
         func slot(_ t: TimeInterval) -> Int? {
             let i = Int((t - from.timeIntervalSince1970) / step)
             return i >= 0 && i < count ? i : nil
         }
         if range == .minute || range == .quarter {
-            var prev: Date?
-            for s in raw where s.time > from && s.time <= now {
-                let d = prev.map { s.time.timeIntervalSince($0) } ?? 1
-                let w = d > Self.maxStep || d <= 0 ? 1 : d
-                prev = s.time
-                guard let v = s.values[metric], let i = slot(s.time.timeIntervalSince1970) else { continue }
+            var prev: HistorySample?
+            for s in raw where s.time <= now {
+                let d = prev.map { s.time.timeIntervalSince($0.time) } ?? 1
+                let w = d > Self.longestStep(prev ?? s, s) || d <= 0 ? 1 : d
+                prev = s                              // also the one just before the range: it dates this one
+                guard s.time > from, let v = s.values[metric], let i = slot(s.time.timeIntervalSince1970) else { continue }
                 observed += w
+                if s.estimated.contains(metric) { estimated = true }
                 if metric.isPower { joules += v * w }
-                if var st = slots[i] { st.add(v); slots[i] = st } else { slots[i] = Stat(v) }
+                // A reading taken after a longer wait stands for all of it, so it fills those points too.
+                let first = Swift.max(0, i - Swift.max(0, Int(w / step) - 1))
+                for k in first...i {
+                    if var st = slots[k] { st.add(v); slots[k] = st } else { slots[k] = Stat(v) }
+                }
             }
         } else {
             let all = open.map { buckets + [$0] } ?? buckets
@@ -261,6 +315,7 @@ public final class HistoryStore: @unchecked Sendable {
                 // Placed by its start; a minute that straddles the left edge goes in the first slot.
                 guard let st = b.stats[metric.rawValue], let i = slot(Swift.max(Double(b.t), from.timeIntervalSince1970)) else { continue }
                 observed += b.seconds
+                if b.estimated?.contains(metric.rawValue) == true { estimated = true }
                 joules += b.joules[metric.rawValue] ?? 0
                 if var cur = slots[i] { cur.merge(st); slots[i] = cur } else { slots[i] = st }
             }
@@ -271,7 +326,54 @@ public final class HistoryStore: @unchecked Sendable {
         return HistoryView(metric: metric, range: range, points: points, observedSeconds: Swift.min(observed, range.seconds),
                            min: total?.min, mean: total?.mean, peak: total?.max,
                            wattHours: metric.isPower && observed > 0 ? joules / 3600 : nil,
-                           events: events.filter { $0.time > from && $0.time <= now })
+                           events: events.filter { $0.time > from && $0.time <= now }, estimated: estimated)
+    }
+
+    /// A copy of one stretch of the past, for Replay. The store itself is not changed by anything done with it.
+    public func replay(from: Date, to: Date) -> ReplayTimeline {
+        lock.lock()
+        let samples = raw, notes = events, kept = buckets, last = open, sorted = inOrder && (open.map { o in buckets.last.map { $0.t < o.t } ?? true } ?? true)
+        lock.unlock()
+        var minutes: [HistoryBucket]
+        if sorted {
+            // Weeks may be kept: only the minutes of this stretch are looked at.
+            func first(_ holds: (HistoryBucket) -> Bool) -> Int {
+                var a = 0, b = kept.count
+                while a < b { let mid = (a + b) / 2; if holds(kept[mid]) { b = mid } else { a = mid + 1 } }
+                return a
+            }
+            let lo = from.timeIntervalSince1970, hi = Swift.max(from, to).timeIntervalSince1970
+            let start = first { Double($0.t) + 60 > lo }
+            minutes = Array(kept[start..<Swift.max(start, first { Double($0.t) > hi })])
+        } else { minutes = kept }
+        if let last { minutes.append(last) }
+        return ReplayTimeline(samples: samples, minutes: minutes, events: notes, from: from, to: to)
+    }
+
+    /// Readings further apart than this do not cover the time between them in a run's energy.
+    static let longestEnergyStep: TimeInterval = 6
+    /// Measured whole-Mac power since `from`, each reading with the seconds it stands for. Only what
+    /// the last `rawSeconds` still hold; estimated readings and gaps are left out.
+    public func measuredPower(from: Date, to: Date) -> [TaskTrial.TracePoint] {
+        lock.lock(); defer { lock.unlock() }
+        var out: [TaskTrial.TracePoint] = [], prev: HistorySample?
+        for s in raw where s.time <= to {
+            defer { prev = s }
+            guard s.time > from, let w = s.values[.systemPower], w > 0, !s.estimated.contains(.systemPower) else { continue }
+            let at = s.time.timeIntervalSince(from), d = prev.map { s.time.timeIntervalSince($0.time) } ?? 1
+            // A reading long after the one before is a snapshot, not a measurement of the gap.
+            let stands = d > Self.longestEnergyStep || d <= 0 ? 1 : d
+            out.append(.init(at: at, watts: w, seconds: Swift.min(stands, at)))
+        }
+        return out
+    }
+
+    /// Drops what is older than the retention period from memory, and from what is still to be saved.
+    public func prune(now: Date) {
+        lock.lock(); defer { lock.unlock() }
+        let cutoff = now.timeIntervalSince1970 - Double(retentionDays) * 86400
+        buckets.removeAll { Double($0.t) < cutoff }; unsaved.removeAll { Double($0.t) < cutoff }
+        events.removeAll { $0.time.timeIntervalSince1970 < cutoff }; unsavedEvents.removeAll { $0.time.timeIntervalSince1970 < cutoff }
     }
 
     public var storedMinutes: Int { lock.lock(); defer { lock.unlock() }; return buckets.count }
@@ -308,18 +410,34 @@ public final class HistoryStore: @unchecked Sendable {
         // Two lines for the same minute (two copies of the app ran): keep the fuller one.
         var byMinute: [Int: HistoryBucket] = [:]
         for b in bs { if let cur = byMinute[b.t] { if b.seconds > cur.seconds { byMinute[b.t] = b }; dropped = true } else { byMinute[b.t] = b } }
-        buckets = byMinute.values.sorted { $0.t < $1.t }
+        buckets = byMinute.values.sorted { $0.t < $1.t }; inOrder = true
         events = Array(es.sorted { $0.time < $1.time }.suffix(Self.maxEvents))
         if es.count > Self.maxEvents { dropped = true }
         return dropped
     }
 
-    /// Everything currently kept, as lines (used to rewrite the file after old lines were dropped).
-    public func allLines() -> [String] {
+    /// Everything currently kept, ready to be written as a whole. Taking it is quick and counts as saved; the slow part
+    /// is `Whole.data`, which needs the store no more and can run on another thread.
+    struct Whole: Sendable {
+        let minutes: [HistoryBucket], events: [HistoryEvent]
+        var data: Data {
+            let enc = JSONEncoder(); enc.dateEncodingStrategy = .secondsSince1970
+            var out = Data()
+            func add(_ l: Line) { autoreleasepool { if let d = try? enc.encode(l) { out.append(d); out.append(0x0a) } } }
+            for b in minutes { add(Line(b: b.rounded, e: nil)) }
+            for e in events { add(Line(b: nil, e: e)) }
+            return out
+        }
+    }
+    func takeWhole() -> Whole {
         lock.lock(); defer { lock.unlock() }
-        let enc = JSONEncoder(); enc.dateEncodingStrategy = .secondsSince1970
-        return buckets.compactMap { (try? enc.encode(Line(b: $0.rounded, e: nil))).flatMap { String(data: $0, encoding: .utf8) } }
-             + events.compactMap { (try? enc.encode(Line(b: nil, e: $0))).flatMap { String(data: $0, encoding: .utf8) } }
+        unsaved = []; unsavedEvents = []
+        return Whole(minutes: buckets, events: events)
+    }
+    /// The time of a saved line; nil when it cannot be read.
+    static func time(ofLine l: Data) -> Double? {
+        let dec = JSONDecoder(); dec.dateDecodingStrategy = .secondsSince1970
+        return (try? dec.decode(Line.self, from: l)).flatMap { $0.b.map { Double($0.t) } ?? $0.e?.time.timeIntervalSince1970 }
     }
 
     public func takeBatteryDaysIfChanged() -> Data? {
@@ -352,42 +470,110 @@ public final class HistoryStore: @unchecked Sendable {
         }
         return out
     }
+
+    /// The same per-minute table as JSON, for the same reason and with the same content as the CSV:
+    /// numbers and times only. Event sentences, battery days and anything naming this Mac stay out.
+    public func exportJSON() -> Data {
+        lock.lock(); defer { lock.unlock() }
+        let f = ISO8601DateFormatter()
+        func r(_ v: Double) -> Double { (v * 100).rounded() / 100 }
+        let all = open.map { buckets + [$0] } ?? buckets
+        let minutes: [[String: Any]] = all.map { b in
+            var row: [String: Any] = ["minute_start_utc": f.string(from: Date(timeIntervalSince1970: Double(b.t))),
+                                      "observed_seconds": Int(b.seconds.rounded())]
+            for m in HistoryMetric.allCases {
+                if let s = b.stats[m.rawValue] { row[m.rawValue] = ["min": r(s.min), "mean": r(s.mean), "max": r(s.max)] }
+            }
+            return row
+        }
+        let units = Dictionary(uniqueKeysWithValues: HistoryMetric.allCases.map { ($0.rawValue, $0.unit) })
+        let root: [String: Any] = ["schema": "perflimiter.history", "schema_version": 1, "units": units, "minutes": minutes]
+        return (try? JSONSerialization.data(withJSONObject: root, options: [.sortedKeys, .prettyPrinted])) ?? Data()
+    }
 }
 
 /// Reads and writes the history files. Appends are small; a full rewrite happens only when old
-/// lines were dropped at launch or the person purges.
+/// lines were dropped at launch, when the file begins with lines past the limit, or for a shorter limit.
+/// Everything that writes goes through one queue, so an append can never fall between a rewrite's copy and its file.
 public struct HistoryFiles {
     public var directory: String
+    /// The app sets this: weeks of minutes take half a second to write, and Stop must never wait for that.
+    public var inBackground = false
+    private let queue = DispatchQueue(label: "com.perflimiter.history", qos: .utility)
     public init(directory: String) { self.directory = directory }
+    private func run(_ work: @escaping @Sendable () -> Void) { if inBackground { queue.async(execute: work) } else { queue.sync(execute: work) } }
+    /// Returns when everything asked for so far is on disk.
+    public func finish() { queue.sync {} }
+    /// Called on the main thread when everything asked for so far is on disk.
+    public func whenDone(_ done: @escaping @MainActor @Sendable () -> Void) { queue.async { DispatchQueue.main.async { MainActor.assumeIsolated { done() } } } }
     var log: String { directory + "/history.jsonl" }
     var days: String { directory + "/battery-days.json" }
 
     public func load(into store: HistoryStore, now: Date) {
-        if let text = try? String(contentsOfFile: log, encoding: .utf8) {
+        // Byte by byte: one torn line must not hide the rest, which the next rewrite would then drop.
+        if let data = FileManager.default.contents(atPath: log) {
+            let text = String(decoding: data, as: UTF8.self)
             if store.load(lines: text.split(separator: "\n").map(String.init), now: now) { rewrite(from: store) }
         }
         if let d = FileManager.default.contents(atPath: days) { store.loadBatteryDays(d) }
     }
     public func flush(_ store: HistoryStore) {
         let lines = store.takeUnsavedLines()
-        if !lines.isEmpty, let data = (lines.joined(separator: "\n") + "\n").data(using: .utf8) {
-            if !FileManager.default.fileExists(atPath: log) { FileManager.default.createFile(atPath: log, contents: nil, attributes: [.posixPermissions: 0o600]) }
-            if let h = FileHandle(forWritingAtPath: log) { defer { try? h.close() }; _ = try? h.seekToEnd(); try? h.write(contentsOf: data) }
+        let changedDays = store.takeBatteryDaysIfChanged(), log = log, days = days
+        guard !lines.isEmpty || changedDays != nil else { return }
+        run {
+            if !lines.isEmpty {
+                if !FileManager.default.fileExists(atPath: log) { FileManager.default.createFile(atPath: log, contents: nil, attributes: [.posixPermissions: 0o600]) }
+                if let h = FileHandle(forWritingAtPath: log) { defer { try? h.close() }; _ = try? h.seekToEnd(); try? h.write(contentsOf: Data((lines.joined(separator: "\n") + "\n").utf8)) }
+            }
+            try? changedDays?.write(to: URL(fileURLWithPath: days), options: .atomic)
         }
-        if let d = store.takeBatteryDaysIfChanged() { try? d.write(to: URL(fileURLWithPath: days), options: .atomic) }
     }
     public func rewrite(from store: HistoryStore) {
-        _ = store.takeUnsavedLines()
-        let text = store.allLines().joined(separator: "\n") + "\n"
-        try? text.data(using: .utf8)?.write(to: URL(fileURLWithPath: log), options: .atomic)
-        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: log)
+        let all = store.takeWhole(), log = log
+        run {
+            try? all.data.write(to: URL(fileURLWithPath: log), options: .atomic)
+            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: log)
+        }
+    }
+    /// The file begins with a line from before `limit`. The oldest line is the first one, because lines are only added at the end.
+    public func beginsBefore(_ limit: Date) -> Bool {
+        guard let h = FileHandle(forReadingAtPath: log) else { return false }
+        defer { try? h.close() }
+        guard let head = try? h.read(upToCount: 16_384), let line = head.split(separator: 0x0a).first else { return false }
+        return HistoryStore.time(ofLine: Data(line)).map { $0 < limit.timeIntervalSince1970 } ?? false
+    }
+    /// Makes the file hold only what the retention period allows. Appending alone never removes
+    /// a line, and memory forgets old minutes without the file knowing.
+    public func trim(_ store: HistoryStore, now: Date) {
+        store.prune(now: now)
+        rewrite(from: store)
+        flush(store)                                        // the battery days, if they changed
     }
     public func purge(_ store: HistoryStore) {
         store.purge()
-        try? FileManager.default.removeItem(atPath: log)
-        try? FileManager.default.removeItem(atPath: days)
+        // Waited for, after anything still being written: deleted means deleted.
+        queue.sync {
+            try? FileManager.default.removeItem(atPath: log)
+            try? FileManager.default.removeItem(atPath: days)
+        }
     }
     public var bytesOnDisk: Int {
         [log, days].reduce(0) { $0 + (((try? FileManager.default.attributesOfItem(atPath: $1))?[.size] as? Int) ?? 0) }
+    }
+}
+
+public extension HistoryView {
+    /// One line per figure: this view beside an earlier one of the same metric.
+    func comparison(with earlier: HistoryView) -> [String] {
+        guard metric == earlier.metric else { return ["The frozen chart shows \(earlier.metric.title). Choose it again to compare."] }
+        func text(_ v: Double) -> String { (abs(v) < 10 ? String(format: "%.1f", v) : String(format: "%.0f", v)) + " " + metric.unit }
+        func line(_ name: String, _ now: Double?, _ then: Double?) -> String? {
+            guard let now, let then else { return nil }
+            let d = now - then
+            return "\(name): \(text(now)) now, \(text(then)) frozen (\(d < 0 ? "−" : "+")\(text(abs(d))))"
+        }
+        let lines = [line("Mean", mean, earlier.mean), line("Peak", peak, earlier.peak), line("Lowest", min, earlier.min)].compactMap { $0 }
+        return lines.isEmpty ? ["Nothing to compare: one of the two has no readings."] : lines
     }
 }

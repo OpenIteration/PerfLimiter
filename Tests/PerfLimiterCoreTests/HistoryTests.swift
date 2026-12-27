@@ -108,6 +108,82 @@ struct HistoryTests {
         #expect(again.storedMinutes == 0 && again.batteryDays.isEmpty && files.bytesOnDisk == 0)
     }
 
+    @Test("A shorter retention removes old entries from memory and from the file at once")
+    func shorterRetention() throws {
+        let dir = NSTemporaryDirectory() + "plhist-\(UUID().uuidString)"
+        try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        let files = HistoryFiles(directory: dir), h = HistoryStore(retentionDays: 30)
+        h.log(HistoryEvent(time: t0, kind: .note, text: "old"))
+        for i in 0..<130 { h.add(s(Double(i), .systemPower, 20)) }
+        let later = 10 * 86400.0
+        h.log(HistoryEvent(time: t0.addingTimeInterval(later), kind: .note, text: "new"))
+        for i in 0..<130 { h.add(s(later + Double(i), .systemPower, 20)) }
+        files.flush(h)
+        h.retentionDays = 1
+        files.trim(h, now: t0.addingTimeInterval(later + 130))
+        #expect(h.events.map(\.text) == ["new"])
+        let again = HistoryStore(retentionDays: 30)
+        files.load(into: again, now: t0.addingTimeInterval(later + 130))           // nothing old is left to load
+        #expect(again.storedMinutes == h.storedMinutes && again.events.map(\.text) == ["new"])
+    }
+
+    @Test("In the background: nothing is lost or doubled between a rewrite and the lines added after it")
+    func inBackground() throws {
+        let dir = NSTemporaryDirectory() + "plhist-\(UUID().uuidString)"
+        try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        var files = HistoryFiles(directory: dir); files.inBackground = true
+        let h = HistoryStore(retentionDays: 30)
+        for day in 0..<20 { for m in 0..<200 { h.add(s(Double(day * 86400 + m * 60), .systemPower, 20)) } }
+        files.flush(h)
+        files.finish()
+        #expect(files.beginsBefore(t0.addingTimeInterval(86400)) && !files.beginsBefore(t0))
+        h.retentionDays = 7
+        let now = t0.addingTimeInterval(20 * 86400)
+        files.trim(h, now: now)
+        for m in 0..<30 { h.add(s(20 * 86400 + Double(m * 60), .systemPower, 30)); if m % 10 == 0 { files.flush(h) } }
+        files.flush(h); files.finish()
+        let lines = try String(contentsOfFile: files.log, encoding: .utf8).split(separator: "\n").map(String.init)
+        let again = HistoryStore(retentionDays: 7)
+        again.load(lines: lines, now: now.addingTimeInterval(1800)); h.prune(now: now.addingTimeInterval(1800))
+        #expect(lines.count == 7 * 200 + 29 && Set(lines).count == lines.count)     // the minute under way is not written yet
+        #expect(again.storedMinutes == h.storedMinutes)
+        #expect(!files.beginsBefore(now.addingTimeInterval(-7 * 86400 - 60)))
+        files.flush(h); files.purge(h)
+        #expect(files.bytesOnDisk == 0 && !files.beginsBefore(now))
+    }
+
+    @Test("A stretch out of weeks is the same as looking at everything, also after the clock was set back")
+    func stretchOfWeeks() {
+        let h = HistoryStore(retentionDays: 30)
+        for m in 0..<3000 where m % 97 != 5 { h.add(HistorySample(time: t0.addingTimeInterval(Double(m * 60)), values: [.systemPower: Double(m % 50)], every: 60)) }
+        let all = h.replay(from: t0.addingTimeInterval(-60), to: t0.addingTimeInterval(200_000))
+        for (a, b) in [(0.0, 600.0), (3000 * 30, 3000 * 30 + 7), (-500, 59), (179_000, 400_000)] {
+            let part = h.replay(from: t0.addingTimeInterval(a), to: t0.addingTimeInterval(b))
+            for i in 0..<20 {
+                let t = t0.addingTimeInterval(a + (b - a) * Double(i) / 20)
+                if part.holds(t), all.holds(t) { #expect(part.moment(at: t)[.systemPower] == all.moment(at: t)[.systemPower]) }
+            }
+        }
+        for m in 0..<4 { h.add(HistorySample(time: t0.addingTimeInterval(600 + Double(m * 60)), values: [.systemPower: 77], every: 60)) }     // back to the past
+        #expect(h.replay(from: t0.addingTimeInterval(500), to: t0.addingTimeInterval(900)).moment(at: t0.addingTimeInterval(725))[.systemPower] == 77)
+    }
+
+    @Test("A line cut in the middle of a character does not hide the others")
+    func tornLine() throws {
+        let dir = NSTemporaryDirectory() + "plhist-\(UUID().uuidString)"
+        try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        let files = HistoryFiles(directory: dir), h = HistoryStore()
+        h.log(HistoryEvent(time: t0, kind: .note, text: "kept")); files.flush(h)
+        let f = try #require(FileHandle(forWritingAtPath: files.log))
+        _ = try f.seekToEnd(); try f.write(contentsOf: Data([0x7b, 0xe2, 0x86])); try f.close()
+        let again = HistoryStore()
+        files.load(into: again, now: t0.addingTimeInterval(60))
+        #expect(again.events.map(\.text) == ["kept"])
+    }
+
     @Test("Export has numbers and times only")
     func export() {
         let h = HistoryStore()
@@ -167,6 +243,16 @@ struct ChargeReminderTests {
         #expect(ChargeReminder.status(percent: 80, onAC: true, time: 0, config: c, state: st).contains("after dropping to 65 %"))
     }
 
+    @Test("Unplugging takes the reminder off the screen, without arming it again")
+    func unplugged() {
+        var st = ChargeReminderState()
+        let c = ChargeReminderConfig(enabled: true)
+        _ = run(c, [(66, true), (70, true)], state: &st)
+        #expect(st.showing)
+        #expect(run(c, [(70, false), (71, true)], state: &st).allSatisfy { $0 == nil })
+        #expect(!st.showing)
+    }
+
     @Test("Never on battery; never when off; never without a reading")
     func quietCases() {
         var st = ChargeReminderState()
@@ -212,5 +298,48 @@ struct ChargeReminderTests {
         // Now at 72 % with a new 80 % target: armed again, fires at 80.
         let out = run(ChargeReminderConfig(enabled: true, target: 80), [(72, true), (79, true), (80, true)], state: &st)
         #expect(out[0] == nil && out[1] == nil && out[2] != nil)
+    }
+}
+
+@Suite struct SlowReadings {
+    private func store(every: TimeInterval, count: Int, watts: Double = 36) -> (HistoryStore, Date) {
+        let store = HistoryStore()
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        for i in 0..<count { store.add(HistorySample(time: start.addingTimeInterval(Double(i) * every), values: [.systemPower: watts], every: every)) }
+        return (store, start.addingTimeInterval(Double(count - 1) * every))
+    }
+    @Test func readingsHalfAMinuteApartAreNotGaps() {
+        let (s, end) = store(every: 30, count: 121)                 // one hour
+        let v = s.view(.systemPower, .hour, now: end)
+        #expect(v.observedSeconds > 3500)
+        #expect(abs((v.wattHours ?? 0) - 36) < 1.5)
+    }
+    @Test func inTheShortRangesASlowReadingFillsItsWait() {
+        let (s, end) = store(every: 30, count: 31)                  // 15 minutes
+        let v = s.view(.systemPower, .quarter, now: end.addingTimeInterval(1))
+        #expect(v.points.allSatisfy { $0.stat != nil })
+    }
+    @Test func aLongerSilenceIsStillAGap() {
+        let store = HistoryStore()
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        store.add(HistorySample(time: start, values: [.systemPower: 36], every: 30))
+        store.add(HistorySample(time: start.addingTimeInterval(600), values: [.systemPower: 36], every: 30))
+        let v = store.view(.systemPower, .hour, now: start.addingTimeInterval(600))
+        #expect(v.observedSeconds < 5)
+    }
+}
+
+@Suite struct RunEnergyCoverage {
+    @Test func readingsFarApartDoNotStandForTheTimeBetweenThem() {
+        func covered(every: Double) -> Double {
+            let h = HistoryStore()
+            for i in 0...Int(90 / every) {
+                h.add(HistorySample(time: t0.addingTimeInterval(Double(i) * every), values: [.systemPower: 20], every: every))
+            }
+            return h.measuredPower(from: t0, to: t0.addingTimeInterval(90)).reduce(0) { $0 + $1.seconds }
+        }
+        #expect(covered(every: 2) == 90)
+        #expect(covered(every: 5) == 90)
+        #expect(covered(every: 30) == 3)
     }
 }

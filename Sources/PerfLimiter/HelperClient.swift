@@ -1,13 +1,21 @@
 // HelperClient.swift — XPC connection to the root helper, plus install / uninstall.
 import Foundation
+import CryptoKit
 import PerfLimiterShared
 
-final class HelperClient {
+/// Not final: the tests put a pretend helper in its place.
+class HelperClient {
     private var connection: NSXPCConnection?
     private let lock = NSLock()
     var onDisconnect: (() -> Void)?
 
+    /// A picture run that must not even talk to an installed helper.
+    /// A run that only draws the screens into picture files: it reads what it draws at once.
+    static let pictures = ProcessInfo.processInfo.environment["PERFLIMITER_SNAPSHOT_DIR"] != nil
+    static let isolated = readOnly && ProcessInfo.processInfo.environment["PERFLIMITER_SNAPSHOT_ISOLATED"] == "1"
+
     private func proxy(_ onError: @escaping (Error) -> Void) -> PerfLimiterHelperProtocol? {
+        if Self.isolated { return nil }
         lock.lock(); defer { lock.unlock() }
         if connection == nil {
             let c = NSXPCConnection(machServiceName: PL.machService, options: .privileged)
@@ -60,12 +68,18 @@ final class HelperClient {
         let once = Once(done)
         proxy { _ in once(nil) }?.giveUpRestore(field: key.field, scope: key.scope) { once(HelperStatus.from($0)) }
     }
+    func controlAction(_ key: FieldKey, _ action: String, _ done: @escaping (HelperStatus?) -> Void) {
+        if Self.readOnly { done(nil); return }
+        let once = Once(done)
+        proxy { _ in once(nil) }?.controlAction(field: key.field, scope: key.scope, action: action) { once(HelperStatus.from($0)) }
+    }
     func heartbeat(_ done: @escaping (Bool) -> Void) {
         if Self.readOnly { done(true); return }            // must not renew anyone's authorization
         let once = Once(done)
         proxy { _ in once(false) }?.heartbeat { once($0) }
     }
     func telemetry(_ done: @escaping (TelemetrySample?) -> Void) {
+        if Self.isolated { done(nil); return }             // the app reads for itself instead
         let once = Once(done)
         proxy { _ in once(nil) }?.telemetry { once(try? JSONDecoder().decode(TelemetrySample.self, from: $0)) }
     }
@@ -87,6 +101,19 @@ final class HelperClient {
     func powermetrics(_ done: @escaping (String) -> Void) {
         let once = Once(done)
         proxy { e in once("Helper unavailable: \(e.localizedDescription)") }?.powermetricsSnapshot { once($0) }
+    }
+    /// macOS is about to restart, shut down or log out. Sent ahead of the goodbye, on the same connection.
+    func sayPoweringOff() {
+        if Self.readOnly { return }
+        proxy { _ in }?.appWillPowerOff { _ in }
+    }
+    /// Used from applicationWillTerminate, before the goodbye: waits (briefly) until the helper has
+    /// taken the setting. The reply comes on the connection's own queue, so waiting here is safe.
+    func applyAndWait(_ c: LimitConfig) {
+        if Self.readOnly { Self.blocked("apply at quit"); return }
+        let sem = DispatchSemaphore(value: 0)
+        proxy { _ in sem.signal() }?.apply(config: c.json()) { _ in sem.signal() }
+        _ = sem.wait(timeout: .now() + 2.0)
     }
     /// Synchronous goodbye used from applicationWillTerminate.
     func sayGoodbye() {
@@ -116,6 +143,13 @@ enum HelperInstaller {
     static var isInstalled: Bool {
         FileManager.default.fileExists(atPath: PL.helperPath) && FileManager.default.fileExists(atPath: PL.daemonPlistPath)
     }
+    /// What "Not now" was said to: this helper build. Two builds can carry the same version number.
+    static func updateMark(version: String, helper: Data?) -> String {
+        guard let helper else { return version }
+        return version + " " + SHA256.hash(data: helper).prefix(8).map { String(format: "%02x", $0) }.joined()
+    }
+    static let bundledUpdateMark = updateMark(version: PL.helperVersion, helper: FileManager.default.contents(
+        atPath: Bundle.main.bundleURL.appendingPathComponent("Contents/Library/LaunchServices/com.perflimiter.helper").path))
     static var bundledHelperVersionMatches: Bool {
         // The installed helper is a byte-for-byte copy of the bundled one.
         let bundled = Bundle.main.bundleURL.appendingPathComponent("Contents/Library/LaunchServices/com.perflimiter.helper")

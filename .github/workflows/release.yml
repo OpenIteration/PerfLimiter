@@ -11,7 +11,12 @@ jobs:
   release:
     name: Build and publish release
     runs-on: macos-15
-    timeout-minutes: 30
+    timeout-minutes: 60
+    env:
+      # Developer ID signing and notarization are off unless these repository variables are set.
+      # docs/releasing.md says what else they need. Unset, the release is ad-hoc signed.
+      PL_SIGN_IDENTITY: ${{ vars.PL_SIGN_IDENTITY }}
+      PL_NOTARIZE: ${{ vars.PL_NOTARIZE }}
     steps:
       - uses: actions/checkout@v7
 
@@ -21,21 +26,71 @@ jobs:
           plist=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Resources/Info.plist)
           test "$tag" = "$plist" || { echo "Tag $tag does not match Info.plist $plist"; exit 1; }
 
+      - name: Secrets check (tracked files)
+        run: scripts/check-secrets.sh
+
+      - name: Unit tests
+        # Not `swift test`: that skips WholeAppTests, the ones for limits off and Restore everything.
+        run: scripts/test.sh
+
+      - name: Import the Developer ID certificate (only when signing is on)
+        if: env.PL_SIGN_IDENTITY != ''
+        env:
+          CERT_P12_BASE64: ${{ secrets.DEVELOPER_ID_P12_BASE64 }}
+          CERT_P12_PASSWORD: ${{ secrets.DEVELOPER_ID_P12_PASSWORD }}
+        run: |
+          test -n "$CERT_P12_BASE64" || { echo "PL_SIGN_IDENTITY is set but the certificate secret is empty"; exit 1; }
+          keychain="$RUNNER_TEMP/signing.keychain-db"
+          pass="$(uuidgen)"
+          security create-keychain -p "$pass" "$keychain"
+          security set-keychain-settings -lut 3600 "$keychain"
+          security unlock-keychain -p "$pass" "$keychain"
+          printf '%s' "$CERT_P12_BASE64" | base64 --decode > "$RUNNER_TEMP/certificate.p12"
+          security import "$RUNNER_TEMP/certificate.p12" -k "$keychain" -P "$CERT_P12_PASSWORD" -T /usr/bin/codesign
+          rm -f "$RUNNER_TEMP/certificate.p12"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$pass" "$keychain" > /dev/null
+          security list-keychains -d user -s "$keychain" login.keychain-db
+
+      - name: Check the notarization setting
+        if: env.PL_NOTARIZE == '1'
+        run: test -n "$PL_SIGN_IDENTITY" || { echo "PL_NOTARIZE=1 needs PL_SIGN_IDENTITY"; exit 1; }
+
       - name: Build app bundle
         run: scripts/build-app.sh
 
       - name: Verify signature
         run: codesign --verify --deep --strict build/PerfLimiter.app
 
+      - name: Secrets check (app bundle)
+        run: scripts/check-secrets.sh build/PerfLimiter.app
+
       - name: Verify donation wallets
         run: |
           swift build -c release --product plwallets
           .build/release/plwallets build/PerfLimiter.app/Contents/Resources/donate
 
-      - name: Package DMG and zip
+      - name: Notarize the app (only when switched on)
+        if: env.PL_NOTARIZE == '1'
+        env:
+          PL_NOTARY_APPLE_ID: ${{ secrets.NOTARY_APPLE_ID }}
+          PL_NOTARY_TEAM_ID: ${{ secrets.NOTARY_TEAM_ID }}
+          PL_NOTARY_PASSWORD: ${{ secrets.NOTARY_PASSWORD }}
+        run: scripts/notarize.sh build/PerfLimiter.app
+
+      - name: Package DMG
+        run: scripts/make-dmg.sh build/PerfLimiter.app "${GITHUB_REF_NAME#v}" .
+
+      - name: Notarize the DMG (only when switched on)
+        if: env.PL_NOTARIZE == '1'
+        env:
+          PL_NOTARY_APPLE_ID: ${{ secrets.NOTARY_APPLE_ID }}
+          PL_NOTARY_TEAM_ID: ${{ secrets.NOTARY_TEAM_ID }}
+          PL_NOTARY_PASSWORD: ${{ secrets.NOTARY_PASSWORD }}
+        run: scripts/notarize.sh "PerfLimiter-${GITHUB_REF_NAME#v}.dmg"
+
+      - name: Zip and checksums
         run: |
           v="${GITHUB_REF_NAME#v}"
-          scripts/make-dmg.sh build/PerfLimiter.app "$v" .
           ditto -c -k --keepParent build/PerfLimiter.app "PerfLimiter-$v.zip"
           for f in "PerfLimiter-$v.dmg" "PerfLimiter-$v.zip"; do
             shasum -a 256 "$f" > "$f.sha256"
@@ -43,15 +98,8 @@ jobs:
           done
 
       - name: Release notes from CHANGELOG
-        run: |
-          v="${GITHUB_REF_NAME#v}"
-          awk -v v="$v" '
-            $0 ~ "^## \\[" v "\\]" {on=1; next}
-            on && /^## \[/ {exit}
-            on {print}
-          ' CHANGELOG.md > notes.md
-          test -s notes.md || { echo "No CHANGELOG entry for $v"; exit 1; }
-          sed "s/VERSION/$v/g" .github/release-install.md >> notes.md
+        # Also joins wrapped lines, which GitHub would show as line breaks.
+        run: scripts/release-notes.sh "${GITHUB_REF_NAME#v}" > notes.md
 
       - name: Publish
         env:

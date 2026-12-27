@@ -5,6 +5,7 @@
 // that turn, a new program that gets more memory. A setting that merely reads back is not enough.
 import SwiftUI
 import PerfLimiterShared
+import PerfLimiterCore
 
 @MainActor
 final class DeviceCheck: ObservableObject {
@@ -17,7 +18,11 @@ final class DeviceCheck: ObservableObject {
     @Published private(set) var finishedAt: Date?
     @Published var copied = false
     private var stopAsked = false
-    func stop() { stopAsked = true }
+    /// Ends the test load that is running.
+    private var endLoad: (() -> Void)?
+    /// The load ends now; the check itself follows as soon as its step notices.
+    func stop() { stopAsked = true; endLoad?(); endLoad = nil }
+    func holdsLoad(_ end: @escaping () -> Void) { endLoad = end; if stopAsked { end() } }
 
     private func set(_ id: String, _ o: Outcome, _ d: String = "") {
         guard let i = items.firstIndex(where: { $0.id == id }) else { return }
@@ -37,7 +42,7 @@ final class DeviceCheck: ObservableObject {
     /// The mean of a reading over some seconds, one value per second.
     private func mean(_ m: AppModel, seconds: Int, skip: Int, _ value: (TelemetrySample) -> Double) async -> Double {
         var v = [Double]()
-        for i in 0..<seconds { await pause(1); if i >= skip { v.append(value(m.sample)) } }
+        for i in 0..<seconds where !stopAsked { await pause(1); if i >= skip { v.append(value(m.sample)) } }
         return v.isEmpty ? 0 : v.reduce(0, +) / Double(v.count)
     }
     private static func tool(_ args: [String]) -> Process {
@@ -63,6 +68,12 @@ final class DeviceCheck: ObservableObject {
         if m.config.enabled || m.overclockOn || m.heldAlone || m.optimizeOn || m.extraBrightness.on { return "Switch everything off first: limits, Optimize, Sustained performance, Extra brightness, and Fans and GPU memory to Auto." }
         if m.apps.budgetCount > 0 { return "Release all app budgets first (Apps window): they would change the measurements. PerfLimiter does not do that behind your back." }
         if m.calibrating || m.applying { return "PerfLimiter is still busy with something else." }
+        var needed: [ExperimentalControl] = []
+        if m.chip.hasGPUPowerCap { needed.append(.gpuPower) }
+        if !m.fans.isEmpty { needed.append(.fans) }
+        if m.gpuMemoryRange != nil { needed.append(.gpuMemory) }
+        let missing = needed.filter { !m.mayUse($0) }           // also puts the question up
+        if !missing.isEmpty { return "The check switches experimental controls on. Allow them first on the Limits page: " + missing.map(\.title).joined(separator: ", ") + "." }
         return nil
     }
 
@@ -71,6 +82,13 @@ final class DeviceCheck: ObservableObject {
         if let why = blocked(m) { message = why; return }
         // A busy Mac would spoil the measurements, and the checks would disturb the work.
         if m.sample.cpuUsage > 0.4 || m.sample.gpuUsage > 0.4 { message = "This Mac is busy right now. Let the work finish, then try again."; return }
+        // Another person takes the screen: what is measured from then on is not this person's Mac alone.
+        var left = false
+        let centre = NSWorkspace.shared.notificationCenter
+        let leaving = centre.addObserver(forName: NSWorkspace.sessionDidResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { left = true; self?.stop() }
+        }
+        defer { centre.removeObserver(leaving) }
         running = true; stopAsked = false; finishedAt = nil; message = ""; m.checking = true
         items = [("sensors", "Sensors"), ("gpu", "GPU limit"), ("cpu", "CPU limit"), ("low", "Low Power Mode"), ("high", "High Power Mode (Sustained performance)"), ("fans", "Fan speed"),
                  ("memory", "GPU memory"), ("light", "Extra brightness"), ("back", "Everything given back")].map { Item(id: $0.0, title: $0.1) }
@@ -79,6 +97,7 @@ final class DeviceCheck: ObservableObject {
         let gen: UInt64 = await ask { reply in m.helper.beginSession(minutes: 5) { reply($0) } } ?? 0
         var base = LimitConfig(); base.enabled = true; base.session = gen; base.lowPowerModeAtOrBelow = nil; base.gpuReferenceWatts = mine.gpuReferenceWatts
         base.excludedApps = mine.excludedApps
+        base.check = "running"
         func send(_ change: (inout LimitConfig) -> Void) async -> HelperStatus? {
             var c = base; change(&c)
             let s: HelperStatus? = await ask { reply in m.helper.apply(c) { reply($0) } }
@@ -96,16 +115,22 @@ final class DeviceCheck: ObservableObject {
             if !stopAsked { await fansAndMemory(m, before.own, send) }
             if !stopAsked { await light(m) }
         }
-        // Always, also after Stop: everything back, then the person's own settings are stored again.
         set("back", .running)
-        m.extraBrightness.stop()
-        let _: HelperStatus? = await ask { reply in m.helper.releaseAll { reply($0) } }
         var keep = mine; keep.enabled = false; keep.session = nil
-        let _: HelperStatus? = await ask { reply in m.helper.apply(keep) { reply($0) } }
-        await pause(6)
+        if await giveBack(m, keep) { await pause(6) }
+        // Read again: the switch may have been pressed while the fans went back.
+        guard !m.config.wantsManaging else {
+            set("back", .partly, "Something was switched on meanwhile, so this was not looked at.")
+            finish(m, started: gen != 0); return
+        }
         let now: HelperStatus? = await ask { reply in m.helper.status { reply($0) } }
         if let now { m.helperStatus = now }
-        m.config = keep; m.refreshFans()
+        m.config = keep; m.refreshFansNow()
+        // The helper keeps what the person now at the screen has on; none of it is left from the check.
+        if left, now?.config.wantsManaging == true {
+            set("back", .partly, "Another person came to the screen and has something switched on, so this was not looked at.")
+            finish(m, started: gen != 0); return
+        }
         var wrong = [String]()
         if now == nil { wrong.append("the helper did not answer") }
         if let b = before.mode, let n = now, b != [n.lowPowerMode, n.highPowerMode == true] { wrong.append("energy mode") }
@@ -114,7 +139,29 @@ final class DeviceCheck: ObservableObject {
         if now?.gpuCapW != nil { wrong.append("GPU limit") }
         if now?.restorePending.isEmpty == false { wrong.append("a restore is pending") }
         set("back", wrong.isEmpty ? .works : .fails, wrong.isEmpty ? "Energy mode, GPU, fans and memory are as they were." : "Not back yet: " + wrong.joined(separator: ", ") + ". Quit & restore tries again.")
+        // A check that ran to the end with nothing broken vouches for this macOS build (OSGate).
+        if !m.config.wantsManaging, Self.passed(started: gen != 0, stopped: stopAsked, outcomes: items.map { ($0.id, $0.outcome) }) {
+            var vouch = keep; vouch.check = "passed"
+            let _: HelperStatus? = await ask { reply in m.helper.apply(vouch) { reply($0) } }
+        }
+        finish(m, started: gen != 0)
+    }
+
+    /// Always, also after Stop: everything back, then the person's own settings are stored again. Except
+    /// when the person has switched something on since (a shortcut works during a check): that newer
+    /// session has already ended the one of the check, and is not touched. False then.
+    func giveBack(_ m: AppModel, _ keep: LimitConfig) async -> Bool {
+        guard !m.config.wantsManaging else { return false }
+        m.extraBrightness.stop()
+        let _: HelperStatus? = await ask { reply in m.helper.releaseAll { reply($0) } }
+        guard !m.config.wantsManaging else { return false }
+        let _: HelperStatus? = await ask { reply in m.helper.apply(keep) { reply($0) } }
+        return !m.config.wantsManaging
+    }
+
+    private func finish(_ m: AppModel, started: Bool) {
         for i in items where i.outcome == .waiting { set(i.id, .partly, "Skipped.") }
+        if let r = CheckMemory.next(after: CheckMemory.load(), chip: m.chip, started: started, stopped: stopAsked, outcomes: items.map { ($0.id, $0.outcome) }, simulated: HelperClient.readOnly) { CheckMemory.save(r) }      // the Hardware page tells what was measured
         m.checking = false; running = false; finishedAt = Date()
         m.logEvent(.mode, "Checked this Mac: " + summary)
     }
@@ -126,19 +173,36 @@ final class DeviceCheck: ObservableObject {
         if s.pClusterMHz <= 0 { missing.append("CPU clock") }
         if ChipClocks.maxMHz.gpu <= 0 { missing.append("GPU clock") }
         if s.socPowerW <= 0, s.cpuPowerW <= 0 { missing.append("CPU power") }
-        set("sensors", missing.isEmpty ? .works : .partly, missing.isEmpty ? String(format: "%.0f °C, CPU %.2f GHz of %.2f, chip %.1f W", s.socTempC, s.pClusterMHz / 1000, ChipClocks.maxMHz.performance / 1000, s.socPowerW)
+        set("sensors", missing.isEmpty ? .works : .partly, missing.isEmpty ? String.localizedStringWithFormat("%.0f °C, CPU %.2f GHz of %.2f, chip %.1f W", s.socTempC, s.pClusterMHz / 1000, ChipClocks.maxMHz.performance / 1000, s.socPowerW)
             : "Not readable: " + missing.joined(separator: ", ") + ".")
     }
 
     private func gpu(_ m: AppModel, _ send: ((inout LimitConfig) -> Void) async -> HelperStatus?, _ field: (HelperStatus?, String) -> Bool) async {
         guard m.chip.hasGPUPowerCap else { set("gpu", .missing, "This Mac's GPU driver has no power target."); return }
+        func hot() -> Bool { !OwnWork.allowed(ProcessInfo.processInfo.thermalState) }
+        if hot() { set("gpu", .partly, "Not tested: this Mac is too hot for a full GPU load just now."); return }
         set("gpu", .running, "Full GPU load for 4 seconds, then the same with a limit…")
-        let burner = GPUBurner(); burner.start(); defer { burner.stop() }
+        let burner = GPUBurner(); burner.start(); holdsLoad { burner.stop() }; defer { endLoad = nil; burner.stop() }
+        func rate(_ since: (count: Int, at: Double)) -> Double { Double(burner.completedBatches - since.count) / max(ProcessInfo.processInfo.systemUptime - since.at, 0.1) }
+        func mark() -> (count: Int, at: Double) { (burner.completedBatches, ProcessInfo.processInfo.systemUptime) }
+        var start = mark()
         let free = await mean(m, seconds: 5, skip: 2) { $0.gpuPowerW }
+        let freeRate = rate(start)
+        func stopped() -> Bool { if stopAsked { set("gpu", .partly, "Stopped.") }; return stopAsked }
+        if stopped() { return }
+        if hot() { set("gpu", .partly, "No result: the Mac became too hot while the test load ran."); return }
         guard free > 3 else { set("gpu", .partly, "The GPU load could not be measured."); return }
         let s = await send { $0.gpuReferenceWatts = free; $0.gpuLevel = 40 }
+        start = mark()
         let capped = await mean(m, seconds: 5, skip: 2) { $0.gpuPowerW }
-        let text = String(format: "%.0f W without a limit, %.0f W at 40 %%", free, capped)
+        let cappedRate = rate(start)
+        if stopped() { return }
+        // While the Mac is hot the load stops by itself, which would look like a working limit.
+        if hot() { set("gpu", .partly, "No result: the Mac became too hot while the test load ran."); _ = await send { _ in }; return }
+        let text = String.localizedStringWithFormat("%.0f W without a limit, %.0f W at 40 %%", free, capped)
+        if let t = GPUThroughput.text(free: freeRate, capped: cappedRate, level: 40, date: Date().formatted(date: .abbreviated, time: .omitted)) {
+            UserDefaults.standard.set(t, forKey: "gpu.lastThroughput")
+        }
         set("gpu", field(s, "gpu.power") || s?.gpuCapW != nil ? (capped < free * 0.7 ? .works : .fails) : .fails, text)
         _ = await send { _ in }
     }
@@ -151,6 +215,7 @@ final class DeviceCheck: ObservableObject {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("perflimiter-check-\(UUID().uuidString)")
         let copy = folder.appendingPathComponent("TestLoad"), load = Process()
         defer {
+            endLoad = nil
             if load.isRunning { kill(load.processIdentifier, SIGKILL) }      // also ends it while it is paused
             try? FileManager.default.removeItem(at: folder)
         }
@@ -161,11 +226,15 @@ final class DeviceCheck: ObservableObject {
             load.executableURL = copy; load.arguments = ["burn", "12"]
             load.standardOutput = FileHandle.nullDevice; load.standardError = FileHandle.nullDevice
             try load.run()
+            holdsLoad { if load.isRunning { kill(load.processIdentifier, SIGKILL) } }
         } catch { set("cpu", .partly, "The test load did not start."); return }
         let free = await mean(m, seconds: 4, skip: 1) { $0.cpuUsage }
+        func stopped() -> Bool { if stopAsked { set("cpu", .partly, "Stopped.") }; return stopAsked }
+        if stopped() { return }
         _ = await send { $0.cpuLevel = 40 }
         let limited = await mean(m, seconds: 6, skip: 2) { $0.cpuUsage }
-        set("cpu", free < 0.7 ? .partly : limited < 0.6 ? .works : .fails, String(format: "%.0f %% busy without a limit, %.0f %% when limited to 40 %%", free * 100, limited * 100) + (free < 0.7 ? "" : ". Programs of macOS itself are never slowed."))
+        if stopped() { return }
+        set("cpu", free < 0.7 ? .partly : limited < 0.6 ? .works : .fails, String.localizedStringWithFormat("%.0f %% busy without a limit, %.0f %% when limited to 40 %%", free * 100, limited * 100) + (free < 0.7 ? "" : ". Programs of macOS itself are never slowed."))
         _ = await send { _ in }
     }
 
@@ -198,12 +267,12 @@ final class DeviceCheck: ObservableObject {
         guard !speeds.isEmpty else { return }
         var now = [Double]()
         for _ in 0..<25 where !stopAsked {
-            m.refreshFans(); now = m.fans.map(\.actualRPM)
+            m.refreshFansNow(); now = m.fans.map(\.actualRPM)
             if zip(now, speeds).allSatisfy({ abs($0 - Double($1)) < Double($1) * 0.1 }) { break }
             await pause(1)
         }
         let ok = !now.isEmpty && zip(now, speeds).allSatisfy { abs($0 - Double($1)) < Double($1) * 0.1 }
-        let text = "Asked for \(speeds.map(String.init).joined(separator: " / ")), turning at \(now.map { String(Int($0)) }.joined(separator: " / ")) RPM."
+        let text = "Asked for \(speeds.map(String.init).joined(separator: " / ")), turning at \(now.map { String(Int($0)) }.joined(separator: " / ")) rpm."
         set("fans", ok ? .works : .fails, ok || s?.lastEvent.isEmpty != false ? text : text + " " + (s?.lastEvent ?? ""))
     }
 
@@ -213,10 +282,16 @@ final class DeviceCheck: ObservableObject {
         m.extraBrightness.start(); await pause(4)
         let f = m.extraBrightness.factor, top = ExtraBrightness.tableTop ?? 1
         m.extraBrightness.stop()
-        set("light", f > 1.05 && top > 1.05 ? .works : .fails, f > 1.05 ? String(format: "macOS allowed %.0f %% of the normal signal.", f * 100) : (m.extraBrightness.note ?? "macOS allowed nothing extra."))
+        set("light", f > 1.05 && top > 1.05 ? .works : .fails, f > 1.05 ? String.localizedStringWithFormat("macOS allowed %.0f %% of the normal signal.", f * 100) : (m.extraBrightness.note ?? "macOS allowed nothing extra."))
     }
 
     // MARK: result
+
+    /// The GPU limit, fans and GPU memory either worked or are not on this Mac, and all was given back.
+    static func passed(started: Bool, stopped: Bool, outcomes: [(id: String, outcome: Outcome)]) -> Bool {
+        let needed = ["gpu", "fans", "memory", "back"]
+        return started && !stopped && needed.allSatisfy { id in outcomes.contains { $0.id == id && ($0.outcome == .works || $0.outcome == .missing) } }
+    }
 
     var summary: String {
         let works = items.filter { $0.outcome == .works }.count, bad = items.filter { $0.outcome == .fails }, none = items.filter { $0.outcome == .missing }.count
@@ -239,16 +314,16 @@ struct CheckTab: View {
             Section {
                 HStack {
                     VStack(alignment: .leading, spacing: 3) {
-                        Text("Does everything really work on this Mac?").font(.headline)
-                        Text("\(model.chip.name) · \(model.chip.modelID) · \(Int(model.chip.memoryGB)) GB").font(.callout).foregroundStyle(.secondary)
+                        Text("Does everything really work on this Mac?").scaledFont(.headline)
+                        Text("\(model.chip.name) · \(model.chip.modelID) · \(Int(model.chip.memoryGB)) GB").scaledFont(.callout).foregroundStyle(Ink.muted)
                     }
                     Spacer()
                     if check.running { ProgressView().controlSize(.small); Button("Stop") { check.stop() } }
                     else { Button(check.finishedAt == nil ? "Check now" : "Check again") { check.copied = false; Task { await check.run(model) } }.buttonStyle(.borderedProminent) }
                 }
                 Text("About one minute. Every control is switched on for a moment and its effect is measured: the GPU and CPU work hard, the fans get louder and the screen gets brighter. Then everything goes back to how it was. Save your work and stop heavy jobs first; busy apps are slowed for a few seconds.")
-                    .font(.caption).foregroundStyle(.secondary)
-                if !check.message.isEmpty { Text(check.message).font(.callout).foregroundStyle(.orange) }
+                    .scaledFont(.caption).foregroundStyle(Ink.muted)
+                if !check.message.isEmpty { Text(check.message).scaledFont(.callout).foregroundStyle(Ink.warning) }
             }
             if !check.items.isEmpty {
                 Section {
@@ -257,13 +332,13 @@ struct CheckTab: View {
                             icon(i.outcome).frame(width: 18)
                             VStack(alignment: .leading, spacing: 1) {
                                 Text(i.title)
-                                if !i.detail.isEmpty { Text(i.detail).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
+                                if !i.detail.isEmpty { Text(i.detail).scaledFont(.caption).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true) }
                             }
                             Spacer()
-                            Text(i.outcome.rawValue).font(.callout).foregroundStyle(.secondary)
+                            Text(i.outcome.rawValue).scaledFont(.callout).foregroundStyle(Ink.muted)
                         }
                     }
-                } footer: { if check.finishedAt != nil { Text(check.summary) } }
+                } footer: { if check.finishedAt != nil { Text(check.summary).foregroundStyle(Ink.muted) } }
             }
             if check.finishedAt != nil {
                 Section {
@@ -272,7 +347,7 @@ struct CheckTab: View {
                         Button("Share it on GitHub…") { share() }
                     }
                     Text("PerfLimiter was developed on one MacBook Pro. Your result shows others with the same Mac what works. It contains the chip, the model, macOS and the lines above, nothing personal. The button opens GitHub in your browser with the text filled in; you decide whether to send it.")
-                        .font(.caption).foregroundStyle(.secondary)
+                        .scaledFont(.caption).foregroundStyle(Ink.muted)
                 }
             }
         }
@@ -280,9 +355,9 @@ struct CheckTab: View {
     }
     @ViewBuilder private func icon(_ o: DeviceCheck.Outcome) -> some View {
         switch o {
-        case .works: Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
-        case .fails: Image(systemName: "xmark.octagon.fill").foregroundStyle(.red)
-        case .partly: Image(systemName: "questionmark.circle.fill").foregroundStyle(.orange)
+        case .works: Image(systemName: "checkmark.circle.fill").foregroundStyle(Ink.free)
+        case .fails: Image(systemName: "xmark.octagon.fill").foregroundStyle(FanInk.warn)
+        case .partly: Image(systemName: "questionmark.circle.fill").foregroundStyle(Ink.warning)
         case .missing: Image(systemName: "minus.circle.fill").foregroundStyle(.secondary)
         case .running: ProgressView().controlSize(.mini)
         case .waiting: Image(systemName: "circle").foregroundStyle(.tertiary)

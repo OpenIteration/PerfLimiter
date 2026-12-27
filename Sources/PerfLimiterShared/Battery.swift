@@ -12,14 +12,43 @@ public struct BatteryReading: Sendable {
     public var fullyCharged = false
     /// Positive = charging, negative = discharging (W). nil when not reported.
     public var batteryWatts: Double?
+    /// Energy left: the charge the controller reports times the voltage now. An estimate; nil when not reported.
+    public var remainingWh: Double?
+    /// Voltage of the battery (V). nil when not reported.
+    public var batteryVolts: Double?
     public var adapterWatts: Int?
     /// Minutes; nil = unknown or still calculating.
     public var minutesRemaining: Int?
     public var cycleReferenceFromBattery: Int?
     public var takenAt = Date()
     public var capacitySource = ""
+    /// Any UPS macOS lists, apart from the Mac's own battery.
+    public var ups: [UPSReading] = []
     /// True only in developer test mode, when the level or power source was overridden.
     public var simulated = false
+
+    /// What is shown before the first reading has arrived.
+    public static var notYet: BatteryReading {
+        var r = BatteryReading(facts: BatteryFacts(hasBattery: false, modelIdentifier: ""))
+        r.takenAt = .distantPast
+        return r
+    }
+    public var hasArrived: Bool { takenAt != .distantPast }
+    /// The app reads at least every 15 s; a reading this old means reading has stopped working
+    /// (or the Mac has just woken), and nothing is decided from it.
+    public static let staleAfter: TimeInterval = 120
+    public func age(now: Date) -> TimeInterval { max(0, now.timeIntervalSince(takenAt)) }
+    public func isStale(now: Date) -> Bool { !simulated && age(now: now) > Self.staleAfter }
+}
+
+/// An external battery (UPS). Shown by itself: it is not the Mac's battery and nothing is decided from it.
+public struct UPSReading: Sendable, Equatable {
+    public var name: String
+    public var chargePercent: Double?
+    /// True while the UPS is feeding from its own battery.
+    public var onItsBattery: Bool
+    public var isCharging: Bool
+    public var minutesRemaining: Int?
 }
 
 public enum BatteryReader {
@@ -53,26 +82,9 @@ public enum BatteryReader {
 
     public static func read() -> BatteryReading {
         var r = BatteryReading(facts: BatteryFacts(hasBattery: false, modelIdentifier: modelIdentifier()))
-        // Internal battery only (a UPS is a different kind of power source and is ignored here).
         if let blob = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
            let list = IOPSCopyPowerSourcesList(blob)?.takeRetainedValue() as? [CFTypeRef] {
-            for ps in list {
-                guard let d = IOPSGetPowerSourceDescription(blob, ps)?.takeUnretainedValue() as? [String: Any],
-                      d[kIOPSTypeKey] as? String == kIOPSInternalBatteryType else { continue }
-                r.facts.hasBattery = true
-                if let cur = d[kIOPSCurrentCapacityKey] as? Double, let mx = d[kIOPSMaxCapacityKey] as? Double, mx > 0 { r.facts.chargePercent = cur / mx * 100 }
-                r.onAC = d[kIOPSPowerSourceStateKey] as? String == kIOPSACPowerValue
-                r.isCharging = d[kIOPSIsChargingKey] as? Bool ?? false
-                r.fullyCharged = d[kIOPSIsChargedKey] as? Bool ?? false
-                switch d[kIOPSBatteryHealthKey] as? String {
-                case "Good": r.facts.condition = .normal
-                case "Fair", "Poor", "Check Battery": r.facts.condition = .serviceRecommended
-                default: r.facts.condition = .unknown
-                }
-                if let c = d[kIOPSBatteryHealthConditionKey] as? String, !c.isEmpty { r.facts.condition = .serviceRecommended }
-                if r.onAC { if let m = d[kIOPSTimeToFullChargeKey] as? Int, m > 0, r.isCharging { r.minutesRemaining = m } }
-                else if let m = d[kIOPSTimeToEmptyKey] as? Int, m > 0 { r.minutesRemaining = m }
-            }
+            apply(sources: list.compactMap { IOPSGetPowerSourceDescription(blob, $0)?.takeUnretainedValue() as? [String: Any] }, to: &r)
         }
         if let a = IOPSCopyExternalPowerAdapterDetails()?.takeRetainedValue() as? [String: Any] { r.adapterWatts = a[kIOPSPowerAdapterWattsKey] as? Int }
         guard r.facts.hasBattery else { return r }
@@ -95,6 +107,49 @@ public enum BatteryReader {
             // Amperage is a signed 64-bit value: negative while discharging.
             r.batteryWatts = mV / 1000 * Double(mA) / 1000
         }
+        let left = (data?["AppleRawCurrentCapacity"] ?? data?["RemainingCapacity"] ?? prop("AppleRawCurrentCapacity")) as? NSNumber
+        r.remainingWh = energy(mAh: left?.doubleValue, mV: (prop("Voltage") as? NSNumber)?.doubleValue)
+        r.batteryVolts = (prop("Voltage") as? NSNumber).map { $0.doubleValue / 1000 }.flatMap { $0 > 0 ? $0 : nil }
         return r
+    }
+
+    /// nil for readings no Mac battery can give.
+    static func energy(mAh: Double?, mV: Double?) -> Double? {
+        guard let mAh, let mV, mAh > 0, mAh < 20_000, mV > 5000, mV < 20_000 else { return nil }
+        return mAh * mV / 1_000_000
+    }
+
+    /// The power-source descriptions macOS lists, sorted into the Mac's battery and any UPS.
+    /// No serial number or other identifier is taken from them.
+    public static func apply(sources: [[String: Any]], to r: inout BatteryReading) {
+        for d in sources {
+            let type = d[kIOPSTypeKey] as? String
+            let current = (d[kIOPSCurrentCapacityKey] as? NSNumber)?.doubleValue
+            let most = (d[kIOPSMaxCapacityKey] as? NSNumber)?.doubleValue
+            let percent = current.flatMap { c in most.flatMap { $0 > 0 ? c / $0 * 100 : nil } }
+            let state = d[kIOPSPowerSourceStateKey] as? String
+            let charging = d[kIOPSIsChargingKey] as? Bool ?? false
+            let toEmpty = (d[kIOPSTimeToEmptyKey] as? NSNumber)?.intValue
+            if type == kIOPSUPSType {
+                let onIt = state == kIOPSBatteryPowerValue
+                r.ups.append(UPSReading(name: d[kIOPSNameKey] as? String ?? "UPS", chargePercent: percent, onItsBattery: onIt,
+                                        isCharging: charging, minutesRemaining: onIt ? toEmpty.flatMap { $0 > 0 ? $0 : nil } : nil))
+                continue
+            }
+            guard type == kIOPSInternalBatteryType else { continue }
+            r.facts.hasBattery = true
+            if let percent { r.facts.chargePercent = percent }
+            r.onAC = state == kIOPSACPowerValue
+            r.isCharging = charging
+            r.fullyCharged = d[kIOPSIsChargedKey] as? Bool ?? false
+            switch d[kIOPSBatteryHealthKey] as? String {
+            case "Good": r.facts.condition = .normal
+            case "Fair", "Poor", "Check Battery": r.facts.condition = .serviceRecommended
+            default: r.facts.condition = .unknown
+            }
+            if let c = d[kIOPSBatteryHealthConditionKey] as? String, !c.isEmpty { r.facts.condition = .serviceRecommended }
+            if r.onAC { if let m = (d[kIOPSTimeToFullChargeKey] as? NSNumber)?.intValue, m > 0, charging { r.minutesRemaining = m } }
+            else if let m = toEmpty, m > 0 { r.minutesRemaining = m }
+        }
     }
 }

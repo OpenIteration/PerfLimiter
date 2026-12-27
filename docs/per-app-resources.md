@@ -31,6 +31,20 @@ Each app is independent of **Limit performance**, of the fans, GPU memory and Su
 | GPU limit for one app | – | **Not possible** | No control was found that names one process | Use the GPU slider for the whole Mac |
 | Memory limit for one app | – | **Not offered** | macOS refuses it to ordinary programs. The kernel's limit is meant for system services, and going over it ends the process | Use the alert |
 
+### What each row rests on
+
+The same features, with what the table above leaves out. "Tested on" is always one Mac, Mac16,5 with macOS 27.3; nothing
+here has been run on another model or macOS version. "Shown wrong by" is the observation that would disprove the claim.
+
+| Feature | Mechanism | Privilege | Tested on | Side effects | Restore | Shown wrong by | Decision | Fallback |
+|---|---|---|---|---|---|---|---|---|
+| List of running apps, CPU and memory | macOS process accounting (`proc_listallpids`, `proc_pid_rusage`) | Your own account | Mac16,5: test programs with a known load and known memory | None, it only reads | Nothing to restore | A test program with a known load or memory reading differently | Offered | "≥" for a sum with a missing part |
+| CPU budget for one app | `SIGSTOP` and `SIGCONT` in 100 ms slices, from the helper | Root helper; only the person logged in at the screen can set one | Mac16,5: throwaway test apps only, never a real app | Stutter, long loads, broken audio; longer pauses the tighter the budget | **Release**, **Quit & restore**, `plctl off`, the time limit, the app quitting, 15 s of silence; the watchdog if the helper dies or hangs | `scripts/lab/apps.py` finding an average off by more than the larger of 0.10 cores and 10 %, or a process left paused | Offered, called approximate | Without the helper: the list and memory alerts still work, no budget |
+| Memory alert for one app | The app compares the footprint with your number | Your own account; notification permission to reach you outside the menu | Mac16,5: simulated readings and a throwaway app; a delivered notification was never seen | A warning, nothing else | Nothing was changed; switch the alert off | The test app passing the number with no warning, repeated warnings for one crossing, or its memory or process changing | Offered as a warning only | The warning in the menu and window |
+| GPU activity | The graphics driver's per-process GPU time in the I/O registry (undocumented) | Your own account | Mac16,5: compared with Metal's timing | None, it only reads | Nothing to restore | Figures far from the Metal comparison under "GPU reading" below | Shown as an estimate, never as a percentage | "–" |
+| GPU limit for one app | None found | – | Mac16,5 | – | – | An interface that limits one process's GPU time and leaves the others alone | Not offered | The GPU slider for the whole Mac, where the driver accepts it |
+| Memory limit for one app | `memorystatus_control`, rejected | Refused to ordinary programs | Mac16,5 | Would end the process when passed | – | The call being accepted for another app and holding it down without ending it | Not offered | The memory alert |
+
 ## What was tried and rejected
 
 - **The kernel's own CPU percentage** (`proc_rlimit_control`) applies only to the calling process. On another process it answers "Operation not permitted", and the test process went on using a full core.
@@ -92,8 +106,8 @@ The app's own functions were called in the order a person would use them, on the
 | App killed, app quit, `plctl off`, each with two budgets held | Both apps back at full speed in the check that follows within 4 s, nothing left paused |
 | **Limit performance** at CPU 10 % and GPU 30 % for 55 s, while two apps hold budgets of 0.5 and a third wants 4 cores | Before: 0.50, 0.50 and 4.0 cores. During: 0.33, 0.13 and 0.55, together below the Mac-wide 1.6 cores. After: full speed at once |
 
-Most of these are averages over 5 to 21 seconds, so less exact than the table above. At CPU 10 % apps run on the efficiency cores
-only, and one worker once waited 0.67 seconds: expect strong stutter at such a low level. The GPU power target was set to 21 W and
+Most of these are averages over 5 to 21 seconds, so less exact than the table above. At CPU 10 % apps are at background priority,
+which favours the efficiency cores, and one worker once waited 0.67 seconds: expect strong stutter at such a low level. The GPU power target was set to 21 W and
 given back; it was not tested with a GPU load in this run.
 
 **GPU reading against Metal's own timing.** One program using part of the GPU: 0.82 to 0.89 of Metal's figure. One

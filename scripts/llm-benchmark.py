@@ -10,11 +10,15 @@ at the end, also on error or Ctrl-C.
 
 Usage:
   scripts/llm-benchmark.py --url http://127.0.0.1:8000/v1 --model MODEL_ID [--levels default,80,50,30] [--runs 2]
-Output: JSON lines on stdout and in build/bench/llm.jsonl.
+Output: JSON lines on stdout and in build/bench/llm.jsonl. scripts/compare-runs-export.py turns them into a
+file for Settings → AI models → Compare runs.
+
+It switches limits, and off means off: `plctl off` also ends fans, GPU memory and app budgets you set yourself.
 """
 import argparse, json, os, subprocess, sys, threading, time, urllib.request, uuid
 
 CTL = os.environ.get("CTL", "/usr/local/bin/plctl")
+PMSET = os.environ.get("PMSET", "/usr/bin/pmset")
 PROMPT = ("Write a detailed, well-structured essay of about 1,500 words on how a laptop's power limits "
           "affect sustained performance, temperature, fan noise and battery life. Use plain language.")
 FILLER = ("Apple Silicon Macs share one pool of memory between the CPU, GPU and Neural Engine. The firmware "
@@ -38,7 +42,7 @@ class Watch:
             f = line.split()
             if len(f) >= 13 and f[0].endswith("s"):
                 try:
-                    self.rows.append(dict(gpu_w=float(f[5]), soc_c=float(f[10]), chip_w=float(f[11]), mac_w=float(f[12])))
+                    self.rows.append(dict(at=time.monotonic(), cap_w=None if f[6] == "none" else float(f[6]), gpu_w=float(f[5]), soc_c=float(f[10]), chip_w=float(f[11]), mac_w=float(f[12])))
                 except ValueError:
                     pass
 
@@ -58,7 +62,7 @@ def stream(url, model, max_tokens, prompt=PROMPT):
     }).encode()
     req = urllib.request.Request(url.rstrip("/") + "/chat/completions", data=body,
                                  headers={"Content-Type": "application/json"})
-    t0 = time.time(); first = None; chunks = 0; usage = None
+    t0 = time.monotonic(); first = None; chunks = 0; usage = None; done = False
     with urllib.request.urlopen(req, timeout=600) as r:
         for raw in r:
             line = raw.decode("utf-8", "ignore").strip()
@@ -66,6 +70,7 @@ def stream(url, model, max_tokens, prompt=PROMPT):
                 continue
             data = line[5:].strip()
             if data == "[DONE]":
+                done = True
                 break
             try:
                 obj = json.loads(data)
@@ -77,15 +82,38 @@ def stream(url, model, max_tokens, prompt=PROMPT):
                 delta = ch.get("delta", {})
                 if delta.get("content") or delta.get("reasoning_content") or delta.get("reasoning"):
                     if first is None:
-                        first = time.time()
+                        first = time.monotonic()
                     chunks += 1
-    end = time.time()
+    end = time.monotonic()
     tokens = (usage or {}).get("completion_tokens") or chunks
     prompt_tokens = (usage or {}).get("prompt_tokens")
     decode_s = max(end - (first or end), 1e-6)
     ttft = (first or end) - t0
     return dict(ttft_s=round(ttft, 3), prefill_tok_per_s=round(prompt_tokens / ttft, 1) if prompt_tokens and ttft > 0 else None, decode_s=round(decode_s, 2), tokens=tokens,
-                prompt_tokens=prompt_tokens, tok_per_s=round(tokens / decode_s, 2), total_s=round(end - t0, 2))
+                prompt_tokens=prompt_tokens,
+                # What the exporter needs to trust a row: where the count is from, and that the answer ended.
+                token_source="usage" if (usage or {}).get("completion_tokens") else "chunks", complete=done and first is not None,
+                window=(first or end, end), tok_per_s=round(tokens / decode_s, 2), total_s=round(end - t0, 2))
+
+
+def decode_power(samples, window):
+    """Chip power between the first and the last token only. A reading covers the second before it, so
+    the first one inside the window still holds some of the prompt and is left out."""
+    inside = [s for s in samples if window[0] <= s["at"] <= window[1]][1:]
+    if not inside:
+        return dict(decode_samples=0)
+    caps = {s["cap_w"] for s in inside}
+    return dict(decode_samples=len(inside), decode_chip_w=round(sum(s["chip_w"] for s in inside) / len(inside), 3),
+                decode_cap_w=caps.pop() if len(caps) == 1 else "changed")
+
+
+def power_source():
+    """"ac", "battery" or None when macOS does not say."""
+    try:
+        out = subprocess.run([PMSET, "-g", "batt"], capture_output=True, text=True, timeout=5).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return "ac" if "'AC Power'" in out else "battery" if "'Battery Power'" in out else None
 
 
 def main():
@@ -100,6 +128,7 @@ def main():
     a = ap.parse_args()
     os.makedirs("build/bench", exist_ok=True)
     log = open("build/bench/llm.jsonl", "w")
+    session = uuid.uuid4().hex[:12]      # one start of this script: same Mac, system, model, server and prompts
     try:
         bad = [l for l in a.levels.split(",") if l != "default" and (not l.isdigit() or int(l) % 10 or int(l) > 100)]
         if bad:
@@ -118,17 +147,20 @@ def main():
                 if a.long_prompt:
                     long = FILLER * a.long_prompt + "\n\nSummarise the text above in one sentence."
                     r = stream(a.url, a.model, 16, long)
-                    pre = dict(long_prompt_tokens=r["prompt_tokens"], long_ttft_s=r["ttft_s"], long_prefill_tok_per_s=r["prefill_tok_per_s"])
+                    pre = dict(long_prompt_tokens=r["prompt_tokens"], long_ttft_s=r["ttft_s"], long_prefill_tok_per_s=r["prefill_tok_per_s"], long_complete=r["complete"])
                     time.sleep(3)
+                source = power_source()
                 w = Watch()
                 try:
                     res = stream(a.url, a.model, a.max_tokens)
                 finally:
                     samples = w.stop()
+                window = res.pop("window")
                 res.update(pre)
+                res.update(decode_power(samples, window), power_source=source if source == power_source() else "changed")
                 n = len(samples) or 1
                 avg = {k: round(sum(s[k] for s in samples) / n, 2) for k in ("gpu_w", "soc_c", "chip_w", "mac_w")} if samples else {}
-                row = dict(kind="llm", level=level, run=run, model=a.model, **res, **avg)
+                row = dict(kind="llm", record="perflimiter.run.v1", session=session, runs_planned=a.runs, level=level, run=run, model=a.model, **res, **avg)
                 if avg.get("chip_w"):
                     row["tok_per_joule_chip"] = round(res["tok_per_s"] / avg["chip_w"], 3)
                 print(json.dumps(row)); log.write(json.dumps(row) + "\n"); log.flush()

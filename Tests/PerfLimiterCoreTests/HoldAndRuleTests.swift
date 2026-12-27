@@ -6,6 +6,7 @@ private func id(_ pid: Int32, _ start: UInt64 = 100) -> ProcessIdentity { Proces
 
 private final class FakeMac: ProcessActuator, HoldLedger {
     var alive: [Int32: ProcessIdentity] = [:], stopped: Set<Int32> = [], background: Set<Int32> = [], log: [String] = []
+    var shellJobs: Set<Int32> = [], children: [Int32: [Int32]] = [:]
     var disk: [HoldEntry]? = [], canWrite = true, stubborn: Set<Int32> = [], refuses: Set<Int32> = [], beforePause: (() -> Void)?
     init(_ ids: ProcessIdentity...) { for i in ids { alive[i.pid] = i } }
     func look(_ i: ProcessIdentity) -> ProcessLook { alive[i.pid] == i ? (stopped.contains(i.pid) ? .stopped : .running) : .gone }
@@ -13,17 +14,49 @@ private final class FakeMac: ProcessActuator, HoldLedger {
     func resume(_ p: Int32) -> Bool { log.append("cont \(p)"); if refuses.contains(p) { return false }; if !stubborn.contains(p) { stopped.remove(p) }; return true }
     func setBackground(_ p: Int32, _ on: Bool) -> Bool { if on { #expect(disk?.contains { $0.id.pid == p && $0.background } == true); background.insert(p) } else { background.remove(p) }; return true }
     func isBackground(_ p: Int32) -> Bool { background.contains(p) }
+    func watchedByShell(_ p: Int32) -> Bool { shellJobs.contains(p) }
+    var looks = 0
+    func offspring(of roots: Set<ProcessIdentity>) -> [Offspring] {
+        looks += 1
+        var next = roots.flatMap { children[$0.pid] ?? [] }, out: [Offspring] = []
+        while let p = next.popLast() { if let i = alive[p] { out.append(Offspring(id: i, background: background.contains(p))) }; next += children[p] ?? [] }
+        return out
+    }
+    /// `parent` starts `child`, which inherits its priority.
+    func start(_ child: ProcessIdentity, by parent: Int32) { alive[child.pid] = child; children[parent, default: []].append(child.pid); if background.contains(parent) { background.insert(child.pid) } }
     func write(_ e: [HoldEntry]) -> Bool { guard canWrite else { return false }; disk = e; return true }
     func read() -> [HoldEntry]? { disk }
 }
 private func keeper(_ m: FakeMac, guarded: @escaping () -> Bool = { true }) -> HoldKeeper { HoldKeeper(actuator: m, ledger: m, guarded: guarded) }
 
 @Suite struct HoldKeeperTests {
+    @Test func manyNewlyConfinedProcessesTakeOneLookAtWhatTheyStarted() {
+        let ids = (1...5).map { id(Int32($0)) }, m = FakeMac()
+        for i in ids { m.alive[i.pid] = i }
+        keeper(m).admit(Set(ids), background: Set(ids))
+        #expect(m.looks == 1 && m.background.count == 5)
+    }
+    @Test func aConfinedProcessThatExitedBetweenPlansStillHasItsProgramsFreed() {
+        let m = FakeMac(id(1)), k = keeper(m)
+        k.admit([id(1)], background: [id(1)])
+        m.start(id(2), by: 1)                               // inherits the priority
+        m.alive[1] = nil
+        #expect(!k.pause(id(1)))                            // the pause turn sees it gone before the next plan
+        k.releaseAll()
+        #expect(!m.background.contains(2))
+    }
     @Test func pausesOnlyWhatWasAdmitted() {
         let m = FakeMac(id(1), id(2)), k = keeper(m)
         #expect(!k.pause(id(1)) && m.log.isEmpty)
         k.admit([id(1)]); #expect(k.pause(id(1)) && !k.pause(id(2)) && m.stopped == [1])
         k.resumeAll(); #expect(m.stopped.isEmpty && !m.log.contains("cont 2"))
+    }
+    @Test func aShellsJobIsNeverPaused() {
+        let m = FakeMac(id(1), id(2)), k = keeper(m); m.shellJobs = [1]
+        #expect(k.admit([id(1), id(2)], background: [id(1)]) == [id(1), id(2)])
+        #expect(!k.pause(id(1)) && k.pause(id(2)) && m.stopped == [2] && m.background == [1])     // priority only
+        m.shellJobs = []; #expect(k.pause(id(1)))
+        k.resumeAll(); m.shellJobs = [1]; #expect(!k.pause(id(1)) && m.stopped.isEmpty)           // `fg` since the plan
     }
     @Test func noRecordNoPause() {
         let m = FakeMac(id(1), id(2)), k = keeper(m); k.admit([id(1)]); k.pause(id(1)); m.canWrite = false
@@ -65,6 +98,33 @@ private func keeper(_ m: FakeMac, guarded: @escaping () -> Bool = { true }) -> H
     @Test func backgroundPriorityComesBackAfterTheWatchdogTookIt() {
         let m = FakeMac(id(1)), k = keeper(m); k.admit([id(1)], background: [id(1)]); _ = HoldKeeper.recover(actuator: m, ledger: m, clear: false); #expect(m.background.isEmpty)
         k.admit([id(1)], background: [id(1)]); #expect(m.background == [1]); k.releaseAll(); #expect(m.background.isEmpty)
+    }
+    @Test func whatAConfinedProcessStartedIsFreedWithIt() {
+        let m = FakeMac(id(1)), k = keeper(m); k.admit([id(1)], background: [id(1)])
+        m.start(id(2), by: 1); m.start(id(3), by: 2); k.admit([id(1)], background: [id(1)])
+        #expect(m.disk!.filter { $0.heir && $0.background }.map(\.id.pid) == [2, 3])
+        m.start(id(4), by: 3); k.releaseAll()                                        // started since the last look
+        #expect(m.background.isEmpty && m.disk == [])
+    }
+    @Test func theEndOfConfinementFreesThemToo() {
+        for stillSlowed in [true, false] {
+            let m = FakeMac(id(1)), k = keeper(m); k.admit([id(1)], background: [id(1)]); m.start(id(2), by: 1)
+            k.admit(stillSlowed ? [id(1)] : []); #expect(m.background.isEmpty, "\(stillSlowed)")
+        }
+    }
+    @Test func aChildThatWasInTheBackgroundBeforeStaysThere() {
+        let m = FakeMac(id(1)), k = keeper(m); m.start(id(2), by: 1); m.background = [2]
+        k.admit([id(1)], background: [id(1)]); k.admit([id(1)], background: [id(1)]); k.releaseAll(); #expect(m.background == [2])
+    }
+    @Test func aChildThatBecomesBusyIsStillFreed() {
+        let m = FakeMac(id(1)), k = keeper(m); k.admit([id(1)], background: [id(1)]); m.start(id(2), by: 1)
+        k.admit([id(1), id(2)], background: [id(1), id(2)]); k.releaseAll(); #expect(m.background.isEmpty)
+    }
+    @Test func recoveryFreesWhatWasStartedAndWakesNoneOfIt() {
+        let m = FakeMac(id(1)), k = keeper(m); k.admit([id(1)], background: [id(1)]); m.start(id(2), by: 1); k.admit([id(1)], background: [id(1)])
+        m.start(id(3), by: 1); m.stopped = [2]                                       // somebody else's stop
+        _ = HoldKeeper.recover(actuator: m, ledger: m)
+        #expect(m.background.isEmpty && m.stopped == [2] && !m.log.contains("cont 2"))
     }
     @Test func releaseNeverWakesWhatSomebodyElseStopped() {
         let m = FakeMac(id(1), id(2)), k = keeper(m); k.admit([id(1), id(2)]); k.pause(id(1)); m.stopped.insert(2)     // no pause of ours was tried on 2

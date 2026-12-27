@@ -9,6 +9,7 @@
 import SwiftUI
 import AppKit
 import Security
+import PerfLimiterCore
 import PerfLimiterShared
 
 struct ManagedApp: Equatable {
@@ -29,6 +30,8 @@ struct ManagedApp: Equatable {
     var alertState = MemoryAlertState()
     /// What was in force before the last Apply.
     var before: Before?
+    /// The app's average CPU just before a budget was first applied, when it was being read.
+    var coresBefore: Double?
     struct Before: Equatable { var budget: CPUBudget?; var alert: MemoryAlertRule?; var seconds: Double? }
     /// The rule the helper last took. After a refusal this one is still in force.
     var accepted: AppRule?
@@ -65,13 +68,15 @@ final class AppsModel: ObservableObject {
     @Published var showProcesses = false
     @Published private(set) var parts: [(id: ProcessIdentity, name: String, cores: Double?, bytes: UInt64?, controllable: Bool)] = []
     @Published private(set) var history: [ProcessIdentity: AppHistory] = [:]
+    /// Under memory pressure, while no list shows them: the one-minute app graphs start again.
+    func dropHistory() { if !menuVisible && !windowVisible { history = [:] } }
     @Published private(set) var ruleChangedAt: [ProcessIdentity: Double] = [:]
     @Published private(set) var pinned = Set(UserDefaults.standard.stringArray(forKey: "apps.pinned") ?? [])
     @Published private(set) var saved: [String: SavedApp] = [:]
     @Published var searchWanted = 0
     @Published private(set) var now = 0.0
     var menuVisible = false { didSet { if menuVisible != oldValue { visibilityChanged(menuVisible) } } }
-    var windowVisible = false { didSet { if windowVisible != oldValue { visibilityChanged(windowVisible) } } }
+    var windowVisible = false { didSet { if windowVisible != oldValue { visibilityChanged(windowVisible); app.activityChanged() } } }
     /// The pointer is over a list: rows stay where they are.
     var hovering = false
 
@@ -154,17 +159,23 @@ final class AppsModel: ObservableObject {
 
     // MARK: looking
 
+    /// Something here has to be looked after once a second (see Cadence).
+    var needsTicking: Bool { budgetCount > 0 || alertCount > 0 || unsure || waitingSince != nil || managed.values.contains { $0.sending } }
+
     /// Once a second from the app's own timer.
     func tick() {
         ticks += 1; if example { return }
         let visible = menuVisible || windowVisible
-        if visible { look() } else if alertCount > 0, ticks % 2 == 0 { look() }
+        if visible || (monitoring && ticks % 3 == 0) { look() } else if alertCount > 0, ticks % 2 == 0 { look() }
         if session != 0, managed.values.contains(where: { $0.rule != nil }), ticks % (visible ? 1 : 3) == 0 { askHelper() }
         let late = Self.clock() - aliveAt > Self.longestSilence && (waitingSince.map { Self.clock() - $0 > Self.patience } ?? false)
         if late != silent { silent = late; app.appsChanged() }
         if unsure, !beginning, session == 0, app.helperReachable, ticks % 5 == 0 { push(automatic: true) }
         for (id, m) in managed { if let e = m.alertEnds, Self.clock() >= e { managed[id]!.alert = nil; managed[id]!.alertEnds = nil; clearWarning(id); drop(id) } }
     }
+
+    /// The Monitor page is open and shows the apps holding the most memory.
+    var monitoring = false { didSet { if monitoring, !oldValue { look() } } }
 
     private func visibilityChanged(_ on: Bool) {
         if on {
@@ -207,7 +218,7 @@ final class AppsModel: ObservableObject {
     private func look() {
         guard !example, !looking else { return }
         refreshCatalog(); looking = true; lookNumber += 1
-        let number = lookNumber, entries = catalog, wanted = selected, excluded = Protected.names.union(app.config.excludedApps), background = windowVisible && filter == .background
+        let number = lookNumber, entries = catalog, wanted = selected, excluded = app.config.excludedApps, background = windowVisible && filter == .background
         let sampler = sampler
         queue.async { [weak self] in
             let r = sampler.look(entries.map(\.instance), detail: wanted, excluded: excluded, loose: background)
@@ -260,6 +271,24 @@ final class AppsModel: ObservableObject {
         guard id != selected else { return }
         selected = id; parts = []; loadDraft(); if id != nil { look() }
     }
+    /// The explanation beside "what is busy" is shown until it is acknowledged.
+    @Published var busyExplained = UserDefaults.standard.bool(forKey: "busyExplained") {
+        didSet { if !example, !HelperClient.readOnly { UserDefaults.standard.set(busyExplained, forKey: "busyExplained") } }
+    }
+
+    private var busyApps: [(item: AppListItem, app: WhatIsBusy.App)] {
+        items.filter { !$0.background }.map { ($0, WhatIsBusy.App(name: $0.name, cores: $0.cores, bytes: $0.footprint, limitable: $0.lock == nil && !$0.budget && helperCanBudget)) }
+    }
+    func busyAnswer(gpuUsage: Double, memoryPressure: Int) -> WhatIsBusy.Answer {
+        WhatIsBusy.answer(apps: busyApps.map(\.app), logicalCPUs: logicalCPUs, gpuUsage: gpuUsage, memoryPressure: memoryPressure)
+    }
+    /// Opens the app's page with the budget filled in. Nothing is applied until Apply is pressed there.
+    func prepareBudget(for name: String, cores: Double) {
+        guard let i = busyApps.first(where: { $0.app.name == name && $0.app.limitable })?.item else { return }
+        openWindow(i.id)
+        draft.cpuOn = true; draft.cpuUnit = .cores; draft.cpuText = AppText.number(cores); draft.seconds = 900
+    }
+
     private func loadDraft() {
         guard let id = selected else { baseDraft = AppDraft(); draft = baseDraft; return }
         let m = managed[id]
@@ -287,14 +316,27 @@ final class AppsModel: ObservableObject {
         if c.budget != nil { UserDefaults.standard.set(true, forKey: "apps.warned") }
     }
 
+    /// An ordinary budget of one core with a time limit. The app's memory alert stays as it was,
+    /// also for how long it lasts.
+    func quickBudget(_ id: ProcessIdentity, seconds: Double) {
+        guard let i = item(id), case .success(let b) = CPUBudget.make(QuickBudget.cores, .cores, logicalCPUs: logicalCPUs),
+              QuickBudget.refusal(quickChoice(i), helperCanBudget: helperCanBudget) == nil else { return }
+        let alert = managed[id]?.alert, alertEnds = managed[id]?.alertEnds
+        guard set(i, budget: b, alert: alert, seconds: seconds) else { return }
+        managed[id]?.alertEnds = alertEnds
+        UserDefaults.standard.set(true, forKey: "apps.warned")
+        if selected == id { loadDraft() }
+    }
+
     /// False when nothing was changed.
-    @discardableResult private func set(_ i: AppListItem, budget: CPUBudget?, alert: MemoryAlertRule?, seconds: Double?, undoable: Bool = true, automatic: Bool = false) -> Bool {
+    @discardableResult func set(_ i: AppListItem, budget: CPUBudget?, alert: MemoryAlertRule?, seconds: Double?, undoable: Bool = true, automatic: Bool = false) -> Bool {
         if example { return false }
         var m = managed[i.id] ?? ManagedApp(target: AppTarget(main: i.id, bundleID: i.bundleID), name: i.name, path: i.path)
         if budget != nil, m.rule == nil, budgetCount >= AppRuleBook.maxRules { m.note = Self.full; managed[i.id] = m; mark(); return false }
         m.before = undoable ? .init(budget: m.rule?.budget, alert: m.alert, seconds: m.seconds) : nil
         m.note = nil; m.last = nil; m.seconds = seconds
         let had = m.rule
+        if had == nil, budget != nil { m.coresBefore = history[i.id]?.mean(last: 30)?.cores }
         if let budget {
             // A new choice gets a new id, so its time starts now and a late answer to the old one cannot be mistaken for it.
             if had?.budget != budget || had?.seconds != seconds || m.status?.state.isLive == false { m.rule = AppRule(target: m.target, budget: budget, seconds: seconds); m.status = nil; m.sending = true }
@@ -403,7 +445,15 @@ final class AppsModel: ObservableObject {
             guard let r = managed[id]!.rule else { continue }
             let st = s.rules.first { $0.id == r.id } ?? { var x = AppRuleStatus(id: r.id, target: r.target, state: .refused); x.note = "The helper no longer holds this budget."; return x }()
             if st.state.isLive || st.state == .failed { if managed[id]!.status != st { managed[id]!.status = st } }
-            else { managed[id]!.last = r; managed[id]!.rule = nil; managed[id]!.accepted = nil; managed[id]!.status = nil; managed[id]!.note = st.note; mark(); if selected == id, !isDirty { loadDraft() } }
+            else {
+                var note = st.note
+                if st.state == .expired {
+                    let m = managed[id]!
+                    note = BudgetEnd.note(reason: st.note, app: m.name, budget: AppText.budget(r.budget.cores(logicalCPUs: logicalCPUs), r.budget.unit, logicalCPUs),
+                                          protected: st.protectedMembers, alertStays: m.alert != nil, coresBefore: m.coresBefore, coresDuring: history[id]?.mean(last: 60))
+                }
+                managed[id]!.last = r; managed[id]!.rule = nil; managed[id]!.accepted = nil; managed[id]!.status = nil; managed[id]!.note = note; mark(); if selected == id, !isDirty { loadDraft() }
+            }
         }
     }
     /// The connection is gone, and with it every budget: the helper ends them when it closes.
@@ -496,15 +546,17 @@ private final class Sampler: @unchecked Sendable {
     struct Result { var at = 0.0, use: [ProcessIdentity: AppUse] = [:], unresolved: [ProcessIdentity: Int] = [:], loose: [AppListItem] = []; var parts: [(id: ProcessIdentity, name: String, cores: Double?, bytes: UInt64?, controllable: Bool)] = [] }
     private let table = ProcessTable()
     private var meter = UseMeter()
+    private let bundleNames = BundleNames()
 
-    func look(_ apps: [AppInstance], detail: ProcessIdentity?, excluded: Set<String>, loose: Bool) -> Result {
+    func look(_ apps: [AppInstance], detail: ProcessIdentity?, excluded: [String], loose: Bool) -> Result {
         let records = table.read(uid: getuid(), gpu: true), t = ProcessTable.now(), a = AppGrouping.assign(records, to: apps)
         let taken = Set(a.members.values.joined().map(\.id)); var groups = a.members
         for r in records where !taken.contains(r.id) { groups[r.id] = [r] }                       // measured too, so switching to the background list shows numbers at once
         var out = Result(); out.at = Double(t) / 1e9; out.use = meter.add(groups, at: t); out.unresolved = a.unresolved
         if let d = detail, let m = a.members[d] {
             let per = out.use[d]?.perProcess ?? [:]
-            out.parts = m.map { ($0.id, $0.name, per[$0.id], $0.footprint, !excluded.contains($0.name) && !ProcessTable.isSystemPath($0.path)) }.sorted { ($0.0 == d ? 0 : 1, -($0.2 ?? 0), $0.0.pid) < ($1.0 == d ? 0 : 1, -($1.2 ?? 0), $1.0.pid) }
+            let listed = NeverSlow.covered(records, typed: excluded, shownNames: bundleNames.of)
+            out.parts = m.map { ($0.id, $0.name, per[$0.id], $0.footprint, !Protected.names.contains($0.name) && !listed.contains($0.id) && !ProcessTable.isSystemPath($0.path)) }.sorted { ($0.0 == d ? 0 : 1, -($0.2 ?? 0), $0.0.pid) < ($1.0 == d ? 0 : 1, -($1.2 ?? 0), $1.0.pid) }
         }
         if loose {
             out.loose = records.filter { !taken.contains($0.id) }.map { r in
