@@ -138,8 +138,8 @@ extension WholeApp { @MainActor @Suite(.serialized, .enabled(if: isolated)) stru
         let looking = Set(["", "Find anything", "Back to Live", "In Replay", "Close", "Previous note", "Next note", "Turn to the left", "Turn to the right"])
         let parts = Set(HardwareFacts.items(m.hardwareSeen).map(\.name))
         #expect(parts.contains { $0.hasPrefix("CPU") } && parts.contains { $0.hasPrefix("Memory") })
-        for part in ["CPU", part(m).name, "Memory", "Battery"] {
-            guard let row = b.buttons.first(where: { $0.hasPrefix(part) }) else { Issue.record("\(part): \(b.buttons)"); continue }
+        for part in ["CPU", "GPU", "Memory", "Battery"] where parts.contains(where: { $0.hasPrefix(part) }) {      // a virtual Mac has no GPU and no battery
+            guard let row = b.buttons.first(where: { $0.hasPrefix(part) }) else { Issue.record("\(part) is not on the page: \(b.buttons)"); continue }
             b.press(row); await b.turn(0.3)
             #expect(m.settingsTab == "hardware")
             let others = b.buttons.filter { !looking.contains($0) && !parts.contains($0) }
