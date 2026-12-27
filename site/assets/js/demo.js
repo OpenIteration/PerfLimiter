@@ -1,5 +1,5 @@
 /* The measured example. Every position of the slider is a setting that was really measured. */
-import { $, $$, el, num, getJSON, share } from './lib.js';
+import { $, $$, el, num, getJSON, share, offline, CANCELLED } from './lib.js';
 
 const TEST = 'synthetic test on one M4 Max with PerfLimiter';
 const UNITS = { gflops: 'GFLOP/s', mops: 'Mops/s' };
@@ -9,12 +9,20 @@ const ok = (rows, keys) => (Array.isArray(rows) ? rows : [])
 const pct = (v, base) => Math.round((v / base) * 100);
 const setting = (level) => (level === 100 ? 'Off' : `${level}%`);
 
+/* The change against limits off, in whole percent. Power and throughput are 100 less what is left, so they agree with the
+   "kept" figures. Work per watt is throughput over power; under 1 W a one-decimal reading is too coarse to divide by. */
+const less = (v, base) => 100 - pct(v, base);
+const more = (v, base) => Math.round((v / base - 1) * 100);
+const moved = (n, down, up) => (n === 0 ? 'Unchanged' : `${Math.abs(n)}% ${n > 0 ? up : down}`);
+const changes = (power, work, perWatt) => [moved(-power, 'lower', 'higher'), moved(-work, 'lower', 'higher'), perWatt === null ? 'Not given' : moved(perWatt, 'lower', 'higher')];
+
 export function readBench(d) {
   if (!d || d.measured !== true) return null;
   const sets = {
     gpu: {
       name: 'GPU', start: 50, rows: ok(d.gpu, ['power_w', 'gflops']),
       bars: [['GPU power', 'power_w', 1, 'W', 'power'], ['Synthetic throughput', 'gflops', 0, UNITS.gflops, 'work']],
+      change: (r, b) => changes(less(r.power_w, b.power_w), less(r.gflops, b.gflops), r.power_w >= 1 ? more(r.gflops / r.power_w, b.gflops / b.power_w) : null),
       verdict: (r, b) => `The GPU used ${num(r.power_w, 1)} W instead of ${num(b.power_w, 1)} W and kept ${pct(r.gflops, b.gflops)}% of its throughput.`,
       job: (r, b) => `A job that takes 60 seconds with limits off would take about ${Math.round((60 * b.gflops) / r.gflops)} seconds.`,
       share: (r, b) => `GPU limit at ${r.level}%: ${num(r.power_w, 1)} W instead of ${num(b.power_w, 1)} W, ${pct(r.gflops, b.gflops)}% of synthetic throughput kept. One M4 Max test.`,
@@ -23,6 +31,7 @@ export function readBench(d) {
     cpu: {
       name: 'CPU', start: 50, rows: ok(d.cpu, ['cpu_w', 'mops']),
       bars: [['CPU power', 'cpu_w', 1, 'W', 'cpu'], ['Synthetic throughput', 'mops', 0, UNITS.mops, 'work']],
+      change: (r, b) => changes(less(r.cpu_w, b.cpu_w), less(r.mops, b.mops), r.cpu_w >= 1 ? more(r.mops / r.cpu_w, b.mops / b.cpu_w) : null),
       verdict: (r, b) => `The CPU used ${num(r.cpu_w, 1)} W instead of ${num(b.cpu_w, 1)} W and kept ${pct(r.mops, b.mops)}% of its throughput.`,
       job: (r, b) => { const s = Math.round((60 * b.mops) / r.mops); return `A job that takes 60 seconds with limits off would take about ${s < 120 ? `${s} seconds` : `${Math.round(s / 60)} minutes`}.${r.level <= 50 ? ' Low Power Mode is on at this setting.' : ''}`; },
       share: (r, b) => `CPU limit at ${r.level}%: ${num(r.cpu_w, 1)} W instead of ${num(b.cpu_w, 1)} W, ${pct(r.mops, b.mops)}% of synthetic throughput kept. One M4 Max test.`,
@@ -31,6 +40,8 @@ export function readBench(d) {
     llm: {
       name: 'GPU', start: 30, rows: ok(d.llm && d.llm.results, ['decode_tok_s', 'prefill_tok_s', 'chip_w', 'time_1500_tokens_s']),
       bars: [['Whole-chip power', 'chip_w', 1, 'W', 'power'], ['Writing the answer', 'decode_tok_s', 1, 'tokens/s', 'work'], ['Reading your prompt', 'prefill_tok_s', 0, 'tokens/s', 'work']],
+      // Work per watt here is answer tokens per joule of chip power, as in the table below.
+      change: (r, b) => changes(less(r.chip_w, b.chip_w), less(r.decode_tok_s, b.decode_tok_s), Number.isFinite(r.tok_per_joule_chip) && b.tok_per_joule_chip > 0 ? more(r.tok_per_joule_chip, b.tok_per_joule_chip) : null),
       verdict: (r, b) => `The chip used ${num(r.chip_w, 1)} W instead of ${num(b.chip_w, 1)} W. The answer came at ${pct(r.decode_tok_s, b.decode_tok_s)}% of the speed.`,
       job: (r, b) => `A 1,500-token answer took ${num(r.time_1500_tokens_s, 1)} seconds instead of ${num(b.time_1500_tokens_s, 1)}. Reading a long prompt slowed more, which matters less in a chat with short messages than with long documents.`,
       share: (r, b) => `Local AI with the GPU at ${r.level}%: ${num(r.decode_tok_s, 1)} tokens/s instead of ${num(b.decode_tok_s, 1)}, chip power ${num(r.chip_w, 1)} W instead of ${num(b.chip_w, 1)} W. One 35B model on one M4 Max.`,
@@ -103,6 +114,7 @@ export async function initDemo() {
       now.children[2].textContent = `${num(row[key], digits)} ${unit}`;
     });
     $('#verdict').textContent = row === base ? 'Limits off. This is the comparison for every other setting.' : set.verdict(row, base);
+    set.change(row, base).forEach((text, n) => { $$('#changes dd')[n].textContent = row === base ? 'Baseline' : text; });
     $('#job').textContent = row === base ? 'Move the slider to try a lower limit.' : set.job(row, base);
     $('#share-status').textContent = '';
   }
@@ -126,8 +138,10 @@ export async function initDemo() {
     const set = sets[state.workload], base = set.rows.at(-1), row = set.rows.find((r) => r.level === state.level);
     const text = row === base ? 'What a GPU or CPU limit costs and saves on one M4 Max.' : set.share(row, base);
     const res = await share({ title: 'PerfLimiter: a measured example', text, url: link() });
-    $('#share-status').textContent = { shared: '', cancelled: '', copied: 'Link and result copied.', checked: 'Link and result copied.' }[res]
+    $('#share-status').textContent = { shared: '', cancelled: CANCELLED, copied: 'Link and result copied.', checked: 'Link and result copied.' }[res]
       ?? `Couldn’t copy. Here is the link: ${link()}`;
+    // Copying works without a network; opening the link does not.
+    if (offline() && (res === 'copied' || res === 'checked')) $('#share-status').textContent += ' You’re offline, so send it once you’re connected.';
   });
 
   lab.hidden = false; lab.removeAttribute('aria-busy');

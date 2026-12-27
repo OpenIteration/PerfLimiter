@@ -1,0 +1,132 @@
+/* "Keep the speed you need". Uses the card, sliders and folding text of home.css. Amber is the chosen setting, silver always means limits off. */
+.keep > .wrap { padding-block: clamp(72px, 9vw, 136px); }
+.keep-head { display: grid; grid-template-columns: 7fr 5fr; gap: 20px 5vw; align-items: end; margin-bottom: clamp(26px, 3vw, 44px); }
+.keep-head .kicker { text-shadow: none; }   /* tour.css darkens the ground behind the words over its picture */
+.keep-head h2 { margin-top: 12px; }
+.keep-lead { font-size: 19px; line-height: 1.45; margin-bottom: 10px; }
+.keep .hint strong { color: var(--text); }
+
+/* what must stay */
+.js .keep [data-live][hidden] { display: block !important; visibility: hidden; }   /* its place is kept until the controls work */
+.js .keep span[data-live][hidden] { display: inline !important; }
+.keep .dial { margin-top: 0; }
+.keep .dial output { font-size: 44px; min-width: 4ch; text-align: right; }
+.nudged { display: grid; grid-template-columns: 44px minmax(0, 1fr) 44px; align-items: center; gap: 16px; margin-top: 8px; }
+.nudged .range { margin: 0; }
+.nudged .round { --bg: transparent; }
+.nudged .round:hover { --bg: var(--float); }
+.nudged .round[aria-disabled=true] { opacity: .45; cursor: default; }
+.idle :is(.dial, .nudged) { opacity: .5; }
+.idle .range { cursor: default; }
+.guard { position: relative; display: flex; align-items: center; gap: 14px; min-height: 44px; margin: 26px 0 18px; font-weight: 560; cursor: pointer; }
+.guard input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.guard i { flex: none; width: 48px; height: 28px; padding: 3px; border-radius: 99px; background: var(--edge); transition: background .18s; }
+.guard i::before { content: ""; display: block; width: 22px; height: 22px; border-radius: 50%; background: #fff; transition: transform .18s var(--ease); }
+.guard input:checked + i { background: var(--warm); }
+.guard input:checked + i::before { transform: translateX(20px); }
+.guard input:focus-visible + i { outline: 3px solid var(--ring); outline-offset: 3px; }
+.keep .lab-controls > .hint { margin: 18px 0 14px; }
+.keep .btn[aria-disabled=true] { opacity: .5; cursor: default; }
+
+html:not(.js) .keep-desk { grid-template-columns: minmax(0, 1fr); }   /* no controls without scripts, so no empty column */
+html:not(.js) .keep .k-said { min-height: 0; }
+
+/* what that chooses */
+.k-said { min-height: 216px; }   /* room for the longest wording, so the picture under it stands still */
+.keep .verdict { min-height: 0; margin: 6px 0 12px; }
+#keep-why { color: var(--soft); margin-top: 8px; }
+
+/* The split picture. Two halves with one line between them: the step at the line is what the chosen setting costs, or saves. */
+.k-split { margin-top: 24px; }
+.k-sides { display: flex; justify-content: space-between; gap: 16px; font: 500 14px/1.4 var(--mono); }
+.k-sides span:first-child { color: var(--warm); }
+.k-split.other .k-sides span:first-child { color: inherit; }
+.k-lanes { position: relative; margin-top: 8px; }
+.k-lane + .k-lane { margin-top: 14px; }
+.k-lane p { display: flex; flex-wrap: wrap; gap: 0 8px; align-items: baseline; font-size: 15px; font-weight: 560; margin-bottom: 5px; position: relative; z-index: 1; pointer-events: none; }   /* over the line, so it never runs through a word */
+.k-lane :is(.t, small, .asked) { background: var(--float); }
+.k-lane small { font-size: 13.5px; font-weight: 400; color: var(--dim); }
+.k-lane .asked { margin-left: auto; font-size: 13.5px; font-weight: 400; color: var(--soft); }
+.k-cut { position: relative; display: flex; height: 76px; overflow: hidden; background: var(--quiet); border-radius: 6px; }
+.k-cut > div { position: relative; min-width: 0; container-type: inline-size; }
+.k-cut .k-now { width: var(--at, 50%); flex: none; }
+.k-cut .k-off { flex: 1; }
+.k-cut svg { position: absolute; inset: 0; width: 100%; height: 100%; stroke: none; }
+.k-cut g { transition: transform .22s var(--ease); }
+.k-cut .body { fill: #e4af65; } .k-cut .top { stroke: var(--warm); stroke-width: 2; stroke-linecap: butt; vector-effect: non-scaling-stroke; }
+.k-cut .k-off .body { fill: #c9c7bf; } .k-cut .k-off .top { stroke: var(--edge); stroke-width: 3; }
+.k-split.other .k-now .body { fill: #e3e0d8; } .k-split.other .k-now .top { stroke: var(--edge); }   /* measured, but not chosen */
+.k-lane.short .k-now .top { stroke: #a3271b; stroke-width: 3; } .k-lane.short .k-fig span { color: #8c1d13; font-weight: 620; }
+.k-cut .k-fig { position: absolute; bottom: 4px; left: 12px; right: 12px; display: flex; flex-wrap: wrap-reverse; align-items: baseline; gap: 0 9px; margin: 0; }   /* no room beside the figure: its share goes above it */
+.k-fig span { color: #161716; font: 400 15px/1.3 var(--font); font-variant-numeric: tabular-nums; }
+.k-cut .k-off b { position: absolute; bottom: 4px; }
+.k-cut b { color: #161716; font: 560 19px/1.3 var(--mono); letter-spacing: -.04em; white-space: nowrap; }
+.k-cut .k-off b { left: auto; right: 12px; }
+@container (max-width: 92px) { .k-cut :is(b, .k-fig) { opacity: 0; } }   /* half a figure would be another figure */
+.keep .least { stroke: var(--text); stroke-width: 2; stroke-linecap: butt; vector-effect: non-scaling-stroke; }
+.k-cut .least { stroke: #161716; stroke-dasharray: 5 4; stroke-width: 1.5; }
+.k-split figcaption { min-height: 2.9em; }
+#keep-divider { -webkit-appearance: none; appearance: none; position: absolute; left: -22px; top: 0; width: calc(100% + 44px); height: 100%; margin: 0; background: none; pointer-events: none; touch-action: pan-y; }   /* only the handle takes a finger or the mouse: a swipe over the picture scrolls the page */
+#keep-divider::-webkit-slider-runnable-track { height: 100%; background: none; }
+#keep-divider::-moz-range-track { height: 100%; background: none; }
+#keep-divider::-webkit-slider-thumb { -webkit-appearance: none; pointer-events: auto; cursor: ew-resize; width: 44px; height: 100%; border: 0; border-radius: 0; box-shadow: none; background: radial-gradient(circle at 50% 50%, var(--text) 0 11px, var(--float) 11.5px 14px, #0000 14.5px), linear-gradient(90deg, #0000 21px, var(--text) 21px 23px, #0000 23px); }
+#keep-divider::-moz-range-thumb { pointer-events: auto; cursor: ew-resize; width: 44px; height: 100%; border: 0; border-radius: 0; background: radial-gradient(circle at 50% 50%, var(--text) 0 11px, var(--float) 11.5px 14px, #0000 14.5px), linear-gradient(90deg, #0000 21px, var(--text) 21px 23px, #0000 23px); }
+
+/* every measured setting */
+.keep .lab + .table-wrap { margin: clamp(30px, 4vw, 52px) 0 0; }
+.keep caption { text-align: left; color: var(--dim); font-size: 14.5px; padding-bottom: 10px; }
+#keep-table { table-layout: fixed; }
+#keep-table :is(th, td) { text-align: left; vertical-align: top; padding: 14px 24px 14px 0; white-space: normal; }
+#keep-table thead th { padding-block: 8px; }
+#keep-table :is(th:first-child, td:first-child) { padding-left: 14px; width: 15%; }
+#keep-table :is(th, td):last-child { width: 27%; padding-right: 14px; }
+#keep-table td > span { color: var(--soft); }
+#keep-table td b { margin-right: 6px; }
+#keep-table .track { overflow: visible; }
+#keep-table .track .lit { color: var(--silver); stroke: var(--edge); transition: none; }
+#keep-table .chosen { background: var(--float); box-shadow: inset 4px 0 var(--mark); }
+#keep-table .chosen.free { box-shadow: inset 4px 0 var(--edge); }
+#keep-table .chosen:not(.free) .lit { stroke: var(--mark); }
+#keep-table .chosen [data-reason] { color: var(--text); font-weight: 620; }
+#keep-table .misses > span { color: var(--bad); font-weight: 620; }
+.keep-trust { margin: 18px 0 34px; max-width: 86ch; }
+.keep .folds .table-wrap { max-width: none; }
+#goals-table :is(th, td) { text-align: left; white-space: normal; padding-right: 24px; vertical-align: top; }
+#goals-table :is(th, td):last-child { width: 52%; padding-right: 0; }
+
+@media (max-width: 1279px) { .k-said { min-height: 260px; } }
+@media (max-width: 1365px) { #keep-table [data-reason] { display: block; min-height: 3.1em; } }
+@media (max-width: 1100px) { #keep-table td b { display: block; margin: 0; } }
+@media (max-width: 940px) { .keep-head { grid-template-columns: minmax(0, 1fr); } .k-said { min-height: 184px; } }
+@media (max-width: 700px) {
+  #keep-table [data-reason] { min-height: 0; }
+  .keep :is(#keep-table, #goals-table) thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .keep :is(#keep-table, #goals-table), .keep :is(#keep-table, #goals-table) :is(caption, tbody, tr, th, td) { display: block; width: auto; padding: 0; border: 0; }
+  .keep :is(#keep-table, #goals-table) tr { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px 14px; padding: 16px 12px; border-bottom: 1px solid var(--line); }
+  .keep #keep-table :is(th, td:last-child) { grid-column: 1 / -1; }
+  .keep :is(#keep-table, #goals-table) td::before { content: attr(data-label); display: block; font-size: 13px; color: var(--dim); }
+  .keep #keep-table td:last-child::before { content: none; }
+  .keep caption { padding-bottom: 6px !important; }
+  .keep #goals-table tr { grid-template-columns: 1fr 1fr; padding-inline: 0; }
+  .keep #goals-table th::before { content: attr(data-label); display: block; font-size: 13px; font-weight: 400; color: var(--dim); }
+  .keep #goals-table td:last-child { grid-column: 1 / -1; }
+  .keep #goals-table td:last-child::before { content: none; }
+}
+@media (max-width: 639px) { .k-said { min-height: 258px; } }
+@media (max-width: 479px) { .k-said { min-height: 286px; } }
+@media (max-width: 379px) { .k-said { min-height: 312px; } }
+@media (max-width: 349px) { .k-sides { font-size: 13px; letter-spacing: -.03em; gap: 8px; white-space: nowrap; } .k-said { min-height: 366px; } #keep-table [data-reason] { min-height: 3.1em; } }
+@media (forced-colors: active) {
+  .guard i { border: 1px solid CanvasText; } .guard i::before, .guard input:checked + i { forced-color-adjust: none; background: CanvasText; } .guard input:checked + i::before { background: Canvas; }
+  .k-cut { border: 1px solid CanvasText; } .k-cut :is(.body, .top, b) { forced-color-adjust: none; } .k-fig span { forced-color-adjust: none; color: CanvasText !important; } .k-cut :is(.k-now, .k-off) .body { fill: Canvas; } .k-cut .k-now .top { stroke: Highlight; } .k-cut .k-off .top, .k-cut .least { stroke: CanvasText; } .k-cut b { color: CanvasText; }
+  #keep-table .chosen { outline: 2px solid Highlight; }
+  #keep-divider::-webkit-slider-thumb { forced-color-adjust: none; background: linear-gradient(90deg, #0000 19px, Highlight 19px 25px, #0000 25px); }
+  #keep-divider::-moz-range-thumb { forced-color-adjust: none; background: linear-gradient(90deg, #0000 19px, Highlight 19px 25px, #0000 25px); }
+}
+
+/* the same in the app */
+.in-app { margin: 0 0 clamp(36px, 4vw, 56px); }
+.in-app > div { display: grid; grid-template-columns: 1fr 1fr; gap: 32px clamp(24px, 4vw, 56px); align-items: start; }
+.in-app figcaption { margin-top: 14px; font-size: 16.5px; line-height: 1.5; color: var(--soft); }
+.in-app figcaption strong { color: var(--text); }
+@media (max-width: 760px) { .in-app > div { grid-template-columns: minmax(0, 1fr); } }

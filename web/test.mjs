@@ -13,6 +13,10 @@ const folder = process.argv[2] ?? 'build/site';
 const server = await serve(folder), base = `http://127.0.0.1:${server.address().port}/PerfLimiter/`;
 const wallets = JSON.parse(readFileSync(path.join(folder, 'PerfLimiter/donate/wallets.json')));
 const data = JSON.parse(readFileSync(path.join(folder, 'PerfLimiter/data/benchmarks.json')));
+// The release the pages are written for, and offer when GitHub doesn't answer.
+const record = JSON.parse(readFileSync(path.join(folder, 'PerfLimiter/data/release.json')));
+const recorded = (end) => record.files.find((f) => f.name === `PerfLimiter-${record.version}${end}`);
+const recordedMeta = `Version ${record.version}, ${(recorded('.dmg').size / 1e6).toFixed(1)} MB`;
 
 const V = '9.8.7', dl = `https://github.com/OpenIteration/PerfLimiter/releases/download/v${V}`;
 const asset = (n, size = 8774477) => ({ name: n, size, browser_download_url: `${dl}/${n}` });
@@ -22,6 +26,12 @@ const price = () => Object.fromEntries(['bitcoin', 'ethereum', 'solana', 'binanc
 
 let failed = 0, passed = 0;
 const is = (ok, name, extra = '') => { if (ok) passed++; else { failed++; console.log(`  FAIL ${name} ${extra}`); } };
+// What is left when a film can't play: three stills from it.
+const stillsShown = async (t, where, film) => {
+  const stills = t.p.locator(`${where} .stills img`); await stills.last().scrollIntoViewIfNeeded();
+  const drawn = await t.p.waitForFunction((w) => [...document.querySelectorAll(`${w} .stills img`)].every((i) => i.complete && i.naturalWidth === 640), where, { timeout: 10000 }).then(() => true, () => false);
+  is(drawn && await stills.count() === 3, `${film}: three stills stand in for the film`);
+};
 const only = process.env.ONLY;
 let skipped = 0;
 
@@ -86,8 +96,16 @@ for (const [name, type, opts] of [['chrome', chromium, { channel: 'chrome' }], [
         foreign: { ...good, assets: good.assets.map((a) => ({ ...a, browser_download_url: a.browser_download_url.replace('github.com', 'github.com.evil.example') })) }, renamed: { ...good, assets: [asset('Other.dmg')] } };
       for (const [k, api] of Object.entries(cases)) {
         t = await open('', { api, allowErrors: true }); await ready(t); await t.p.waitForTimeout(80);
-        is((await t.p.$$eval('[data-download]', (a) => a.map((x) => x.href))).every((h) => h === 'https://github.com/OpenIteration/PerfLimiter/releases/latest') && !t.seen.errors.length, `plain download link when the API is ${k}`); await t.done();
+        const offered = await t.p.evaluate(() => ({ dmg: [...document.querySelectorAll('[data-download]')].map((x) => x.href), zip: document.querySelector('[data-asset=zip]').href, sha: document.querySelector('[data-asset=sha]').href, meta: document.querySelector('#release-meta').textContent, sum: document.querySelector('#sum-cmd').textContent }));
+        is(offered.dmg.every((h) => h === recorded('.dmg').url) && offered.zip === recorded('.zip').url && offered.sha === recorded('.dmg.sha256').url && offered.meta.includes(recordedMeta) && offered.sum.endsWith(`PerfLimiter-${record.version}.dmg.sha256`) && !t.seen.errors.length, `the recorded release when the API is ${k}`, JSON.stringify(offered));
+        await t.p.evaluate(() => document.querySelector('.hero [data-download]').addEventListener('click', (e) => e.preventDefault())); await t.p.click('.hero [data-download]');
+        is(await t.p.isVisible('#after-download'), `help note after downloading the recorded release, API ${k}`); await t.done();
       }
+      // A newer release with a DMG and nothing else: no ZIP or checksum of the older one stays beside it.
+      t = await open('', { api: { ...good, assets: [good.assets[0]] } }); await ready(t); await t.p.waitForFunction(() => document.querySelector('#release-meta').textContent.includes('9.8.7'));
+      is(await t.p.getAttribute('[data-asset=zip]', 'href') === 'https://github.com/OpenIteration/PerfLimiter/releases/latest' && await t.p.getAttribute('[data-asset=sha]', 'href') === 'https://github.com/OpenIteration/PerfLimiter/releases/latest' && (await t.p.textContent('#sum-cmd')).endsWith('PerfLimiter-9.8.7.dmg.sha256'), 'no older files beside a newer DMG'); await t.done();
+      t = await open('', { api: 'fail', allowErrors: true, routes: (c) => c.route('**/release.json', (r) => r.fulfill({ body: '{"schema":1,"tag":"v9","files":"none"}', contentType: 'application/json' })) }); await ready(t); await t.p.waitForTimeout(150);
+      is(await t.p.getAttribute('.hero [data-download]', 'href') === recorded('.dmg').url && !t.seen.errors.length, 'a damaged record leaves the written links'); await t.done();
       t = await open('guide.html'); await t.p.locator('#release-list details').waitFor(); is((await t.text('#release-list')).includes('Version 9.8.7') && !t.seen.errors.length, 'guide lists releases'); await t.done();
       t = await open('guide.html', { api: 'fail', allowErrors: true }); is(await t.p.isVisible('#release-fallback'), 'guide keeps its fallback'); await t.done();
     },
@@ -104,6 +122,18 @@ for (const [name, type, opts] of [['chrome', chromium, { channel: 'chrome' }], [
           is(new URL(t.p.url()).search === `?workload=${w}&level=${r.level}`, `address ${w} ${r.level}`);
         }
       }
+      // The three changes, at every measured setting: the printed table below (held to the data by check.py) and the example agree.
+      const printed = await t.p.$$eval('#change-table tbody tr', (rows) => rows.map((r) => [...r.children].map((c) => c.textContent)));
+      is(printed.length === 9, 'a printed change for every limited setting', String(printed.length));
+      for (const [name, power, work, perWatt] of printed) {
+        const [, kind, level] = name.match(/^(GPU|CPU|Local AI, GPU) (\d+)%$/);
+        await t.p.check(`[name=workload][value=${{ GPU: 'gpu', CPU: 'cpu', 'Local AI, GPU': 'llm' }[kind]}]`, { force: true }); await t.p.click(`#presets button:text-is("${level}%")`);
+        const got = await t.p.$$eval('#changes dd', (d) => d.map((x) => x.textContent));
+        is(got.join('|') === [power, work, perWatt].join('|'), `changes ${name}`, got.join('|'));
+      }
+      await t.p.check('[name=workload][value=gpu]', { force: true }); await t.p.click('#presets button:text-is("50%")');
+      is((await t.p.$$eval('#changes dd', (d) => d.map((x) => x.textContent))).join('|') === '50% lower|21% lower|59% higher', 'the featured changes');
+      await t.p.click('#presets button:text-is("Off")'); is((await t.p.$$eval('#changes dd', (d) => d.map((x) => x.textContent))).every((x) => x === 'Baseline'), 'limits off is the baseline'); await t.p.click('#reset');
       is((await t.text('#lab')).match(/\bfps\b|battery hour|quieter|cooler/i) === null, 'no promises in the example');
       await t.p.check('[name=workload][value=gpu]', { force: true });
       await t.p.focus('#level'); await t.p.keyboard.press('ArrowRight'); is(await t.text('#level-out') === '80%', 'slider by keyboard');
@@ -124,12 +154,21 @@ for (const [name, type, opts] of [['chrome', chromium, { channel: 'chrome' }], [
     },
     async links() {
       let t = await open('', { ctx: { javaScriptEnabled: false } });
-      is(await t.p.isVisible('#gpu-table') && !(await t.p.isVisible('#lab')) && (await t.p.locator('.hero [data-download]').getAttribute('href')).endsWith('/releases/latest') && await t.p.isVisible('#player'), 'works without JavaScript'); await t.done();
-      for (const h of 'demo measurements controls monitoring compatibility install security faq releases support tip-start no-crypto overclock ai-memory'.split(' ')) {
+      await t.p.locator('summary:text-is("Change against limits off")').click(); is(await t.p.isVisible('#change-table') && (await t.p.textContent('#change-table')).includes('59% higher'), 'the changes are printed without JavaScript');
+      is(await t.p.isVisible('#gpu-table') && !(await t.p.isVisible('#lab')) && (await t.p.locator('.hero [data-download]').getAttribute('href')) === recorded('.dmg').url && (await t.p.textContent('.hero .facts')).includes(recordedMeta) && await t.p.isVisible('#player'), 'works without JavaScript'); await t.done();
+      t = await open('guide.html', { ctx: { javaScriptEnabled: false } });
+      is((await t.p.$$eval('[data-download]', (a) => a.map((x) => x.href))).every((h) => h === recorded('.dmg').url) && (await t.p.textContent('#release-meta')).includes(recordedMeta), 'the guide offers the recorded release without JavaScript'); await t.done();
+      for (const h of 'keep-speed demo measurements controls monitoring compatibility install security faq releases support tip-start no-crypto overclock ai-memory'.split(' ')) {
         t = await open(`#${h}`, { ctx: { reducedMotion: 'reduce' } }); await ready(t); await t.p.waitForTimeout(150);
         const y = await t.p.evaluate((i) => { const r = document.getElementById(i).getBoundingClientRect(); return [r.top, r.height, innerHeight, scrollY + innerHeight >= document.documentElement.scrollHeight - 2]; }, h);
         is(y[0] > -10 && (y[0] < 260 || y[3]) && y[1] > 0, `old link #${h}`, y.join()); await t.done();
       }
+      t = await open('guide.html');
+      for (const [id, words] of [['without-helper', ['Works right away', 'Needs the helper', 'Install Helper…', 'estimate marked ≈']], ['charge-limit', ['doesn’t stop charging', '26.4 or later', '80 to 100%', 'only a notification']]]) {
+        const text = await t.p.textContent(`#${id}`);
+        is(await t.p.locator(`#contents a[href="#${id}"]`).count() === 1 && words.every((w) => text.includes(w)), `guide section #${id}`);
+      }
+      await t.done();
       for (const h of ['fan-control', 'sleep', 'bench-table']) { t = await open(`#${h}`); await t.p.waitForURL(`**/guide.html#${h}`); is(true, `old link #${h}`); await t.done(); }
       t = await open('guide.html#donate'); await t.p.waitForURL('**/PerfLimiter/#donate'); await t.p.locator('#donate').waitFor({ state: 'visible' }); is(true, 'guide donation link'); await t.done();
       t = await open('nothing/here', { allowErrors: true }); is(await t.p.isVisible('text=This page doesn’t exist.') && (await t.p.locator('.btn-primary').getAttribute('href')) === '/PerfLimiter/', '404 page'); await t.done();
@@ -139,6 +178,174 @@ for (const [name, type, opts] of [['chrome', chromium, { channel: 'chrome' }], [
       await t.p.click('.menu summary'); await t.p.keyboard.press('Escape'); is(!(await t.p.evaluate(() => document.querySelector('.menu').open)), 'phone menu closes with Escape');
       await t.p.click('[data-zoom*=monitor]'); is(await t.p.evaluate(() => document.querySelector('#viewer').open && document.querySelector('#viewer').contains(document.activeElement)), 'enlarged picture takes focus');
       await t.p.keyboard.press('Escape'); is(await t.p.evaluate(() => !document.querySelector('#viewer').open && document.activeElement.matches('[data-zoom]')), 'and gives it back'); await t.done();
+    },
+    async targets() {
+      // Every link or button that stands on its own has a 44 px target. Links inside a sentence are text.
+      for (const w of [360, 390, 1000, 1440]) for (const url of ['', 'guide.html']) {
+        const t = await open(url, { ctx: { viewport: { width: w, height: 800 }, reducedMotion: 'reduce' } }); if (!url) await ready(t); else await t.p.locator('#release-list details').first().waitFor();
+        const small = await t.p.evaluate(() => {
+          for (const d of document.querySelectorAll('details')) d.open = true;
+          return [...document.querySelectorAll('a, button, summary')].filter((a) => {
+            const r = a.getBoundingClientRect(); if (!r.width || !r.height || getComputedStyle(a).visibility === 'hidden') return false;
+            let block = a.parentElement; while (block && getComputedStyle(block).display === 'inline') block = block.parentElement;
+            const words = [...block.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join('').replace(/[\s·.,;:()–-]/g, '');
+            if (a.tagName === 'A' && words && getComputedStyle(a).display === 'inline') return false;
+            return r.height < 43.5 || r.width < 43.5;
+          }).map((a) => { const r = a.getBoundingClientRect(); return `${Math.round(r.width)}x${Math.round(r.height)} ${a.textContent.trim().slice(0, 30)}`; });
+        });
+        is(!small.length, `44 px targets ${url || 'home'} ${w}`, small.join(' | ')); await t.done();
+      }
+    },
+    async keep() {
+      // "Keep the speed you need": the choice, the words, the split picture and the table say the same. The rule itself is checked in keep.test.mjs.
+      const state = (t) => t.p.evaluate(() => { const q = (x) => document.querySelector(x), row = document.querySelectorAll('#keep-table .chosen'), left = [...document.querySelectorAll('#keep-table tbody tr')].find((r) => r.querySelector('th').textContent === q('#keep-side').textContent.split(',')[0]), lane = (k) => [...q(`[data-lane=${k}]`).querySelectorAll('b')].map((b) => b.textContent).join('/');
+        return { rows: row.length, row: row[0]?.querySelector('th').textContent, head: q('#keep-headline').textContent, why: q('#keep-why').textContent, side: q('#keep-side').textContent, generation: lane('generation'), chip: lane('chip'), cell: left?.querySelector('[data-cell=generation] b').textContent, watts: left?.querySelector('[data-cell=chip] b').textContent,
+          kept: [...(left?.querySelectorAll('td > span') ?? [])].slice(0, 3).map((n) => n.textContent).join(), shares: [...document.querySelectorAll('.k-now .k-fig span')].map((n) => n.textContent).join(),
+          fill: new DOMMatrix(getComputedStyle(q('[data-lane=prompt] .k-now g')).transform).f, share: parseFloat(left?.querySelector('[data-kept=prompt]').textContent) }; });
+      // With limits off chosen, the left half shows the target of the reason, named as not chosen.
+      const agrees = (x, target) => x.rows === 1 && x.row === target && (target === 'Limits off' ? x.side === 'GPU 50%, not chosen' && x.why.includes('Why not GPU 50%?') && x.head.startsWith('Keep current defaults') : x.side === target && x.head.startsWith(`${target} used the least`)) && x.generation.split('/')[0] === x.cell && `${x.chip.split('/')[0]} W` === x.watts && x.shares === x.kept && Math.abs(100 - x.fill - x.share) < 0.11;
+      const slide = (t, id, v) => t.p.evaluate(([i, n]) => { const r = document.querySelector(i); r.value = n; for (const e of ['input', 'change']) r.dispatchEvent(new Event(e, { bubbles: true })); }, [id, v]);
+      let t = await open('', { ctx: { reducedMotion: 'reduce' } });
+      let x = await state(t); is(agrees(x, 'GPU 30%') && x.why.includes('GPU 10%') && await t.p.isDisabled('#keep-prompt') && await t.p.inputValue('#keep-generation') === '95', 'keep: starts at 95% with GPU 30%', JSON.stringify(x));
+      await t.p.locator('.guard').click(); x = await state(t); is(agrees(x, 'GPU 50%') && x.why.includes('GPU 30%') && x.why.includes('71.8% of long-prompt speed') && x.why.includes('asked for 85%') && await t.p.inputValue('#keep-prompt') === '85', 'keep: protecting long prompts gives GPU 50% and says why', JSON.stringify(x));
+      is(new URL(t.p.url()).search === '?keep=95&prompts=85' && new URL(t.p.url()).hash === '#keep-speed', 'keep: the goal is in the address', t.p.url());
+      for (const [g, p, want] of [[95, 90, 'Limits off'], [95, 85, 'GPU 50%']]) { await slide(t, '#keep-generation', g); await slide(t, '#keep-prompt', p); x = await state(t); is(agrees(x, want), `keep: ${g}% and ${p}%`, JSON.stringify(x)); }
+      await t.p.focus('#keep-guard'); await t.p.keyboard.press('Space'); for (const [g, want] of [[59, 'GPU 10%'], [60, 'GPU 30%'], [96, 'GPU 50%']]) { await slide(t, '#keep-generation', g); x = await state(t); is(agrees(x, want), `keep: ${g}% alone`, JSON.stringify(x)); }
+      await t.p.click('#keep-reset'); is(agrees(await state(t), 'GPU 30%') && await t.p.textContent('#keep-generation-out') === '95%', 'keep: reset');
+      await t.p.focus('#keep-generation'); await t.p.keyboard.press('ArrowRight'); is(agrees(await state(t), 'GPU 50%') && (await t.p.getAttribute('#keep-generation', 'aria-valuetext')) === '96 percent. Chosen: GPU 50%', 'keep: slider by keyboard, and it names the choice');
+      await t.p.click('[data-nudge=keep-generation][data-by="-1"]'); is(agrees(await state(t), 'GPU 30%'), 'keep: one percent less by button');
+      // The line of the split picture: keys, mouse, and in Chrome a real finger.
+      const at = () => t.p.evaluate(() => { const n = document.querySelector('.k-now').getBoundingClientRect(), c = document.querySelector('.k-cut').getBoundingClientRect(); return Math.round((100 * n.width) / c.width); });
+      is(await at() === 50, 'keep: the line starts in the middle', String(await at()));
+      await t.p.focus('#keep-divider'); for (let i = 0; i < 5; i++) await t.p.keyboard.press('ArrowLeft'); is(await at() === 45 && (await t.p.getAttribute('#keep-divider', 'aria-valuetext')).startsWith('45 percent GPU 30%'), 'keep: the line follows the arrow keys', String(await at()));
+      await t.p.locator('.k-lanes').scrollIntoViewIfNeeded(); const b = await t.p.locator('.k-lanes').boundingBox(), y = b.y + b.height / 2;
+      await t.p.mouse.move(b.x + b.width * .45, y); await t.p.mouse.down(); await t.p.mouse.move(b.x + b.width * .8, y, { steps: 6 }); await t.p.mouse.up(); is(Math.abs(await at() - 80) <= 1, 'keep: the line follows the mouse', String(await at()));
+      await t.p.focus('#keep-divider'); await t.p.keyboard.press('Home'); is(await at() === 0 && await t.p.evaluate(() => getComputedStyle(document.querySelector('.k-now b')).opacity === '0'), 'keep: a figure without room is hidden, not cut'); is(!t.seen.errors.length, 'keep: no errors', t.seen.errors.join()); await t.done();
+      if (name === 'chrome') {
+        t = await open('#keep-speed', { ctx: { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, reducedMotion: 'reduce' } }); await ready(t); await t.p.waitForTimeout(200); await t.p.evaluate(() => document.querySelector('.k-lanes').scrollIntoView({ block: 'center', behavior: 'instant' })); await t.p.waitForTimeout(200);
+        const l = await t.p.locator('.k-lanes').boundingBox(), cdp = await t.c.newCDPSession(t.p), touch = (type, u) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x: l.x + l.width * u, y: l.y + l.height / 2 }] });
+        const top = await t.p.evaluate(() => scrollY); await touch('touchStart', .5); for (const u of [.45, .4, .35, .3, .25]) await touch('touchMove', u); await touch('touchEnd');
+        const now = await t.p.evaluate(() => { const n = document.querySelector('.k-now').getBoundingClientRect(), c = document.querySelector('.k-cut').getBoundingClientRect(); return Math.round((100 * n.width) / c.width); }); is(Math.abs(now - 25) <= 2 && await t.p.evaluate(() => scrollY) === top, 'keep: the line follows a finger', String(now));
+        // A swipe up over the picture scrolls the page and leaves the line alone, wherever it starts.
+        const value = () => t.p.inputValue('#keep-divider');
+        for (const u of [.85, .6, .25]) { await t.p.evaluate(() => document.querySelector('.k-lanes').scrollIntoView({ block: 'center', behavior: 'instant' })); await t.p.waitForTimeout(150); const k = await t.p.locator('.k-lanes').boundingBox(), before = await value(), y0 = await t.p.evaluate(() => scrollY), go = (type, d) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x: k.x + k.width * u, y: k.y + k.height * .8 - d }] });
+          await go('touchStart', 0); for (let d = 15; d <= 165; d += 15) await go('touchMove', d); await go('touchEnd'); await t.p.waitForTimeout(250); const moved = await t.p.evaluate(() => scrollY) - y0; is(moved > 80 && Math.abs(await value() - before) <= (u === .25 ? 2 : 0), `keep: a swipe from ${u} scrolls and leaves the line`, `${moved} ${before} ${await value()}`); }
+        await t.done();
+      }
+      // Back, when the browser builds the page again: the controls and the answer start together. And after a goal, Back returns to this chapter and not to an older place in the tour.
+      t = await open('', { ctx: { reducedMotion: 'reduce', viewport: { width: 1440, height: 900 } } }); await ready(t); await t.p.evaluate(() => addEventListener('unload', () => {}));
+      await slide(t, '#keep-generation', 60); await t.p.locator('.guard').click(); await t.p.focus('#level'); await t.p.keyboard.press('ArrowLeft'); await t.p.focus('#keep-divider'); await t.p.keyboard.press('End');
+      await t.p.goto(`${base}guide.html`); await t.p.goBack(); await ready(t); await t.p.waitForTimeout(300); x = await state(t);
+      const form = await t.p.evaluate(() => { const v = (i) => document.querySelector(`#keep-${i}`); return { g: v('generation').value, out: v('generation-out').textContent, on: v('guard').checked, p: v('prompt').value, pout: v('prompt-out').textContent, line: v('divider').value, goal: v('goal').textContent }; });
+      is(form.out === `${form.g}%` && form.pout === (form.on ? `${form.p}%` : 'Off') && form.goal.includes(`${form.g}%`) && form.goal.includes('long-prompt') === form.on && Math.abs(await at() - form.line) <= 1 && agrees(x, x.row), 'keep: controls and answer agree after Back', JSON.stringify([form, await at(), x.row])); await t.done();
+      t = await open('', { ctx: { viewport: { width: 1440, height: 900 } } }); await ready(t); await t.p.evaluate(() => { history.replaceState({ tour: .757, live: true }, '', '#local-ai'); document.querySelector('#keep-speed').scrollIntoView({ behavior: 'instant' }); }); await t.p.waitForTimeout(400);
+      await t.p.click('[data-nudge=keep-generation][data-by="1"]'); const place = await t.p.evaluate(() => scrollY);
+      await t.p.evaluate(() => { location.hash = '#install'; }); await t.p.waitForTimeout(500); await t.p.goBack(); await t.p.waitForTimeout(700); is(Math.abs(await t.p.evaluate(() => scrollY) - place) < 200 && t.p.url().includes('#keep-speed'), 'keep: Back returns to this chapter', `${place} ${await t.p.evaluate(() => scrollY)}`); await t.done();
+      // Shared links, and an address nobody could have made here.
+      for (const [q, want] of [['?keep=95&prompts=85#keep-speed', 'GPU 50%'], ['?keep=59#keep-speed', 'GPU 10%'], ['?keep=9999&prompts=<b>#keep-speed', 'GPU 30%']]) { t = await open(q, { ctx: { reducedMotion: 'reduce' } }); is(agrees(await state(t), want) && Math.abs(await t.p.evaluate(() => document.querySelector('#keep-speed').getBoundingClientRect().top)) < 80 && !t.seen.errors.length, `keep: shared link ${q}`); await t.done(); }
+      // No goal changes the height of anything, from the narrowest phone to a very wide screen, and nothing leaves the window.
+      for (const w of [320, 360, 390, 480, 700, 768, 941, 1024, 1280, 1440, 3440]) {
+        t = await open('', { ctx: { viewport: { width: w, height: 900 }, reducedMotion: 'reduce' } });
+        const heights = await t.p.evaluate(() => { const q = (x) => document.querySelector(x), seen = new Set(), put = (id, v) => { q(id).value = v; q(id).dispatchEvent(new Event('input', { bubbles: true })); }, look = () => seen.add(`${q('#keep-speed').offsetHeight}/${Math.round(q('#keep-split').getBoundingClientRect().top - q('#keep-speed').getBoundingClientRect().top)}`);
+          look(); for (const g of [50, 59, 60, 95, 96, 99, 100]) { put('#keep-generation', g); look(); } q('#keep-guard').click(); for (const g of [59, 60, 95, 96, 100]) for (const p of [30, 35, 36, 71, 72, 85, 88, 89, 100]) { put('#keep-generation', g); put('#keep-prompt', p); look(); } return [...seen]; });
+        is(heights.length === 1, `keep: nothing moves at ${w}`, heights.join()); is(await t.p.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `keep: no sideways scroll at ${w}`); await t.done();
+      }
+      t = await open('', { ctx: { javaScriptEnabled: false } }); await t.p.locator('summary:text-is("Six goals, worked out")').click();
+      is(await t.p.isVisible('#keep-table') && await t.p.isVisible('#goals-table') && (await t.p.textContent('#keep-headline')).startsWith('GPU 30% used') && await t.p.isVisible('[data-lane=chip] .k-now') && !(await t.p.isVisible('#keep-generation')) && !(await t.p.isVisible('#keep-divider')), 'keep: everything is there to read without JavaScript, and nothing that would not answer'); await t.done();
+      for (const mode of [{ colorScheme: 'dark' }, { forcedColors: 'active' }]) { t = await open('#keep-speed', { ctx: { ...mode, reducedMotion: 'reduce' } }); is(await t.p.locator('#keep-divider').isVisible() && !t.seen.errors.length, `keep: ${JSON.stringify(mode)}`); await t.done(); }
+      if (name === 'chrome') for (const [w, h] of [[390, 844], [1440, 900]]) {
+        t = await open('#keep-speed', { ctx: { viewport: { width: w, height: h }, reducedMotion: 'reduce' } }); await ready(t); const shift = await t.p.evaluate(() => new Promise((done) => { let sum = 0; new PerformanceObserver((l) => { for (const e of l.getEntries()) if (!e.hadRecentInput) sum += e.value; }).observe({ type: 'layout-shift', buffered: true }); setTimeout(() => done(sum), 700); }));
+        is(shift < 0.01, `keep: the page doesn't shift while it loads ${w}`, String(shift)); await t.done();
+      }
+    },
+    async first() {
+      for (const [w, h] of [[360, 800], [390, 844]]) {
+        const t = await open('', { ctx: { viewport: { width: w, height: h } } }); await ready(t);
+        is(await t.p.locator('.hero .result-link a:text-is("See what happened at 35 W.")').isVisible() && await t.p.locator('.hero .result-link [data-play]').isVisible(), `35 W and film links on a ${w} px phone`);
+        await t.p.click('.hero .result-link a:text-is("See what happened at 35 W.")'); is(await t.text('#level-out') === '50%' && await t.p.isChecked('[name=workload][value=gpu]'), `the 35 W link opens the example at ${w}`);
+        is(!t.seen.errors.length, `first screen has no errors ${w}`, t.seen.errors.join()); await t.done();
+      }
+      // Every link beside the download is on the first screen, also in the lowest windows that still get the 3D tour (mode.js).
+      for (const [w, h] of [[1440, 900], [1280, 720], [1280, 640], [1100, 720], [1000, 760], [390, 844], [390, 664], [360, 616]]) {
+        const t = await open('', { ctx: { viewport: { width: w, height: h } } }); await ready(t);
+        const cut = await t.p.evaluate(() => [...document.querySelectorAll('.hero .result-link :is(a, button)')].filter((n) => n.offsetHeight && n.getBoundingClientRect().bottom > innerHeight).map((n) => n.textContent));
+        is(!cut.length, `first screen holds its links ${w}x${h}`, cut.join()); await t.done();
+      }
+      // The smallest phones and phones held sideways: what it runs on, its version, the signing note and the way to Windows are there without scrolling.
+      for (const [w, h] of [[320, 568], [360, 616], [360, 640], [390, 664], [667, 375], [740, 360], [844, 390], [932, 430]]) {
+        const t = await open('', { ctx: { viewport: { width: w, height: h } } }); await ready(t);
+        const cut = await t.p.evaluate(() => ['.kicker', 'h1', '.lead', '.actions [data-download]', '.facts', '.note:not(.panel-note, .win-facts)', '.result-link .win-link'].map((q) => [q, document.querySelector(`.hero ${q}`).getBoundingClientRect()]).filter(([, r]) => !r.height || r.bottom > innerHeight).map(([q, r]) => `${q} ${Math.round(r.bottom)}`));
+        is(!cut.length, `first screen says what it is ${w}x${h}`, cut.join()); await t.done();
+      }
+      // The download, the way to the source and the way to support are on the first screen in every one of those windows,
+      // on the Mac page and as a Windows PC sees it: inside the window and not under the pause button or anything else.
+      for (const windows of [false, true]) for (const [w, h] of [[1440, 900], [1280, 720], [1280, 640], [1100, 720], [1000, 760], [390, 844], [390, 664], [360, 616]]) {
+        const t = await open('', { ctx: { viewport: { width: w, height: h } }, init: windows ? () => { Object.defineProperty(navigator, 'platform', { get: () => 'Win32' }); Object.defineProperty(navigator, 'userAgentData', { get: () => undefined }); Object.defineProperty(navigator, 'userAgent', { get: () => 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' }); } : undefined });
+        await ready(t); const label = `${windows ? 'Windows PC ' : ''}${w}x${h}`;
+        const hidden = await t.p.evaluate((win) => ['.hero-github', '.hero-support', win ? '.hero .win-primary' : '.hero .actions [data-download]', ...[...document.querySelectorAll('.hero .result-link :is(a, button)')].filter((n) => n.offsetHeight).map((n) => n)].filter((s) => {
+          const n = typeof s === 'string' ? document.querySelector(s) : s, r = n?.getBoundingClientRect();
+          if (!r || !r.height || r.top < 0 || r.bottom > innerHeight || r.right > innerWidth) return true;
+          const on = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return !(on === n || n.contains(on));
+        }).map((s) => (typeof s === 'string' ? s : s.textContent)), windows);
+        is(!hidden.length, `first screen shows download, GitHub and Support ${label}`, hidden.join());
+        const figure = await t.p.evaluate(() => { const p = document.querySelector('.hero .figure-line'), r = p.getBoundingClientRect(); return { shown: r.height > 0, inside: r.bottom <= innerHeight, text: p.textContent }; });
+        const gpu = (level) => data.gpu.find((r) => r.level === level);
+        is(windows ? !figure.shown : figure.shown && figure.inside && figure.text.includes(`${gpu(50).power_w} W instead of ${gpu(100).power_w} W, ${Math.round((100 * gpu(50).gflops) / gpu(100).gflops)}% of throughput kept`), `measured line ${windows ? 'kept for the Mac page' : 'on the first screen'} ${label}`, JSON.stringify(figure));
+        is(await t.p.getAttribute('.hero-github', 'href') === 'https://github.com/OpenIteration/PerfLimiter' && await t.p.getAttribute('.hero-support', 'href') === '#support' && await t.p.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `GitHub and Support lead where they say ${label}`);
+        await t.done();
+      }
+      // The name of the switch since 2.5.0, at the address it has always had; the header still fits a narrow window.
+      for (const w of [941, 1000, 1100, 1440]) {
+        const t = await open('', { ctx: { viewport: { width: w, height: 800 }, reducedMotion: 'reduce' } }); await ready(t);
+        is(await t.p.locator('.links a[href="#overclock"]').innerText() === 'Sustained performance' && (await t.p.locator('#overclock .kicker').textContent()).includes('Sustained performance') && await t.p.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `Sustained performance in the header at ${w}`);
+        await t.done();
+      }
+      // The simple view can be chosen beside the first screen's links, and both switches say the same.
+      const t = await open('', { ctx: { viewport: { width: 1280, height: 800 } } }); await ready(t);
+      const state = () => t.p.evaluate(() => ({ can: window.perflimiterView.can3d(), live: document.documentElement.classList.contains('live'), a: document.querySelector('.hero [data-view-switch]').textContent, shown: !document.querySelector('.hero [data-view-switch]').hidden, b: document.querySelector('#motion').textContent }));
+      const s = await state();
+      if (s.can) {
+        is(s.live && s.shown && s.a === 'Use simple view' && s.b === s.a, 'view switch on the first screen', JSON.stringify(s));
+        await t.p.click('.hero [data-view-switch]'); let n = await state(); is(!n.live && n.a === 'Use the 3D tour' && n.b === n.a && await t.p.evaluate(() => scrollY < 5), 'view switch: simple view, without moving the page', JSON.stringify(n));
+        await t.p.reload(); await ready(t); n = await state(); is(!n.live && n.a === 'Use the 3D tour', 'view switch: the choice is kept', JSON.stringify(n));
+        await t.p.click('.hero [data-view-switch]'); n = await state(); is(n.live && n.a === 'Use simple view', 'view switch: and back', JSON.stringify(n));
+        await t.p.setViewportSize({ width: 320, height: 640 }); await t.p.waitForTimeout(300); is(!(await state()).shown, 'view switch: not offered where the window is too small for the tour');
+      } else { skipped++; console.log('view switch: no hardware 3D here, only the simple view was checked'); is(!s.shown, 'view switch: hidden without 3D'); }
+      is(!t.seen.errors.length, 'view switch has no errors', t.seen.errors.join()); await t.done();
+      const q = await open('', { ctx: { reducedMotion: 'reduce' } }); await ready(q); is(!(await q.p.isVisible('.hero [data-view-switch]')) && (await q.text('#motion-note')).includes('reduced motion'), 'view switch: reduced motion needs no switch'); await q.done();
+      const d = await open('', { init: () => { Object.defineProperty(navigator, 'connection', { value: { saveData: true }, configurable: true }); } }); await ready(d); is(!(await d.p.isVisible('.hero [data-view-switch]')) && !(await d.p.isVisible('#motion')) && (await d.text('#motion-note')).includes('save data'), 'view switch: data saving is named, not offered and refused'); await d.done();
+    },
+    async requests() {
+      // The model and the measured results are each asked for once, by the server's own count.
+      // A preload that fetch() can't reuse shows here as two: WebKit did that with both.
+      for (const [w, h, motion] of [[1280, 720, 'no-preference'], [390, 844, 'no-preference'], [1280, 720, 'reduce']]) {
+        const own = await serve(folder), log = [], at = `http://127.0.0.1:${own.address().port}/PerfLimiter/`;
+        own.on('request', (r) => log.push(r.url.replace('/PerfLimiter/', '')));
+        const t = await open('', { ctx: { viewport: { width: w, height: h }, reducedMotion: motion } });
+        log.length = 0; await t.p.goto(at, { waitUntil: 'load' }); await ready(t);
+        const live = await t.p.evaluate(() => document.documentElement.classList.contains('live')), times = (file) => log.filter((u) => u === file).length;
+        if (live) await t.p.waitForFunction(() => document.documentElement.dataset.scene === 'ready', null, { timeout: 20000 });
+        await t.p.waitForTimeout(1500);
+        const label = `${w}x${h}${motion === 'reduce' ? ' simple view' : ''}`;
+        is(times('data/benchmarks.json') === 1, `one request for the measured results ${label}`, String(times('data/benchmarks.json')));
+        is(times('assets/scene/instrument.bin') === (live ? 1 : 0), `${live ? 'one request' : 'no request'} for the model ${label}`, String(times('assets/scene/instrument.bin')));
+        await t.done(); own.closeAllConnections(); own.close();
+      }
+    },
+    async wording() {
+      const cancel = () => { Object.defineProperty(navigator, 'share', { value: async () => { throw new DOMException('closed', 'AbortError'); }, configurable: true }); };
+      let t = await open('', { init: cancel }); await ready(t);
+      await t.p.click('#share'); await t.p.click('#share-app');
+      is(await t.text('#share-status') === 'Sharing cancelled. Nothing was sent.' && await t.text('#share-app-status') === 'Sharing cancelled. Nothing was sent.', 'a closed share sheet is reported'); await t.done();
+      const nowhere = () => { Object.defineProperty(navigator, 'onLine', { get: () => false, configurable: true }); Object.defineProperty(navigator, 'share', { value: undefined }); Object.defineProperty(navigator, 'clipboard', { value: { writeText: async () => {}, readText: async () => '' } }); };
+      t = await open('', { init: nowhere, api: 'fail', prices: null, allowErrors: true }); await ready(t);
+      is((await t.text('#release-notes')).includes('You’re offline'), 'offline: the latest version');
+      await t.p.click('#share'); await t.p.waitForFunction(() => document.querySelector('#share-status').textContent); is((await t.text('#share-status')).includes('send it once you’re connected'), 'offline: a copied link', await t.text('#share-status'));
+      await t.p.click('#crypto-btn'); await t.p.locator('#donate').waitFor({ state: 'visible' }); await t.p.waitForFunction(() => /offline/.test(document.querySelector('#estimate').textContent)); is(true, 'offline: no price'); await t.done();
+      for (const [init, word] of [[nowhere, 'You’re offline, so the wallet list'], [undefined, 'The wallet list couldn’t load']]) {
+        t = await open('#donate', { init, allowErrors: true, routes: (c) => c.route('**/wallets.json', (r) => r.abort()) }); await t.p.waitForTimeout(500); is((await t.text('#crypto-status')).startsWith(word), `wallet list: ${word}`, await t.text('#crypto-status')); await t.done();
+      }
+      t = await open('guide.html', { init: nowhere, api: 'fail', allowErrors: true }); await t.p.waitForTimeout(300); is((await t.text('#release-list')).includes('You’re offline') && await t.p.isVisible('#release-fallback'), 'offline: the guide keeps its links and says why'); await t.done();
     },
     async film() {
       const t = await open(); await ready(t);
@@ -153,8 +360,8 @@ for (const [name, type, opts] of [['chrome', chromium, { channel: 'chrome' }], [
       });
       is(Math.abs(r.d - 24) < 0.1 && r.w === 1920 && r.h === 1080, 'film is 24 s, 1920x1080', JSON.stringify(r));
       is(Math.abs(r.a - 12) < 0.1 && Math.abs(r.b - 21) < 0.1 && Math.abs(r.c - 2) < 0.1, 'film seeks'); is(r.cues === 11, 'captions', String(r.cues)); is(r.controls, 'the film has its controls once it plays'); is(r.again, 'film replays');
-      is(!t.seen.errors.length, 'film has no errors', t.seen.errors.join()); await t.done();
-      const b = await open('', { allowErrors: true, routes: (c) => c.route('**/*.mp4', (x) => x.abort()) }); await ready(b); await b.p.click('[data-play]'); await b.p.locator('#film-error').waitFor({ state: 'visible' }); is(true, 'message when the film cannot load'); await b.done();
+      is(!t.seen.errors.length, 'film has no errors', t.seen.errors.join()); is(await t.p.evaluate(() => !performance.getEntriesByType('resource').some((e) => e.name.includes('/stills/'))), 'the stills are fetched only when a film fails'); await t.done();
+      const b = await open('', { allowErrors: true, routes: (c) => c.route('**/*.mp4', (x) => x.abort()) }); await ready(b); await b.p.click('[data-play]'); await b.p.locator('#film-error').waitFor({ state: 'visible' }); await stillsShown(b, '#film-error', 'full-speed'); is(true, 'message when the film cannot load'); await b.done();
     },
     async overclock() {
       for (const [url, view, file] of [['', [1280, 720], '16x9'], ['', [390, 800], '9x16'], ['guide.html', [1280, 720], '16x9']]) {
@@ -172,7 +379,7 @@ for (const [name, type, opts] of [['chrome', chromium, { channel: 'chrome' }], [
         is(new Set(films).size === 1 && films[0] === `overclock-mac-${file}.mp4` && r.w === (file === '16x9' ? 1920 : 1080), `${label}: only the fitting version loads`, films.join() + JSON.stringify(r));
         is(r.controls && r.sound && r.button && r.cues > 0 && r.seen && !r.menu, `${label}: controls, sound, captions, in view`, JSON.stringify(r)); is(!t.seen.errors.length, `${label}: no errors`, t.seen.errors.join()); await t.done();
       }
-      const b = await open('', { allowErrors: true, routes: (c) => c.route('**/*.mp4', (x) => x.abort()) }); await b.p.click('.hero [data-watch]'); await b.p.click('#oc-film .reel-play'); await b.p.locator('#overclock .film-error').waitFor({ state: 'visible' }); is(true, 'Overclock film: message when it cannot load'); await b.done();
+      const b = await open('', { allowErrors: true, routes: (c) => c.route('**/*.mp4', (x) => x.abort()) }); await b.p.click('.hero [data-watch]'); await b.p.click('#oc-film .reel-play'); await b.p.locator('#overclock .film-error').waitFor({ state: 'visible' }); await stillsShown(b, '#overclock .film-error', 'Overclock film'); is(true, 'Overclock film: message when it cannot load'); await b.done();
     },
     async support() {
       const usable = wallets.wallets.filter((w) => !w.disabled);
@@ -300,7 +507,10 @@ async function tour() {
     const press = async (q) => { const r = await p.locator(q).boundingBox(); await p.mouse.click(r.x + r.width / 2, r.y + r.height / 2); };
     const still = async () => { let a = -1; for (let i = 0; i < 40; i++) { const b = await p.evaluate(() => scrollY); if (a === b) return; a = b; await p.waitForTimeout(80); } };
     const shut = () => p.waitForFunction(() => !window.perflimiterTour.book().on, null, { timeout: 5000 });
-    return { p, c, seen, go, chosen, place, still, press, shut, done: async (label) => { is(!seen.length, `tour: no errors ${label}`, seen.join(' | ')); await c.close(); } };
+    // A glide starts with the next frame, which a busy graphics processor can hold back for longer than still() looks.
+    // Wait for the place first; the check after it still decides.
+    const arrive = (at, off = 0.01) => p.waitForFunction(([a, o]) => Math.abs(window.perflimiterTour.place() - a) < o, [at, off], { timeout: 8000 }).catch(() => {});
+    return { p, c, seen, go, chosen, place, still, arrive, press, shut, done: async (label) => { is(!seen.length, `tour: no errors ${label}`, seen.join(' | ')); await c.close(); } };
   };
   { const c = await browser.newPage(); const hard = await c.evaluate(() => !!document.createElement('canvas').getContext('webgl2', { failIfMajorPerformanceCaveat: true })); await c.close(); if (!hard) { console.log('tour: SKIPPED, this computer offers no hardware 3D'); skipped++; await browser.close(); return; } }
   const parts = {
@@ -316,11 +526,11 @@ async function tour() {
     },
     async moving() {
       const t = await open(); await t.go(0.26, 300);
-      await t.p.click('[data-step="1"]'); await t.still(); is(await t.p.evaluate(() => location.hash) === '#cpu' && Math.abs(await t.place() - 0.428) < 0.01 && await t.p.evaluate(() => document.activeElement.closest('#cpu') !== null), 'tour: next goes to CPU and moves focus', String(await t.place()));
+      await t.p.click('[data-step="1"]'); await t.arrive(0.428); await t.still(); is(await t.p.evaluate(() => location.hash) === '#cpu' && Math.abs(await t.place() - 0.428) < 0.01 && await t.p.evaluate(() => document.activeElement.closest('#cpu') !== null), 'tour: next goes to CPU and moves focus', String(await t.place()));
       await t.press('.links [data-index]'); await t.p.click('#index li [href="#hand-back"]'); await t.shut(); await t.still(); await t.p.waitForTimeout(200);
       is(Math.abs(await t.place() - 0.876) < 0.01 && !(await t.p.evaluate(() => document.querySelector('#index').open)), 'tour: chapter list jumps far', String(await t.place()));
-      await t.p.goBack(); await t.still(); await t.p.waitForTimeout(500); is(await t.p.evaluate(() => location.hash) === '#cpu' && Math.abs(await t.place() - 0.428) < 0.03, 'tour: Back returns to CPU', String(await t.place()));
-      await t.p.goForward(); await t.still(); await t.p.waitForTimeout(500); is(Math.abs(await t.place() - 0.876) < 0.03, 'tour: Forward works', String(await t.place()));
+      await t.p.goBack(); await t.arrive(0.428, 0.03); await t.still(); await t.p.waitForTimeout(500); is(await t.p.evaluate(() => location.hash) === '#cpu' && Math.abs(await t.place() - 0.428) < 0.03, 'tour: Back returns to CPU', String(await t.place()));
+      await t.p.goForward(); await t.arrive(0.876, 0.03); await t.still(); await t.p.waitForTimeout(500); is(Math.abs(await t.place() - 0.876) < 0.03, 'tour: Forward works', String(await t.place()));
       await t.press('.links [data-index]'); is(await t.p.evaluate(() => document.querySelector('#index').contains(document.activeElement) && document.activeElement.getAttribute('aria-current') === 'location'), 'tour: list opens at the current chapter');
       await t.p.keyboard.press('Escape'); await t.shut(); is(await t.p.evaluate(() => !document.querySelector('#index').open && document.activeElement.matches('[data-index]')), 'tour: Escape closes the list and gives focus back');
       await t.go(0, 400); await t.p.click('[data-spot=fans]'); await t.still(); await t.p.waitForTimeout(450); is(Math.abs(await t.place() - 0.553) < 0.01, 'tour: the fan itself opens Fans', String(await t.place()));

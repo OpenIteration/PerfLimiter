@@ -20,11 +20,19 @@ for (const [platform,userAgent,client,search,expected] of [
     document:{documentElement:{classList:classes}} });
   assert.equal(classes.has('windows-pc'),expected,platform+' '+search); passed++;
 }
+const record=JSON.parse(readFileSync(new URL('../site/data/release.json',import.meta.url),'utf8'));
+const dmg=record.files.find((f)=>f.name==='PerfLimiter-'+record.version+'.dmg').url;
 for (const file of ['index.html','guide.html']) {
   const html=readFileSync(new URL('../site/'+file,import.meta.url),'utf8');
   assert.match(html,/class="[^"]*win-primary" href="https:\/\/openiteration\.github\.io\/PerfLimiter-Windows\/#download"/);
-  for (const [a] of html.matchAll(/<a [^>]*data-download[^>]*>/g)) assert.match(a,/PerfLimiter\/releases\/latest"/);
+  for (const [a] of html.matchAll(/<a [^>]*data-download[^>]*>/g)) assert.ok(a.includes('href="'+dmg+'"'),a);
   assert.ok(!/chatgpt\.site/.test(html));
   assert.ok(!/<a [^>]*PerfLimiter-Windows[^>]*data-download/.test(html));
+  assert.ok(!/Download for (macOS|Windows)\b/.test(html),file+' uses an old download label');
+  if (file==='index.html') {
+    assert.match(html,/class="btn btn-warm btn-lg win-primary" [^>]*>Get PerfLimiter for Windows<\/a>/);
+    const big=[...html.matchAll(/<a class="btn btn-primary btn-lg"[^>]*data-download[^>]*>(?:<svg.*?<\/svg>)?([^<]*)<\/a>/g)].map((m)=>m[1]);
+    assert.deepEqual(big,['Download for Mac','Download for Mac']);
+  }
 }
 console.log(passed+' platform checks and two Mac download pages passed');

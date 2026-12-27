@@ -1,6 +1,6 @@
 /* Buy me a beer. The only source of addresses is donate/wallets.json; nothing here takes money,
    connects a wallet or claims that a payment arrived. */
-import { $, $$, el, num, getJSON, copy } from './lib.js';
+import { $, $$, el, num, getJSON, copy, offline } from './lib.js';
 
 /* ---- optional card or PayPal style link, off unless the owner sets one allowed address ---- */
 const HOSTS = [
@@ -39,7 +39,7 @@ function loadQR(w) {
     const hash = [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))].map((b) => b.toString(16).padStart(2, '0')).join('');
     if (hash !== w.sha256) return { why: 'The QR code doesn’t match its published fingerprint, so it isn’t shown. Use the address.' };
     return { url: URL.createObjectURL(new Blob([bytes], { type: w.qr.endsWith('png') ? 'image/png' : 'image/jpeg' })) };
-  })().catch(() => { qrs.delete(w.id); return { why: 'The QR code couldn’t load. Use the address.' }; }));
+  })().catch(() => { qrs.delete(w.id); return { why: offline() ? 'You’re offline, so the QR code couldn’t load. Use the address.' : 'The QR code couldn’t load. Use the address.' }; }));
   return qrs.get(w.id);
 }
 
@@ -110,7 +110,7 @@ export function initSupport() {
     const [id, digits] = COINS[w.asset] ?? [];
     const p = id ? (await getPrices())?.[id] : null;
     if (mine !== ask) return;
-    if (!p || !(p.usd > 0)) { out.textContent = `No price right now. Send about ${dollars(usd)} in ${w.asset}. Your wallet shows the dollar value before you confirm.`; return; }
+    if (!p || !(p.usd > 0)) { out.textContent = `${offline() ? 'You’re offline, so there’s no price.' : 'No price right now.'} Send about ${dollars(usd)} in ${w.asset}. Your wallet shows the dollar value before you confirm.`; return; }
     const mins = Number.isFinite(p.last_updated_at) ? Math.max(0, Math.round((Date.now() / 1000 - p.last_updated_at) / 60)) : null;
     const age = mins == null ? 'age unknown' : mins < 1 ? 'less than a minute old' : `${num(mins)} min old`;
     out.replaceChildren(el('strong', { text: `${dollars(usd)} ≈ ${num(usd / p.usd, digits)} ${w.asset}` }),
@@ -137,7 +137,7 @@ export function initSupport() {
       return true;
     } catch {
       opening = null; box.hidden = true;
-      status.replaceChildren('The wallet list couldn’t load. The same addresses are in the app under Settings → Support, and in ',
+      status.replaceChildren(`${offline() ? 'You’re offline, so the wallet list couldn’t load.' : 'The wallet list couldn’t load.'} The same addresses are in the app under Settings → Support, and in `,
         el('a', { href: 'https://github.com/OpenIteration/PerfLimiter/blob/main/Resources/donate/wallets.json', text: 'wallets.json on GitHub' }), '.');
       return false;
     }

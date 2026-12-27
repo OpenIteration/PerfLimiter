@@ -21,8 +21,9 @@
 .guide-intro { padding-top: clamp(104px, 11vw, 168px) !important; }
 .intro-layout { display: grid; grid-template-columns: 4fr 8fr; gap: 48px 5vw; align-items: start; }
 .guide-intro h1 { margin: 18px 0; font-size: clamp(2.65rem, 5.25vw, 5.2rem); letter-spacing: -.05em; line-height: .98; }
+.guide main :is(article, .section-head, .split > div) > a:not(.btn) { display: inline-block; padding-block: 12px; margin-block: -12px; }
 .lede { font-size: 19px; line-height: 1.45; }
-.back-link { display: inline-block; padding-block: 4px; }
+.back-link { display: inline-block; padding-block: 10px; margin-block: -6px; }
 .contents-title { font: 500 14px/1.4 var(--mono); color: var(--dim) !important; }
 .guide #contents ol { list-style: none; padding: 0; columns: 2; column-gap: 40px; counter-reset: c; }
 .guide #contents li { margin: 0; break-inside: avoid; counter-increment: c; max-width: none; }
@@ -44,7 +45,6 @@
 .grid-3 { margin-bottom: 44px; }
 .split > *, .grid-2 > *, .grid-3 > * { min-width: 0; }
 .split + p { margin-top: 32px; }
-.card { border-top: 1px solid var(--edge); padding-top: 20px; }
 .howto { list-style: none; counter-reset: s; }
 .guide .howto li { counter-increment: s; max-width: none; }
 .guide .howto li + li { margin-top: 30px; }
@@ -64,7 +64,7 @@ caption { text-align: left; color: var(--dim); font-size: 14.5px; padding-bottom
 .oc-film .reel-foot { grid-template-columns: minmax(0, 1fr); }
 .oc-film > * + p.small { margin-top: 14px; }
 .shots { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 48px; align-items: center; margin-top: 48px; }
-.shots img { border-radius: 12px; box-shadow: 0 18px 50px #16171633; }
+.shots img { border-radius: 12px; box-shadow: 0 0 0 1px var(--line), 6px 18px 50px #16171633; }
 #release-list details { border-top: 1px solid var(--line); }
 #release-list summary { padding: 16px 0; color: var(--soft); }
 .notes { max-width: 78ch; padding-bottom: 24px; }
@@ -94,3 +94,6 @@ caption { text-align: left; color: var(--dim); font-size: 14.5px; padding-bottom
 .guide #apps .howto h3 { color: var(--text); }
 .guide #apps :is(#apps-units, .grid-2) { margin-top: 40px; }
 .guide #apps .grid-2 ~ h3 { margin-top: 48px; }
+.muted + .split, .split + .split { margin-top: 40px; }
+.split > .screen { margin: 0; }
+.split > .screen img { width: 100%; border-radius: 12px; box-shadow: 0 0 0 1px var(--line), 6px 18px 50px #16171633; }

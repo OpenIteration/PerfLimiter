@@ -412,22 +412,30 @@ canvas.addEventListener('pointerup', (e) => {
   if (Math.hypot(dx, dy) < 10 && !book.reach) { const i = world.hit(e.clientX, e.clientY); if (i >= 0) enter(EXHIBITS[i].id); }
 });
 
-/* ---- simple view switch ---- */
-const motion = $('#motion'), note = $('#motion-note');
+/* ---- simple view switch: beside the first screen's links and in the footer, always saying the same ---- */
+const switches = $$('[data-view-switch]'), notes = $$('[data-view-note]');
+const why = () => (live() ? '' : view.reduced() ? 'Your system asks for reduced motion, so the page stays still.' : navigator.connection?.saveData ? 'Your browser asks to save data, so the 3D tour isn’t loaded.' : !view.can3d() || root.classList.contains('no3d') ? 'This browser can’t draw the 3D tour. Everything is here as pictures and text.' : '');
 function describe() {
-  const simple = !live(); motion.hidden = false; motion.setAttribute('aria-pressed', String(simple));
-  motion.textContent = simple ? 'Use the 3D tour' : 'Use simple view';
-  const why = !simple ? '' : view.reduced() ? 'Your system asks for reduced motion, so the page stays still.' : !view.can3d() || root.classList.contains('no3d') ? 'This browser can’t draw the 3D tour. Everything is here as pictures and text.' : '';
-  motion.hidden = !!why; note.textContent = why;
+  const simple = !live(), reason = why();
+  // Beside the first screen's links it is only offered where it can do something: a window with room for the tour.
+  const small = simple && view.saved() !== 'simple' && !view.roomy();
+  for (const s of switches) { s.textContent = simple ? 'Use the 3D tour' : 'Use simple view'; s.setAttribute('aria-pressed', String(simple)); s.hidden = !!reason || (small && s.id !== 'motion'); }
+  // The reason is told once, at the foot of the page. The first screen stays quiet unless a press there needs an answer.
+  for (const n of notes) n.textContent = n.id === 'motion-note' ? reason : '';
 }
-motion.addEventListener('click', () => { view.set(live() ? 'simple' : null); if (!live() && view.saved() !== 'simple') note.textContent = 'This window is too small for the 3D tour.'; });
+for (const s of switches) s.addEventListener('click', () => {
+  view.set(live() ? 'simple' : null);
+  if (!live() && view.saved() !== 'simple') s.parentElement.querySelector('[data-view-note]').textContent = 'This window is too small for the 3D tour.';
+});
+
+addEventListener('resize', describe);
 
 /* ---- start, stop, failure ---- */
 async function load() {
   loading ??= (async () => {
     try {
       const { createWorld } = await import('./scene.js');
-      const w = await createWorld(canvas, { base: './assets/scene/', menu: { src: './assets/img/panel-overclock.webp', ...line.SHEET }, lost });
+      const w = await createWorld(canvas, { base: './assets/scene/', menu: { src: './assets/img/panel-hero.webp', ...line.SHEET }, lost });
       if (!live()) { loading = null; w.dispose(); return; }
       measure(); await w.warm(settled(place(scrollY), true)).catch(() => { /* prepared with the first picture */ });
       if (!live()) { loading = null; w.dispose(); return; }

@@ -8,10 +8,13 @@ on:
       - "Resources/donate/**"
       - "docs/images/**"
       - ".github/workflows/pages.yml"
+      - "web/check.py"
+      - "web/release.py"
   workflow_dispatch:
 
 permissions:
   contents: read
+  actions: read   # the release check looks for the Build run of the released source
   pages: write
   id-token: write
 
@@ -81,6 +84,20 @@ jobs:
               sys.exit(1)
           print(f"{len(wallets)} wallet QR codes verified")
           PY
+
+      # Nothing is published unless what the pages claim matches the recorded release, and the record still matches
+      # what people download. On a mismatch the run stops here and the last published site stays online.
+      # After a new release: python3 web/release.py --record, then commit site/data/release.json.
+      - name: Check the pages against the release record
+        run: |
+          set -euo pipefail
+          web/stage.sh build/site
+          python3 web/check.py build/site
+
+      - name: Check the release record against GitHub
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 web/release.py --gate
 
       - uses: actions/upload-pages-artifact@v5
         with:
