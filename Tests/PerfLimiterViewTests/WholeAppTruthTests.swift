@@ -39,7 +39,7 @@ extension WholeApp { @MainActor @Suite(.serialized, .enabled(if: isolated)) stru
     }
     private func echo() async -> (EchoHelper, AppModel) {
         SliderMemory().defaults.removeObject(forKey: SliderMemory.key)
-        let h = EchoHelper(), m = AppModel(helper: h)
+        let h = EchoHelper(), m = AppModel(helper: h).onPretendMac()
         m.stopMonitoring(); m.helperInstalled = true; m.helperReachable = true; m.config = LimitConfig()
         m.consent = ExperimentalConsent(saved: [ExperimentalControl.gpuPower, .fans, .gpuMemory].map(\.rawValue))
         m.fans = FanDriver(bus: FakeFanBus()).all

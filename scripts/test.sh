@@ -21,6 +21,8 @@ isolated() {
         swift test --skip-build --filter "$1" 2>&1); local result=$?
   rm -rf "$home"
   show
+  # It ended before its last test: say where, or the tests after that point would be missed without a word.
+  echo "$out" | grep -q "Test run with" || { echo "$1 did not reach its end (exit $result). Its last lines:"; echo "$out" | tail -25 | cut -c1-400; [ $result = 0 ] && result=2; }
   if [ $result = 0 ] && ! echo "$out" | grep -qE "Test run with [1-9]"; then echo "no test ran for $1"; result=2; fi
   [ $code = 0 ] && code=$result
 }
