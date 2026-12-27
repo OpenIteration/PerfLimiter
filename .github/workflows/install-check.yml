@@ -1,25 +1,13 @@
 # Temporary, never merged: real helper installs, updates and the way back, on GitHub's own disposable Macs.
-name: Install check
+name: Published files
 on:
   push:
-    branches: [check/upgrade-2.6.0]
+    branches: [check/public-2.6.0]
 permissions:
   contents: read
 jobs:
-  build:
-    name: Build the disk image
-    runs-on: macos-15
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v7
-      - run: |
-          scripts/build-app.sh
-          scripts/make-dmg.sh build/PerfLimiter.app new .
-      - uses: actions/upload-artifact@v7
-        with: { name: new-dmg, path: PerfLimiter-new.dmg, retention-days: 3 }
   install:
     name: from ${{ matrix.from }} on ${{ matrix.os }}
-    needs: build
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     strategy:
@@ -28,8 +16,11 @@ jobs:
         os: [macos-15, macos-26]
         from: [nothing, v2.4.2, v2.5.0]
     steps:
-      - uses: actions/download-artifact@v7
-        with: { name: new-dmg }
+      - name: Download from the public link, without signing in, and count the checksums
+        run: |
+          set -euo pipefail; u=https://github.com/OpenIteration/PerfLimiter/releases/download/v2.6.0
+          for f in dmg zip; do n=PerfLimiter-2.6.0.$f; curl -fsSLO "$u/$n"; curl -fsSLO "$u/$n.sha256"; shasum -a 256 -c "$n.sha256"; done
+          mkdir unpacked; ditto -x -k PerfLimiter-2.6.0.zip unpacked; codesign --verify --deep --strict unpacked/PerfLimiter.app; mv PerfLimiter-2.6.0.dmg PerfLimiter-new.dmg
       - name: Install, update, look, go back, remove
         env: { GH_TOKEN: "${{ github.token }}", FROM: "${{ matrix.from }}" }
         run: |
