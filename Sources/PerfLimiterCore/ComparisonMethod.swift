@@ -45,7 +45,10 @@ public struct ComparisonSchedule: Equatable, Sendable {
     public struct Run: Equatable, Sendable { public var pair: Int; public var isBaseline: Bool }
     /// The order turns round with every pair, so that warming up or cooling down favours neither.
     public var runs: [Run] {
-        (0..<pairs).flatMap { p in [Run(pair: p, isBaseline: p % 2 == 0), Run(pair: p, isBaseline: p % 2 == 1)] }
+        (0..<pairs).flatMap { (p: Int) -> [Run] in
+            let first = p.isMultiple(of: 2)
+            return [Run(pair: p, isBaseline: first), Run(pair: p, isBaseline: !first)]
+        }
     }
     public var seconds: Double { Double(runs.count) * (warmUp + window) }
 }

@@ -40,6 +40,12 @@ enum Cadence {
         if a.readingsShown || a.appsWindowShown || a.appsBusy || a.managing || a.measuring || a.comparing { return live * slower }
         return (a.menuBarReading || a.holding ? menu : idle) * slower
     }
+    /// The new pace, or nil to leave the timer as it is. The first reading comes a second after the start, whatever is shown:
+    /// a pace set before it would put it off by half a minute.
+    static func change(from now: TimeInterval, to a: Activity, hasRead: Bool) -> TimeInterval? {
+        let next = interval(a)
+        return hasRead && abs(now - next) > 0.01 ? next : nil
+    }
     static func asksHelper(_ a: Activity) -> Bool { a.readingsShown || a.measuring }
     /// How many one-second graph points a reading taken after `elapsed` seconds stands for.
     /// Usage and power are averages since the reading before, so repeating one is true to it.

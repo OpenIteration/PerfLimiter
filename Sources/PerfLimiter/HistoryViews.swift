@@ -95,23 +95,7 @@ struct HistoryTab: View {
                 }
             }
 
-            Section {
-                Picker("Keep history for", selection: Binding(get: { model.historyRetentionDays }, set: { model.setHistoryRetention($0) })) {
-                    Text("1 day").tag(1); Text("7 days").tag(7); Text("30 days").tag(30)
-                }
-                .spot(.historyLength)
-                Text(model.historyStorageLine + ". Kept on this Mac only. It holds measurements and PerfLimiter's own notes — no app names, window titles, addresses or identifiers.")
-                    .scaledFont(.caption).foregroundStyle(Ink.muted)
-                HStack {
-                    HStack { Button("Export CSV…") { model.exportHistory() }; Button("Export JSON…") { model.exportHistoryJSON() } }.spot(.historyExport)
-                    Button("Delete history…", role: .destructive) { model.confirmPurgeHistory = true }.spot(.historyDelete)
-                    if let n = model.exportNote { Text(n).scaledFont(.caption).foregroundStyle(Ink.muted) }
-                }
-                .controlSize(.small)
-                .confirmationDialog("Delete all recorded history?", isPresented: $model.confirmPurgeHistory) {
-                    Button("Delete history", role: .destructive) { model.purgeHistory() }
-                } message: { Text("This removes the recorded measurements, notes and the battery-health trend from this Mac. It cannot be undone. Your settings stay.") }
-            } header: { Text("Storage") }
+            HistoryStorageSection(minutes: model.history.storedMinutes, days: model.historyRetentionDays, note: model.exportNote, asking: model.confirmPurgeHistory, model: model).equatable()
         }
         .formStyle(.grouped)
         .id(model.historyRevision)

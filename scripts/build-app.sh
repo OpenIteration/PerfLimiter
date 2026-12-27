@@ -18,6 +18,13 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$APP/Contents/Library/
 cp "$BIN/PerfLimiter" "$APP/Contents/MacOS/PerfLimiter"
 cp "$BIN/plctl" "$APP/Contents/MacOS/plctl"
 cp "$BIN/com.perflimiter.helper" "$APP/Contents/Library/LaunchServices/com.perflimiter.helper"
+# Without the names of every function the programs are less than half as large. The full ones stay beside the
+# app, to read a crash report with. Before signing, because it changes the files.
+rm -rf build/symbols; mkdir -p build/symbols
+for f in MacOS/PerfLimiter MacOS/plctl Library/LaunchServices/com.perflimiter.helper; do
+  cp "$APP/Contents/$f" build/symbols/
+  strip -rSTx "$APP/Contents/$f" 2> build/symbols/strip.log || { cat build/symbols/strip.log >&2; exit 1; }
+done
 cp Resources/Info.plist "$APP/Contents/Info.plist"
 cp Resources/com.perflimiter.helper.plist Resources/install-helper.sh Resources/uninstall.sh "$APP/Contents/Resources/"
 # Buy me a beer: the owner's wallet list and original QR pictures (checked again at runtime).

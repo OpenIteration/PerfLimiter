@@ -309,16 +309,19 @@ public final class HistoryStore: @unchecked Sendable {
                 }
             }
         } else {
-            let all = open.map { buckets + [$0] } ?? buckets
             let lo = Int(from.timeIntervalSince1970)
-            for b in all where b.t + 60 > lo && Double(b.t) <= now.timeIntervalSince1970 {
+            func add(_ b: HistoryBucket) {
                 // Placed by its start; a minute that straddles the left edge goes in the first slot.
-                guard let st = b.stats[metric.rawValue], let i = slot(Swift.max(Double(b.t), from.timeIntervalSince1970)) else { continue }
+                guard let st = b.stats[metric.rawValue], let i = slot(Swift.max(Double(b.t), from.timeIntervalSince1970)) else { return }
                 observed += b.seconds
                 if b.estimated?.contains(metric.rawValue) == true { estimated = true }
                 joules += b.joules[metric.rawValue] ?? 0
                 if var cur = slots[i] { cur.merge(st); slots[i] = cur } else { slots[i] = st }
             }
+            // Looked at in place: a page that is open asks with every reading, and up to 43,200 minutes are kept.
+            func inside(_ t: Int) -> Bool { t + 60 > lo && Double(t) <= now.timeIntervalSince1970 }
+            for i in buckets.indices where inside(buckets[i].t) { add(buckets[i]) }
+            if let o = open, inside(o.t) { add(o) }
         }
         var total: Stat?
         for case let st? in slots { if var t = total { t.merge(st); total = t } else { total = st } }

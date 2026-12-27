@@ -90,7 +90,7 @@ extension WholeApp { @MainActor @Suite(.serialized, .enabled(if: isolated)) stru
         let b = InsideBench(), m = b.model
         await b.turn(); b.shoot("app-now")
         let first = b.window.firstResponder
-        let went = b.press("Graphics: show inside this Mac"); #expect(went, "\(b.buttons)")
+        let went = b.press("GPU: show inside this Mac"); #expect(went, "\(b.buttons)")
         if FeelState.shared.wanted, !FeelState.shared.saving, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion { #expect(m.inside.flight?.value == "71 %") }
         await b.turn(1.2); b.shoot("app-inside")
         #expect(m.settingsTab == "hardware" && m.inside.asked == nil && m.inside.flight == nil && !m.inside.past)
@@ -151,7 +151,7 @@ extension WholeApp { @MainActor @Suite(.serialized, .enabled(if: isolated)) stru
         let b = InsideBench(), m = b.model
         FeelState.shared.wanted = false; defer { FeelState.shared.wanted = true }
         await b.turn()
-        let went = b.press("Processor: show inside this Mac"); #expect(went, "\(b.buttons)")
+        let went = b.press("CPU: show inside this Mac"); #expect(went, "\(b.buttons)")
         #expect(m.inside.flight == nil && m.settingsTab == "hardware")
         await b.turn(); #expect(b.buttons.contains("Back to Now"))
     }
@@ -184,7 +184,7 @@ extension WholeApp { @MainActor @Suite(.serialized, .enabled(if: isolated)) stru
         }
         var there = false, back = false
         for _ in 0..<4 where !there || !back {                        // on a busy Mac a whole travel can pass between two pictures
-            let a = try await travel("Graphics: show inside this Mac", to: "hardware")
+            let a = try await travel("GPU: show inside this Mac", to: "hardware")
             #expect(near(b.plate(among: [a.to]), a.to), "at once, without a gap")
             await b.turn(0.4)
             #expect(near(b.plate(among: [a.to]), a.to), "the plate beside the part stands where the travelling one landed: \(String(describing: b.plate(among: [a.to])))")
@@ -200,12 +200,12 @@ extension WholeApp { @MainActor @Suite(.serialized, .enabled(if: isolated)) stru
         let b = InsideBench(), m = b.model, r = CGRect(x: 300, y: 300, width: 84, height: 42), old = UserDefaults.standard.object(forKey: ExplorerDesk.key)
         defer { UserDefaults.standard.set(old, forKey: ExplorerDesk.key) }
         await b.turn()
-        m.inside.leave("Graphics", "71 %", from: r, to: "hardware"); m.settingsTab = "hardware"; #expect(m.inside.flight != nil)
+        m.inside.leave("GPU", "71 %", from: r, to: "hardware"); m.settingsTab = "hardware"; #expect(m.inside.flight != nil)
         m.settingsTab = "general"; #expect(m.inside.flight == nil)
-        m.inside.leave("Graphics", "71 %", from: r, to: "hardware"); m.showLane("GPU"); #expect(m.inside.flight == nil && m.settingsTab == "replay")
+        m.inside.leave("GPU", "71 %", from: r, to: "hardware"); m.showLane("GPU"); #expect(m.inside.flight == nil && m.settingsTab == "replay")
         m.settingsTab = "monitor"; await b.turn()
         UserDefaults.standard.set(true, forKey: ExplorerDesk.key)
-        #expect(b.press("Graphics: show inside this Mac")); #expect(m.inside.flight == nil && m.settingsTab == "hardware")
+        #expect(b.press("GPU: show inside this Mac")); #expect(m.inside.flight == nil && m.settingsTab == "hardware")
         await b.turn(); #expect(b.press("Back to Now"), "\(b.buttons)"); #expect(m.inside.flight == nil && m.settingsTab == "monitor")
     }
     /// Whoever comes to Hardware later, or searches for something there, finds the Mac as it is, with its rows.
