@@ -264,20 +264,22 @@ struct ReplayLanes: View {
         .frame(maxWidth: .infinity, alignment: .leading).frame(height: top(lane, t)).frame(height: height(lane, t), alignment: .top)
     }
 
-    private func plots(_ t: ReplayTimeline) -> some View {
+    // In pieces: an older Swift gives up on one long chain.
+    @ViewBuilder private func plot(_ lane: ReplayLane, _ t: ReplayTimeline) -> some View {
+        if lane.recorded(in: t) {
+            VStack(spacing: 0) {
+                if lane.hasLines(in: t) { ReplayLanePlot(lane: lane, timeline: t, scale: lane.scale(in: t)).equatable() } else { Color.clear }
+                ForEach(lane.shownBars(in: t), id: \.metric) { ReplayBar(trace: $0, timeline: t).equatable().frame(height: bar) }
+            }
+        }
+        else { Text(lane.steps ? "no limit recorded in this time" : "not recorded in this time").scaledFont(.caption2).foregroundStyle(Ink.muted).frame(maxWidth: .infinity) }
+    }
+    private func stack(_ t: ReplayTimeline) -> some View {
         VStack(spacing: 6) {
             ForEach(ReplayLane.all) { lane in
-                Group {
-                    if lane.recorded(in: t) {
-                        VStack(spacing: 0) {
-                            if lane.hasLines(in: t) { ReplayLanePlot(lane: lane, timeline: t, scale: lane.scale(in: t)).equatable() } else { Color.clear }
-                            ForEach(lane.shownBars(in: t), id: \.metric) { ReplayBar(trace: $0, timeline: t).equatable().frame(height: bar) }
-                        }
-                    }
-                    else { Text(lane.steps ? "no limit recorded in this time" : "not recorded in this time").scaledFont(.caption2).foregroundStyle(Ink.muted).frame(maxWidth: .infinity) }
-                }
-                .frame(height: height(lane, t)).background(Color.primary.opacity(0.03))
-                .background { if lane.title == desk.lane { Color.accentColor.opacity(0.13) } }
+                plot(lane, t)
+                    .frame(height: height(lane, t)).background(Color.primary.opacity(0.03))
+                    .background { if lane.title == desk.lane { Color.accentColor.opacity(0.13) } }
             }
             ReplayNoteMarks(timeline: t).equatable().frame(height: Self.notesHeight * grow).background(Color.primary.opacity(0.03))
         }
@@ -286,12 +288,17 @@ struct ReplayLanes: View {
         .contentShape(Rectangle())
         .overlay { GeometryReader { geo in Color.clear.contentShape(Rectangle()).gesture(dragging(geo.size)) } }
         .clipped()
+    }
+    private var spokenNow: String { (desk.isLive ? "Live. " : "Replay, the past, \(ReplayTime.full(desk.instant)). ") + ReplayWords.spoken(desk.moment) }
+
+    private func plots(_ t: ReplayTimeline) -> some View {
+        stack(t)
         .focusable().focused($focused)
         .onKeyPress(keys: [.leftArrow, .rightArrow, .home, .end, .escape], phases: [.down, .repeat]) { key($0) }
         .onKeyPress(characters: .init(charactersIn: "aAbB"), phases: .down) { p in desk.pin(p.characters.lowercased() == "a" ? .a : .b); return .handled }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Time cursor over the last \(desk.range.rawValue)")
-        .accessibilityValue((desk.isLive ? "Live. " : "Replay, the past, \(ReplayTime.full(desk.instant)). ") + ReplayWords.spoken(desk.moment))
+        .accessibilityValue(spokenNow)
         .accessibilityAdjustableAction { desk.step($0 == .decrement ? -1 : 1) }
         .accessibilityAction(named: "Back to Live") { desk.backToLive() }
         .accessibilityAction(named: "Pin as A") { desk.pin(.a) }
@@ -428,40 +435,52 @@ struct ReplayStrip: View {
                 HStack(spacing: 12) { head; Spacer(minLength: 0); notes }
                 VStack(alignment: .leading, spacing: 5) { head; notes }
             }
-            Group {
-                if lines { ReplayLanePlot(lane: lane, timeline: t, scale: lane.scale(in: t)).equatable() }
-                else { Text("not recorded in this time").scaledFont(.caption2).foregroundStyle(Ink.muted).frame(maxWidth: .infinity, maxHeight: .infinity) }
-            }
-            .frame(height: 40 * max(1, textScale * 0.8))
-            .background { ReplayGaps(timeline: t).equatable() }.background(Color.primary.opacity(0.04))
-            .overlay { ReplayCursor(desk: desk) }
-            .overlay { GeometryReader { geo in
-                Color.clear.contentShape(Rectangle()).gesture(DragGesture(minimumDistance: 0)
-                    .onChanged { focused = true; desk.drag(to: Double($0.location.x / max(geo.size.width, 1))) }.onEnded { _ in desk.letGo() })
-            } }
-            .clipShape(RoundedRectangle(cornerRadius: LookSize.small))
+            graph(t, lines: lines)
             .focusable().focused($focused)
-            .onKeyPress(keys: [.leftArrow, .rightArrow, .home, .end], phases: [.down, .repeat]) { p in
-                switch p.key {
-                case .leftArrow: if p.modifiers.contains(.option) { desk.toNote(next: false) } else { desk.step(-1, big: p.modifiers.contains(.shift)) }
-                case .rightArrow: if p.modifiers.contains(.option) { desk.toNote(next: true) } else { desk.step(1, big: p.modifiers.contains(.shift)) }
-                default: desk.toEdge(start: p.key == .home)
-                }
-                return .handled
-            }
+            .onKeyPress(keys: [.leftArrow, .rightArrow, .home, .end], phases: [.down, .repeat]) { key($0) }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("Time cursor over \(desk.range.rawValue)")
-            .accessibilityValue("Replay, the past, \(ReplayTime.full(desk.instant)). " + ReplayWords.spoken(desk.moment))
+            .accessibilityValue(spokenNow)
             .accessibilityAdjustableAction { desk.step($0 == .decrement ? -1 : 1) }
             HStack { Text(desk.label(t.from)); Spacer(); Text(desk.label(t.to)) }.scaledFont(.caption2.monospacedDigit()).foregroundStyle(Ink.muted).accessibilityHidden(true)
         }
     }
+    // In pieces: an older Swift gives up on one long chain.
+    @ViewBuilder private func plot(_ t: ReplayTimeline, lines: Bool) -> some View {
+        if lines { ReplayLanePlot(lane: lane, timeline: t, scale: lane.scale(in: t)).equatable() }
+        else { Text("not recorded in this time").scaledFont(.caption2).foregroundStyle(Ink.muted).frame(maxWidth: .infinity, maxHeight: .infinity) }
+    }
+    private func graph(_ t: ReplayTimeline, lines: Bool) -> some View {
+        plot(t, lines: lines)
+            .frame(height: 40 * max(1, textScale * 0.8))
+            .background { ReplayGaps(timeline: t).equatable() }.background(Color.primary.opacity(0.04))
+            .overlay { ReplayCursor(desk: desk) }
+            .overlay { GeometryReader { geo in Color.clear.contentShape(Rectangle()).gesture(dragging(geo.size)) } }
+            .clipShape(RoundedRectangle(cornerRadius: LookSize.small))
+    }
+    private func dragging(_ size: CGSize) -> some Gesture {
+        DragGesture(minimumDistance: 0)
+            .onChanged { focused = true; desk.drag(to: Double($0.location.x / max(size.width, 1))) }.onEnded { _ in desk.letGo() }
+    }
+    private func key(_ p: KeyPress) -> KeyPress.Result {
+        let notes = p.modifiers.contains(.option), big = p.modifiers.contains(.shift)
+        switch p.key {
+        case .leftArrow: if notes { desk.toNote(next: false) } else { desk.step(-1, big: big) }
+        case .rightArrow: if notes { desk.toNote(next: true) } else { desk.step(1, big: big) }
+        default: desk.toEdge(start: p.key == .home)
+        }
+        return .handled
+    }
+    private var spokenNow: String { "Replay, the past, \(ReplayTime.full(desk.instant)). " + ReplayWords.spoken(desk.moment) }
+    private func figure(_ x: ReplayLane.Trace) -> some View {
+        let read = desk.moment.readings[x.metric], value: String = read.map { ReplayWords.value($0, x.metric) } ?? "–"
+        let name: String = x.name.isEmpty ? "" : x.name + " "
+        return Text(name + value).foregroundStyle(read == nil ? Ink.muted : x.ink)
+    }
     private var head: some View {
         HStack(spacing: 10) {
             Text(lane.title).fontWeight(.semibold)
-            ForEach(lane.traces, id: \.metric) { x in
-                Text((x.name.isEmpty ? "" : x.name + " ") + (desk.moment.readings[x.metric].map { ReplayWords.value($0, x.metric) } ?? "–")).foregroundStyle(desk.moment.readings[x.metric] == nil ? Ink.muted : x.ink)
-            }
+            ForEach(lane.traces, id: \.metric) { figure($0) }
         }
         .scaledFont(.caption.monospacedDigit()).fixedSize()
     }

@@ -15,7 +15,8 @@ struct HistoryTests {
         let v = h.view(.gpuPower, .hour, now: t0.addingTimeInterval(61))
         #expect(v.min == 10)
         #expect(v.peak == 60)
-        #expect(abs((v.mean ?? 0) - (59 * 10 + 60 + 10) / 61.0) < 0.001)
+        let mean: Double = v.mean ?? 0, expected: Double = 660 / 61
+        #expect(abs(mean - expected) < 0.001)
     }
 
     @Test("A one-second spike is still visible in the 7-day view")
