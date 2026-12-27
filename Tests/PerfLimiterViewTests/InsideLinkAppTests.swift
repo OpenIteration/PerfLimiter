@@ -40,8 +40,10 @@ private final class CountingHelper: HelperClient {
     func turn(_ s: Double = 0.5) async { for _ in 0..<4 { host.layoutSubtreeIfNeeded(); try? await Task.sleep(nanoseconds: UInt64(s / 4 * 1e9)) }; _ = host.accessibilityChildren() }
     /// At least the given time, and on a slow Mac as long as it takes, up to half a minute. What is asked for is still checked afterwards.
     func turn(_ s: Double, until ready: () -> Bool) async {
-        await turn(s); let end = Date().addingTimeInterval(30)
-        while !ready(), Date() < end { await turn(0.3) }
+        // Counted in looks, not in seconds: on a build machine one drawing of the 3D page alone can take longer than any limit in seconds.
+        let start = Date(); await turn(s); var looks = 1, longest = Date().timeIntervalSince(start)
+        while !ready(), looks < 60 { let t = Date(); await turn(0.3); looks += 1; longest = max(longest, Date().timeIntervalSince(t)) }
+        print(String(format: "WAITED %.1f s in %d looks, the longest %.1f s", Date().timeIntervalSince(start), looks, longest))
     }
     /// Everything VoiceOver finds.
     var elements: [NSObject] {
@@ -91,15 +93,21 @@ private final class CountingHelper: HelperClient {
     }
 }
 
+/// GitHub's virtual Macs have no GPU of Apple's in their list of devices, and a part that is not there cannot be opened. There the CPU takes its place.
+@MainActor private func part(_ m: AppModel) -> (name: String, reading: String) {
+    HardwareFacts.items(m.hardwareSeen).contains { $0.part == .gpu } ? ("GPU", "71 %") : ("CPU", "21 %")
+}
+
 extension WholeApp { @MainActor @Suite(.serialized, .enabled(if: isolated)) struct WholeAppInside {
     @Test func fromAGraphToThePartAndBackToTheSameGraph() async {
         let b = InsideBench(), m = b.model
         await b.turn(); b.shoot("app-now")
         let first = b.window.firstResponder
-        let went = b.press("GPU: show inside this Mac"); #expect(went, "\(b.buttons)")
-        if FeelState.shared.wanted, !FeelState.shared.saving, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion { #expect(m.inside.flight?.value == "71 %") }
+        let (name, reading) = part(m)
+        let went = b.press("\(name): show inside this Mac"); #expect(went, "\(b.buttons)")
+        if FeelState.shared.wanted, !FeelState.shared.saving, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion { #expect(m.inside.flight?.value == reading) }
         await b.turn(1.2) { m.settingsTab == "hardware" && m.inside.flight == nil && b.buttons.contains("In Replay") }; b.shoot("app-inside")
-        #expect(m.settingsTab == "hardware" && m.inside.asked == nil && m.inside.flight == nil && !m.inside.past)
+        #expect(m.settingsTab == "hardware" && m.inside.asked == nil && m.inside.flight == nil && !m.inside.past, "page \(m.settingsTab), asked \(String(describing: m.inside.asked)), flight \(String(describing: m.inside.flight)), past \(m.inside.past)")
         #expect(b.buttons.contains("Back to Now") && b.buttons.contains("In Replay"), "\(b.buttons)")
         #expect(b.press("Back to Now"))
         await b.turn(1.5) { m.settingsTab == "monitor" && m.inside.back == nil && m.inside.flight == nil && b.window.firstResponder !== b.window && b.window.firstResponder !== first }
@@ -129,8 +137,9 @@ extension WholeApp { @MainActor @Suite(.serialized, .enabled(if: isolated)) stru
         // Every part opened, and nothing on the page but looking.
         let looking = Set(["", "Find anything", "Back to Live", "In Replay", "Close", "Previous note", "Next note", "Turn to the left", "Turn to the right"])
         let parts = Set(HardwareFacts.items(m.hardwareSeen).map(\.name))
-        for part in ["CPU", "GPU", "Memory", "Battery"] {
-            guard let row = b.buttons.first(where: { $0.hasPrefix(part) }) else { Issue.record("\(part): \(b.buttons)"); continue }
+        #expect(parts.contains { $0.hasPrefix("CPU") } && parts.contains { $0.hasPrefix("Memory") })
+        for part in ["CPU", "GPU", "Memory", "Battery"] where parts.contains(where: { $0.hasPrefix(part) }) {      // a virtual Mac has no GPU and no battery
+            guard let row = b.buttons.first(where: { $0.hasPrefix(part) }) else { Issue.record("\(part) is not on the page: \(b.buttons)"); continue }
             b.press(row); await b.turn(0.3)
             #expect(m.settingsTab == "hardware")
             let others = b.buttons.filter { !looking.contains($0) && !parts.contains($0) }
@@ -190,7 +199,7 @@ extension WholeApp { @MainActor @Suite(.serialized, .enabled(if: isolated)) stru
         }
         var there = false, back = false
         for _ in 0..<8 where !there || !back {                        // on a busy Mac a whole travel can pass between two pictures
-            let a = try await travel("GPU: show inside this Mac", to: "hardware")
+            let a = try await travel("\(part(m).name): show inside this Mac", to: "hardware")
             #expect(near(b.plate(among: [a.to]), a.to), "at once, without a gap")
             await b.turn(0.4)
             #expect(near(b.plate(among: [a.to]), a.to), "the plate beside the part stands where the travelling one landed: \(String(describing: b.plate(among: [a.to])))")
@@ -211,7 +220,7 @@ extension WholeApp { @MainActor @Suite(.serialized, .enabled(if: isolated)) stru
         m.inside.leave("GPU", "71 %", from: r, to: "hardware"); m.showLane("GPU"); #expect(m.inside.flight == nil && m.settingsTab == "replay")
         m.settingsTab = "monitor"; await b.turn()
         UserDefaults.standard.set(true, forKey: ExplorerDesk.key)
-        #expect(b.press("GPU: show inside this Mac")); #expect(m.inside.flight == nil && m.settingsTab == "hardware")
+        #expect(b.press("\(part(m).name): show inside this Mac")); #expect(m.inside.flight == nil && m.settingsTab == "hardware")
         await b.turn(); #expect(b.press("Back to Now"), "\(b.buttons)"); #expect(m.inside.flight == nil && m.settingsTab == "monitor")
     }
     /// Whoever comes to Hardware later, or searches for something there, finds the Mac as it is, with its rows.
