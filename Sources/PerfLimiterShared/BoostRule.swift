@@ -8,6 +8,13 @@ public enum BoostRule {
     /// The normal brightness goes back to where it was only if it still stands at the maximum
     /// PerfLimiter set. Any other value was chosen since then, by the person or by macOS, and stays.
     public static func restoresBrightness(original: Double, now: Double) -> Bool { original < 99 && now >= 98.5 }
+    /// Extra brightness starts only with the normal brightness at maximum: the colour table is
+    /// meant for a full backlight. nil = it may start; otherwise why it does not.
+    public static func startRefusal(atMaximum: Bool) -> String? {
+        atMaximum ? nil : "the normal brightness could not be set to maximum"
+    }
+    /// The brightness counts as maximum from here (in percent).
+    public static func isMaximum(_ percent: Double) -> Bool { percent >= 99 }
     /// Why the boost has to end by itself, or nil.
     public static func stopReason(thermal: ProcessInfo.ThermalState, onAC: Bool, batteryPercent: Double?) -> String? {
         if thermal == .serious || thermal == .critical { return "macOS reports that the Mac is too hot" }
@@ -20,6 +27,9 @@ public enum BoostRule {
         if optimizeOn { return optimizeDims ? "Optimize is dimming the display" : nil }
         return ceilingOn ? "“Dim the built-in display” is on in Settings" : nil
     }
+    /// The app has just taken over what the helper says: must the display follow? Always while
+    /// limits are off, and whenever on or off is news, including the first look after launch.
+    public static func displayMustFollow(firstLook: Bool, wasOn: Bool, isOn: Bool) -> Bool { firstLook || !isOn || wasOn != isOn }
     /// What macOS reports for this screen, in words.
     public static func headroomText(display: String, potential: Double, now: Double) -> String {
         guard potential.isFinite, now.isFinite, potential > 1 else { return "\(display): macOS reports no extra brightness for this screen." }

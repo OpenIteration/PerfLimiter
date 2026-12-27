@@ -1,0 +1,12 @@
+{
+  "schema": "perflimiter.goal.v1",
+  "note": "Made-up goals that show the format.",
+  "records": [
+    {"about": "Keep the speed, then save power, then be quiet", "conflicts": [], "record": {"id": "goal-1", "task": "Generate text with a local model", "requirements": [{"quantity": "generation.speed", "atLeast": 95, "unit": "% of limits off"}, {"quantity": "chip.temperature", "atMost": 95, "unit": "°C"}], "preferences": ["less chip power", "less fan noise"], "allowed": ["gpu.cap"], "excluded": ["fan.speed"], "consented": ["gpu.cap"], "expires": "2026-01-15T12:00:00Z"}},
+    {"about": "Two wishes that cannot both hold are named, not settled quietly", "conflicts": ["fan.speed is both allowed and excluded", "chip.power has no room between 60 and 40"], "record": {"id": "goal-2", "task": "Export a film", "requirements": [{"quantity": "chip.power", "atLeast": 60, "unit": "W"}, {"quantity": "chip.power", "atMost": 40, "unit": "W"}], "preferences": [], "allowed": ["cpu.limit", "fan.speed"], "excluded": ["fan.speed"], "consented": ["cpu.limit"], "expires": "2026-01-15T12:00:00Z"}}
+  ],
+  "refused": [
+    {"why": "consent for a control that is not allowed", "record": {"id": "goal-3", "task": "Play a game", "requirements": [], "preferences": [], "allowed": ["gpu.cap"], "excluded": [], "consented": ["fan.speed"], "expires": "2026-01-15T12:00:00Z"}},
+    {"why": "a requirement without a bound", "record": {"id": "goal-4", "task": "Play a game", "requirements": [{"quantity": "chip.power", "unit": "W"}], "preferences": [], "allowed": ["gpu.cap"], "excluded": [], "consented": [], "expires": "2026-01-15T12:00:00Z"}}
+  ]
+}

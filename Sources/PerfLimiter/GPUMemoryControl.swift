@@ -4,10 +4,16 @@
 // crash. The helper keeps the size inside this Mac's range and reads it back.
 import SwiftUI
 import PerfLimiterShared
+import PerfLimiterCore
+
+/// What all programs together use of the GPU's memory. Only a picture with made-up data puts another reading here.
+@MainActor enum GPUMemoryUse { static var read: () -> Int? = { GPUMemory.inUseMB } }
 
 extension AppModel {
     var gpuMemoryRange: GPUMemoryRange? { helperStatus?.gpuMemoryRange }
     var gpuMemoryCustom: Bool { config.gpuMemoryMB != nil }
+    /// The setting as last read: by the helper while it answers, else by the app itself.
+    var gpuMemoryReadBack: Int? { (helperReachable ? helperStatus?.gpuMemoryLimitMB : nil) ?? GPUMemory.limitMB }
     private static let lastKey = "gpuMemory.lastMB"
     static let atLaunchKey = "gpuMemory.atLaunch"
 
@@ -20,8 +26,10 @@ extension AppModel {
     func setGPUMemory(_ requested: Int?) {
         guard helperReachable, let r = gpuMemoryRange else { return }
         let mb = requested.map { r.clamp(Int((Double($0) / 1024).rounded()) * 1024) }
-        guard mb != config.gpuMemoryMB else { return }
+        guard mb != config.gpuMemoryMB, mayUse(.gpuMemory, handingBack: mb == nil) else { return }
         let was = gpuMemoryCustom
+        calibrationGivesWay()
+        byHand()
         config.gpuMemoryMB = mb
         gpuMemoryBeforeOverclock = mb                   // the newest choice also survives the end of Overclock
         gpuMemoryChangedAt = Date()
@@ -44,15 +52,19 @@ extension AppModel {
     /// What is really set, from what the helper read back.
     var gpuMemoryLine: (text: String, warn: Bool) {
         guard let r = gpuMemoryRange else { return ("Not available on this Mac.", false) }
-        let own = String(format: "%.0f", Double(r.defaultMB) / 1024)
+        let own = String.localizedStringWithFormat("%.0f", Double(r.defaultMB) / 1024)
+        let field = helperStatus?.fields?.first { $0.key.field == "gpu.memory" }
+        // Also with Auto chosen: until it is handed back, the size that is set is still PerfLimiter's.
+        if field?.state == .restorePending, !applying { return ("The size has not been handed back yet — see \"What's being applied\" to retry.", true) }
         guard let mb = config.gpuMemoryMB else {
             if let set = helperStatus?.gpuMemoryLimitMB, set > 0, !applying { return ("Set to \(set / 1024) GB outside PerfLimiter.", false) }
             return ("macOS decides: up to \(own) of \(r.totalMB / 1024) GB.", false)
         }
-        let field = helperStatus?.fields?.first { $0.key.field == "gpu.memory" }
+        if field?.switchedOff == true { return ("Switched off under “What PerfLimiter has changed”.", false) }
         if field?.state == .userOverride { return ("Something else changed the limit, so PerfLimiter let go of it.", true) }
+        if field?.state != .applied, let why = helperStatus?.heldBack { return (why, true) }          // macOS was never asked
         guard field?.state == .applied, helperStatus?.gpuMemoryLimitMB == mb else { return applying || applyWork != nil ? ("Applying…", false) : ("Not set: macOS did not take this size.", true) }
-        let left = String(format: "%.0f", r.leftGB(mb))
+        let left = String.localizedStringWithFormat("%.0f", r.leftGB(mb))
         if mb > r.recommendedMB { return ("Set. Only \(left) GB stay for macOS and apps if a model fills it.", true) }
         if mb < r.defaultMB { return ("Set. Less than macOS's own \(own) GB: big models may not load.", false) }
         return ("Set. \(left) GB stay for macOS and apps.", false)
@@ -86,13 +98,14 @@ struct GPUMemorySlider: View {
 
 /// The row in the menu-bar panel, under the fans.
 struct GPUMemoryPanelRow: View {
+    @Environment(\.textScale) private var textScale
     @EnvironmentObject var model: AppModel
     var body: some View {
         let line = model.gpuMemoryLine
         VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: 6) {
-                Image(systemName: "memorychip.fill").foregroundStyle(Palette.gpu).frame(width: 16)
-                Text("GPU memory").font(.system(size: 12, weight: .medium))
+                Image(systemName: "memorychip.fill").foregroundStyle(Ink.gpu).signColumn().signBubble(Palette.gpu)
+                Text("GPU memory").scaledFont(.system(size: 12, weight: .medium))
                 Spacer()
                 GPUMemoryPicker().controlSize(.small)
             }
@@ -100,14 +113,14 @@ struct GPUMemoryPanelRow: View {
                 HStack(spacing: 6) {
                     GPUMemorySlider(range: r).controlSize(.small)
                     Text("\((model.config.gpuMemoryMB ?? 0) / 1024) GB")
-                        .font(.system(size: 12, weight: .semibold).monospacedDigit()).foregroundStyle(Palette.gpu).frame(width: 70, alignment: .trailing)
+                        .scaledFont(.system(size: 12, weight: .semibold).monospacedDigit()).foregroundStyle(Ink.gpu).frame(width: 70 * textScale, alignment: .trailing)
                 }
             }
             HStack(alignment: .firstTextBaseline) {
-                Text(line.text).font(.system(size: 10)).foregroundStyle(line.warn ? Color.orange : .secondary).fixedSize(horizontal: false, vertical: true)
+                Text(line.text).scaledFont(.system(size: 10)).foregroundStyle(line.warn ? Ink.warning : Ink.muted).fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 6)
-                if let used = GPUMemory.inUseMB {
-                    Text(String(format: "In use %.1f GB", Double(used) / 1024)).font(.system(size: 10).monospacedDigit()).foregroundStyle(.secondary).lineLimit(1).fixedSize()
+                if let used = GPUMemoryUse.read() {
+                    Text(String.localizedStringWithFormat("In use %.1f GB", Double(used) / 1024)).scaledFont(.system(size: 10).monospacedDigit()).foregroundStyle(Ink.muted).lineLimit(1).fixedSize()
                 }
             }
         }
@@ -118,16 +131,40 @@ struct GPUMemoryPanelRow: View {
 /// What the AI page remembers while the app runs.
 final class AIPage: ObservableObject {
     @Published var file: (name: String, gb: Double)?
+    /// Why the chosen model could not be measured.
+    @Published var problem: String?
     @Published var programs: [AIPrograms.Found] = []
     /// The model’s own numbers, for people who know them.
     @Published var exact = false
     @Published var layers = 32
     @Published var kvHeads = 8
     @Published var headWidth = 128
+    /// Opt-in: read a chosen model's own numbers from its header or settings file.
+    @Published var readNumbers = false
+    /// The longest conversation the chosen model says it holds.
+    @Published var contextLimit: Int?
+    /// What happened when its numbers were looked for.
+    @Published var numbersNote: String?
+    @Published var chats = 1
+    /// Bytes for each number of the conversation memory.
+    @Published var bytes = 2.0
+
+    /// Take the numbers found, or say that there were none.
+    func take(_ shape: ModelShape?) {
+        contextLimit = shape?.contextLimit
+        guard let shape else {
+            numbersNote = "No numbers found in this model's header or config.json, so the conversation memory is estimated."
+            return
+        }
+        layers = shape.layers; kvHeads = shape.kvHeads; headWidth = shape.headWidth; exact = true
+        numbersNote = "Read from the model: \(shape.layers) layers, \(shape.kvHeads) key-value heads, \(shape.headWidth) wide."
+    }
+    func forgetModel() { file = nil; problem = nil; contextLimit = nil; numbersNote = nil; exact = false }
 }
 
 /// Settings → AI models: the memory for the GPU, what fits in it, and which AI apps must be reopened.
 struct AITab: View {
+    @Environment(\.textScale) private var textScale
     @EnvironmentObject var model: AppModel
     @AppStorage(AppModel.atLaunchKey) private var atLaunch = false
     @AppStorage("ai.billions") private var billions = 32.0
@@ -138,9 +175,18 @@ struct AITab: View {
 
     var body: some View {
         Form {
+            if !model.consentAsked.isEmpty { Section { ConsentRows() } }
             memory
             fit
             running
+            Section {
+                CompareRunsButton(textSize: model.textSize, sheets: model.openSheets)
+                Text("Say how much speed you need, and see which measured GPU target kept it with the least chip power. Reads a file or an example; changes nothing.")
+                    .scaledFont(.caption).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
+                LocalAIButton(sheets: model.openSheets)
+                Text("Prompt processing and generation at each GPU level, from figures somebody measured.")
+                    .scaledFont(.caption).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
+            } header: { Text("Speed with a GPU cap").spot(.compareRuns) }
         }
         .formStyle(.grouped)
         .task { while !Task.isCancelled { let p = AIPrograms.running(); if p != page.programs { page.programs = p }; try? await Task.sleep(nanoseconds: 3_000_000_000) } }
@@ -154,7 +200,7 @@ struct AITab: View {
                 if model.gpuMemoryCustom {
                     HStack {
                         GPUMemorySlider(range: r).labelsHidden()
-                        Text("\((model.config.gpuMemoryMB ?? 0) / 1024) GB").monospacedDigit().frame(width: 60, alignment: .trailing)
+                        Text("\((model.config.gpuMemoryMB ?? 0) / 1024) GB").monospacedDigit().frame(width: 60 * textScale, alignment: .trailing)
                     }
                 }
                 HStack {
@@ -164,19 +210,19 @@ struct AITab: View {
                 }
                 .controlSize(.small).disabled(!model.helperReachable)
                 let line = model.gpuMemoryLine
-                Text(line.text).font(.caption).foregroundStyle(line.warn ? Color.orange : .secondary)
+                Text(line.text).scaledFont(.caption).foregroundStyle(line.warn ? Ink.warning : Ink.muted)
                 Toggle("Set my size again whenever PerfLimiter opens", isOn: $atLaunch)
                 Text("This is a ceiling, not a reservation: other apps keep the memory until a model really uses it. A model that does not fit on the GPU loads only partly or not at all, and gets slow. Quit, a crash or Auto gives macOS's own value back. It does not make the memory faster; Apple fixes that.")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .scaledFont(.caption).foregroundStyle(Ink.muted)
             } else {
                 Text(model.helperReachable ? "This needs the newest helper (Settings → Helper → Update), or this macOS has no such setting." : "This needs the helper: Settings → Helper.")
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Ink.muted)
             }
-        } header: { Text("GPU memory") }
+        } header: { Text("GPU memory").spot(.gpuMemory) }
     }
 
     private func bar(_ r: GPUMemoryRange) -> some View {
-        let limit = model.config.gpuMemoryMB ?? r.defaultMB, used = min(GPUMemory.inUseMB ?? 0, limit)
+        let limit = r.inForce(model.gpuMemoryReadBack), used = min(GPUMemoryUse.read() ?? 0, limit)
         return VStack(alignment: .leading, spacing: 4) {
             GeometryReader { g in
                 let w = g.size.width / Double(r.totalMB)
@@ -188,8 +234,8 @@ struct AITab: View {
                 }
             }
             .frame(height: 12)
-            Text(String(format: "%.1f GB in use by the GPU · up to %d GB allowed · %d GB in this Mac · the line marks macOS's own limit", Double(GPUMemory.inUseMB ?? 0) / 1024, limit / 1024, r.totalMB / 1024))
-                .font(.caption).foregroundStyle(.secondary)
+            Text(String.localizedStringWithFormat("%.1f GB in use by the GPU · up to %d GB allowed · %d GB in this Mac · the line marks macOS's own limit", Double(GPUMemoryUse.read() ?? 0) / 1024, limit / 1024, r.totalMB / 1024))
+                .scaledFont(.caption).foregroundStyle(Ink.muted)
         }
     }
 
@@ -198,19 +244,24 @@ struct AITab: View {
     private var weights: Double { file?.gb ?? ModelFit.weightsGB(billions: billions, bits: bits) }
     /// For a chosen file the size in parameters is only needed for the conversation memory: assume 4 to 5 bits.
     private var context: Double {
-        page.exact ? ModelFit.contextGB(layers: page.layers, kvHeads: page.kvHeads, headWidth: page.headWidth, tokens: tokens) : ModelFit.contextGB(billions: file.map { $0.gb * 1.8 } ?? billions, tokens: tokens)
+        page.exact ? ModelFit.contextGB(layers: page.layers, kvHeads: page.kvHeads, headWidth: page.headWidth, tokens: tokens, bytes: page.bytes, chats: page.chats)
+                   : ModelFit.contextGB(billions: file.map { $0.gb * 1.8 } ?? billions, tokens: tokens) * page.bytes / 2 * Double(page.chats)
+    }
+    private var tooLong: String? {
+        page.contextLimit.flatMap { tokens > $0 ? "The model says it holds at most \($0) tokens, so there is no answer for a longer conversation." : nil }
     }
     private var need: ClosedRange<Double> { ModelFit.span(weightsGB: weights, measured: file != nil, contextGB: context, exactContext: page.exact) }
 
     @ViewBuilder private var fit: some View {
         Section {
             if let f = file {
-                LabeledContent(f.name) { Text(String(format: "%.1f GB on disk", f.gb)).monospacedDigit() }
+                LabeledContent(f.name) { Text(String.localizedStringWithFormat("%.1f GB on disk", f.gb)).monospacedDigit().foregroundStyle(Ink.muted) }
             } else {
                 LabeledContent("Model size") {
                     HStack {
                         Slider(value: Binding(get: { log2(max(billions, 1)) }, set: { billions = pow(2, $0).rounded() }), in: 0...9).frame(width: 220)
-                        Text("\(Int(billions)) billion").monospacedDigit().frame(width: 90, alignment: .trailing)
+                            .accessibilityLabel("Model size").accessibilityValue("\(Int(billions)) billion parameters")
+                        Text("\(Int(billions)) billion").monospacedDigit().foregroundStyle(Ink.muted).frame(width: 90 * textScale, alignment: .trailing)
                     }
                 }
                 Picker("Precision", selection: $bits) { ForEach([4, 5, 6, 8, 16], id: \.self) { Text("\($0)-bit").tag($0) } }.pickerStyle(.segmented)
@@ -218,51 +269,61 @@ struct AITab: View {
             Picker("Conversation length", selection: $tokens) {
                 ForEach([4096, 8192, 32768, 65536, 131072], id: \.self) { Text("\($0 / 1024)k").tag($0) }
             }.pickerStyle(.segmented)
+            Stepper("Conversations at once: \(page.chats)", value: $page.chats, in: 1...64)
+            Picker("Conversation memory kept in", selection: $page.bytes) {
+                Text("16-bit").tag(2.0); Text("8-bit").tag(1.0); Text("4-bit").tag(0.5)
+            }.pickerStyle(.segmented)
+            Toggle("Read the model's own numbers when I choose a file", isOn: $page.readNumbers)
+            if let n = page.numbersNote { Text(n).scaledFont(.caption).foregroundStyle(Ink.muted) }
             DisclosureGroup("I know the numbers of my model", isExpanded: $page.exact) {
                 Stepper("Layers: \(page.layers)", value: $page.layers, in: 1...200)
                 Stepper("Key-value heads: \(page.kvHeads)", value: $page.kvHeads, in: 1...128)
                 Stepper("Width of one head: \(page.headWidth)", value: $page.headWidth, in: 16...512, step: 16)
-                Text("From the model’s own description (num_hidden_layers, num_key_value_heads, head_dim). Counted with 16 bits for one conversation. Close this to go back to the estimate.").font(.caption).foregroundStyle(.secondary)
+                Text("From the model’s own description (num_hidden_layers, num_key_value_heads, head_dim). Close this to go back to the estimate.").scaledFont(.caption).foregroundStyle(Ink.muted)
             }
-            answer
-            LabeledContent("Made of") {
-                Text(String(format: "model %.1f · conversation %.1f · working space about 1 GB", weights, context)).monospacedDigit()
-            }.font(.callout)
+            if let problem = page.problem ?? tooLong {
+                Label(problem, systemImage: "questionmark.circle.fill").foregroundStyle(Ink.warning).fixedSize(horizontal: false, vertical: true)
+            } else {
+                answer
+                LabeledContent("Made of") {
+                    Text(String.localizedStringWithFormat("model %.1f · conversation %.1f · working space about 1 GB", weights, context)).monospacedDigit().foregroundStyle(Ink.muted)
+                }.scaledFont(.callout)
+            }
             HStack {
                 Button(file == nil ? "Use a model file or folder…" : "Choose another…") { choose() }
-                if file != nil { Button("Back to the slider") { page.file = nil } }
+                if file != nil || page.problem != nil { Button("Back to the slider") { page.forgetModel() } }
             }.controlSize(.small)
-            Text("An estimate, not a promise. Models with a sliding window or a shared cache need less, those that read pictures need more. Other apps and macOS share the same memory. A chosen file is only measured, never opened.")
-                .font(.caption).foregroundStyle(.secondary)
-        } header: { Text("Does my model fit?") }
+            Text("An estimate, not a promise. Models with a sliding window or a shared cache need less, those that read pictures need more. Other apps and macOS share the same memory. A chosen file is only measured. If you allowed it, its first few megabytes or its config.json are also read, for those numbers only; nothing is kept or sent.")
+                .scaledFont(.caption).foregroundStyle(Ink.muted)
+        } header: { ModelHeading(size: ModelOrb.shown(billions: billions, fromFile: file != nil || page.problem != nil)).spot(.modelFit) }
     }
 
     @ViewBuilder private var answer: some View {
-        if let r = GPUMemory.range {               // only an answer: it needs no helper
-            let limit = Double(model.config.gpuMemoryMB ?? r.defaultMB) / 1024, wanted = Int(need.upperBound.rounded(.up)) * 1024
-            let size = String(format: "about %.0f to %.0f GB", need.lowerBound, need.upperBound), verdict = ModelFit.verdict(need, limitGB: limit)
+        if let r = model.gpuMemoryRange ?? GPUMemory.range {               // only an answer: it needs no helper
+            let limit = Double(r.inForce(model.gpuMemoryReadBack)) / 1024, wanted = Int(need.upperBound.rounded(.up)) * 1024
+            let size = String.localizedStringWithFormat("about %.0f to %.0f GB", need.lowerBound, need.upperBound), verdict = ModelFit.verdict(need, limitGB: limit)
             VStack(alignment: .leading, spacing: 6) {
                 switch verdict {
                 case .likely:
-                    Label("Likely fits. It needs \(size), and the GPU may use \(Int(limit)).", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+                    Label("Likely fits. It needs \(size), and the GPU may use \(Int(limit)) GB.", systemImage: "checkmark.circle.fill").foregroundStyle(Ink.free)
                 case .tight:
-                    Label("Tight. It needs \(size), and the GPU may use \(Int(limit)).", systemImage: "exclamationmark.circle.fill").foregroundStyle(.orange)
+                    Label("Tight. It needs \(size), and the GPU may use \(Int(limit)) GB.", systemImage: "exclamationmark.circle.fill").foregroundStyle(Ink.warning)
                 case .tooBig:
-                    Label("Likely too big for now. It needs \(size), and the GPU may use \(Int(limit)).", systemImage: "xmark.circle.fill").foregroundStyle(.red)
+                    Label("Likely too big for now. It needs \(size), and the GPU may use \(Int(limit)) GB.", systemImage: "xmark.circle.fill").foregroundStyle(FanInk.warn)
                 }
                 if verdict != .likely {
-                    Text("Try first: a shorter conversation, a lower precision or a smaller model." + (file == nil && !page.exact ? " At this precision about \(ModelFit.largestBillions(limitGB: limit, bits: bits, tokens: tokens)) billion would fit." : ""))
-                        .font(.caption).foregroundStyle(.secondary)
+                    Text("Try first: a shorter conversation, a lower precision or a smaller model." + (file == nil && !page.exact ? ModelFit.smallerModel(limitGB: limit, bits: bits, tokens: tokens, bytes: page.bytes, chats: page.chats) : ""))
+                        .scaledFont(.caption).foregroundStyle(Ink.muted)
                     if wanted <= r.maxMB {
                         HStack {
-                            Text("Or give the GPU more of the memory. macOS and other apps then have less.").font(.caption).foregroundStyle(.secondary)
+                            Text("Or give the GPU more of the memory. macOS and other apps then have less.").scaledFont(.caption).foregroundStyle(Ink.muted)
                             Spacer()
                             Button("Allow \(max(wanted, r.minMB) / 1024) GB") { model.setGPUMemory(wanted) }.controlSize(.small).disabled(!model.helperReachable)
                         }
                     }
                 }
                 if model.sample.memPressure > 1 {
-                    Label("The memory of this Mac is already under pressure, so even a model that fits can be slow.", systemImage: "memorychip").font(.caption).foregroundStyle(.orange)
+                    Label("The memory of this Mac is already under pressure, so even a model that fits can be slow.", systemImage: "memorychip").scaledFont(.caption).foregroundStyle(Ink.warning)
                 }
             }
         }
@@ -273,28 +334,28 @@ struct AITab: View {
         p.canChooseDirectories = true; p.canChooseFiles = true; p.prompt = "Measure"
         p.message = "Choose a .gguf file or the folder of an MLX model"
         guard p.runModal() == .OK, let u = p.url else { return }
-        var bytes: Int64 = 0
-        let keys: Set<URLResourceKey> = [.fileSizeKey, .isDirectoryKey]
-        if (try? u.resourceValues(forKeys: keys))?.isDirectory == true {
-            for case let f as URL in FileManager.default.enumerator(at: u, includingPropertiesForKeys: Array(keys)) ?? .init() where ["safetensors", "gguf", "bin", "npz"].contains(f.pathExtension.lowercased()) {
-                bytes += Int64((try? f.resolvingSymlinksInPath().resourceValues(forKeys: keys))?.fileSize ?? 0)
-            }
-        } else { bytes = Int64((try? u.resolvingSymlinksInPath().resourceValues(forKeys: keys))?.fileSize ?? 0) }
-        if bytes > 0 { page.file = (u.lastPathComponent, Double(bytes) / 1_073_741_824) }
+        let m = ModelFiles.measure(u)
+        page.problem = m.missing > 0 ? "\(u.lastPathComponent) is part of a split model and \(m.missing) of its files \(m.missing == 1 ? "is" : "are") missing, so there is no size to judge." : nil
+        if m.missing > 0 { page.file = nil }
+        else if m.bytes > 0 {
+            page.forgetModel()
+            page.file = (u.lastPathComponent, Double(m.bytes) / 1_073_741_824)
+            if page.readNumbers { page.take(ModelShape.read(u)) }
+        }
     }
 
     // MARK: running programs
 
     @ViewBuilder private var running: some View {
         Section {
-            if page.programs.isEmpty { Text("No AI app that PerfLimiter knows is running.").foregroundStyle(.secondary) }
+            if page.programs.isEmpty { Text("No AI app that PerfLimiter knows is running.").foregroundStyle(Ink.muted) }
             ForEach(page.programs) { p in
                 let old = model.gpuMemoryChangedAt.map { p.started < $0 } ?? false
                 LabeledContent(p.name) {
-                    Text(old ? "Started before the change: quit and reopen it" : "Running").foregroundStyle(old ? Color.orange : .secondary)
+                    Text(old ? "Started before the change: quit and reopen it" : "Running").foregroundStyle(old ? Ink.warning : Ink.muted)
                 }
             }
-            Text("A program reads the limit when it starts. PerfLimiter never quits your apps. Programs that run inside Python cannot be recognised here.").font(.caption).foregroundStyle(.secondary)
+            Text("A program reads the limit when it starts. PerfLimiter never quits your apps. Programs that run inside Python cannot be recognised here.").scaledFont(.caption).foregroundStyle(Ink.muted)
         } header: { Text("AI apps") }
     }
 }

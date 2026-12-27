@@ -35,8 +35,15 @@ public enum HelperAccess: String, Sendable, CaseIterable {
         case .notInstalled: return "Readings, history and the app’s own settings work without it. Controls that need it are switched off below."
         case .silent: return "It is installed but isn’t running. Controls that need it are switched off until it answers. Reinstalling it usually helps."
         case .unreadable: return "It runs, but this app can’t read its answers. That happens when app and helper come from versions far apart. Nothing is sent to it until you update."
-        case .updateAvailable: return "The installed helper keeps working. You can update later."
+        case .updateAvailable: return "The installed helper keeps working. You can update later; macOS asks for your administrator password once."
         case .ready: return ""
         }
+    }
+
+    /// What to know before the helper is updated; nil when nothing is lost by it.
+    /// - limits: the CPU and GPU limits are on. others: a fan speed, a GPU memory size, Sustained performance or an app budget is held.
+    /// - comesBack: "Resume limits after a normal restart" is on and the running helper knows whose the limits are
+    public static func updateNote(limits: Bool, others: Bool, comesBack: Bool) -> String? {
+        others || limits && !comesBack ? "Updating switches off what PerfLimiter holds now. Switch it on again afterwards." : nil
     }
 }

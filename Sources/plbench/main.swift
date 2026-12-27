@@ -2,12 +2,22 @@
 //   plbench cpu [threads] [seconds]   floating-point spin on N threads (default: all cores)
 //   plbench gpu [seconds]             Metal FP32 matrix-multiply burn
 //   plbench both [seconds]
+//   plbench compile [seconds]         compiles the same generated C files again and again
+//   plbench render [seconds]          draws and encodes video frames (Core Image and H.264)
+//   plbench compile-sources <folder>  only writes the C files of "compile", to check them
 // Prints one line per second so you can watch the effect of a limit.
+//
+// --own-session: run without a controlling terminal. PerfLimiter never pauses a command that a
+// shell is waiting on, so a CPU limit measured on one would show background priority only.
 import Foundation
 import Metal
 
 setvbuf(stdout, nil, _IOLBF, 0)
-let args = CommandLine.arguments
+var args = CommandLine.arguments
+if args.contains("--own-session") {
+    args.removeAll { $0 == "--own-session" }
+    if setsid() < 0 { FileHandle.standardError.write(Data("plbench: still on the terminal (started as the head of its group)\n".utf8)) }
+}
 let mode = args.count > 1 ? args[1] : "both"
 let ncpu = ProcessInfo.processInfo.activeProcessorCount
 
@@ -84,7 +94,27 @@ func startGPU() {
 }
 
 var seconds = 30.0
+/// Set for the workloads that count pieces of work instead of operations.
+var pieces: (label: String, unit: String, done: () -> Int, stop: () -> Void)?
 switch mode {
+case "compile-sources":
+    guard args.count > 2 else { print("give a folder"); exit(2) }
+    do { for f in try CompileWorkload.writeSources(into: URL(fileURLWithPath: args[2])) { print(f.path) } } catch { print("\(error)"); exit(1) }
+    exit(0)
+case "compile":
+    if args.count > 2 { seconds = Double(args[2]) ?? 30 }
+    do {
+        let work = try CompileWorkload(jobs: ncpu)
+        work.start()
+        pieces = ("compile", "files/s", { work.done }, { work.stop() })
+    } catch { print("\(error)"); exit(1) }
+case "render":
+    if args.count > 2 { seconds = Double(args[2]) ?? 30 }
+    do {
+        let work = try RenderWorkload()
+        work.start()
+        pieces = ("render", "frames/s", { work.done }, { work.stop() })
+    } catch { print("\(error)"); exit(1) }
 case "cpu":
     let th = args.count > 2 ? Int(args[2]) ?? ncpu : ncpu
     if args.count > 3 { seconds = Double(args[3]) ?? 30 }
@@ -97,15 +127,31 @@ default:
     startCPU(threads: ncpu); startGPU()
 }
 
-var lastCPU: UInt64 = 0, lastGPU: Double = 0
+// Ended early: the compilers are stopped and the temporary files removed.
+var ended: DispatchSourceSignal?
+if let pieces {
+    signal(SIGTERM, SIG_IGN)
+    ended = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .global())
+    ended?.setEventHandler { pieces.stop(); exit(0) }
+    ended?.resume()
+}
+
+var lastCPU: UInt64 = 0, lastGPU: Double = 0, lastPieces = 0
 let start = Date()
 while Date().timeIntervalSince(start) < seconds {
     Thread.sleep(forTimeInterval: 1)
     let cpu = counter.cpuOps.reduce(0, &+)
     counter.lock.lock(); let gpu = counter.gpuFlops; counter.lock.unlock()
     let t = Int(Date().timeIntervalSince(start).rounded())
+    if let pieces {
+        let n = pieces.done()
+        print(String(format: "t=%3ds  %@=%7.1f %@", t, pieces.label, Double(n - lastPieces), pieces.unit))
+        lastPieces = n
+        continue
+    }
     print(String(format: "t=%3ds  cpu=%7.1f Mops/s  gpu=%7.1f GFLOP/s", t,
                  Double(cpu &- lastCPU) / 1e6, (gpu - lastGPU) / 1e9))
     lastCPU = cpu; lastGPU = gpu
 }
+pieces?.stop()
 exit(0)

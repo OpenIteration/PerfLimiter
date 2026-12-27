@@ -1,0 +1,15 @@
+{
+  "schema": "perflimiter.reading.v1",
+  "note": "Made-up figures that show the format. Nobody measured them.",
+  "records": [
+    {"about": "A value read from the hardware", "record": {"quantity": "gpu.power", "scope": "gpu", "partOf": "chip.power", "status": "measured", "value": 18.5, "unit": "W", "source": "energy counter", "time": "2026-01-15T10:00:00Z", "monotonicSeconds": 8123.5, "ageSeconds": 0.5, "segment": 1}},
+    {"about": "A value worked out from others", "record": {"quantity": "battery.timeLeft", "scope": "system", "status": "estimated", "value": 5400, "unit": "s", "source": "charge and recent drain", "time": "2026-01-15T10:00:00Z", "monotonicSeconds": 8123.5, "ageSeconds": 30, "segment": 1}},
+    {"about": "Nothing could be read: no value, and a reason", "record": {"quantity": "fan.speed", "scope": "fan.1", "status": "missing", "unit": "rpm", "source": "fan controller", "missingReason": "This computer reports no fan.", "time": "2026-01-15T10:00:01Z", "monotonicSeconds": 8124.5, "ageSeconds": 0, "segment": 1}},
+    {"about": "After sleep: a new segment, so no line and no sum crosses the gap", "record": {"quantity": "gpu.power", "scope": "gpu", "partOf": "chip.power", "status": "measured", "value": 0, "unit": "W", "source": "energy counter", "time": "2026-01-15T11:30:00Z", "monotonicSeconds": 8130, "ageSeconds": 0.5, "segment": 2}}
+  ],
+  "refused": [
+    {"why": "missing with a value", "record": {"quantity": "fan.speed", "scope": "fan.1", "status": "missing", "value": 0, "unit": "rpm", "source": "fan controller", "missingReason": "No answer.", "time": "2026-01-15T10:00:00Z", "monotonicSeconds": 1, "ageSeconds": 0, "segment": 1}},
+    {"why": "missing without a reason", "record": {"quantity": "fan.speed", "scope": "fan.1", "status": "missing", "unit": "rpm", "source": "fan controller", "time": "2026-01-15T10:00:00Z", "monotonicSeconds": 1, "ageSeconds": 0, "segment": 1}},
+    {"why": "measured without a value", "record": {"quantity": "gpu.power", "scope": "gpu", "status": "measured", "unit": "W", "source": "energy counter", "time": "2026-01-15T10:00:00Z", "monotonicSeconds": 1, "ageSeconds": 0, "segment": 1}}
+  ]
+}

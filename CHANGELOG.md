@@ -6,6 +6,205 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [2.6.0] — 2026-12-27
+
+See what is active, stop exactly one thing, look back at what the Mac did, and set limits for the work in front of you. The menu-bar panel
+is still the whole app if that is all you want.
+
+**Read this first.** Nothing of 2.6.0 has been tried on a physical Mac yet. On GitHub's virtual Macs, installing, updating, going back and
+removing worked with the real helper. They have no fans, no battery and no GPU power control, so none of those limits was tried. A CPU
+limit of 40 % slowed busy test programs there, and they ran at full speed again after it was switched off. The other
+checks used a pretend helper and pretend hardware. The helper changed, so the app asks for **Update Helper…** (one administrator password).
+[How to update, and how to go back](https://github.com/OpenIteration/PerfLimiter/blob/main/docs/upgrade.md).
+
+### Added
+
+**Stop and restore**
+- Anything that could not be given back stands above everything else in the panel, with the reason, **Retry** and the steps by hand. A
+  Retry that did not help says so.
+- **What goes back, what stays?** under **Limit performance** shows what stopping the goal, the limits or everything gives back, and what
+  stays on, before you press anything. `plctl off --preview` prints the list for `plctl off` and changes nothing.
+- **How to undo?** (Settings → General) lists every active change, what it was before, how far it has come (asked for, set, checked,
+  changed outside PerfLimiter, ended by itself, restore pending or not known) and the way back by hand.
+- One control can be switched off or reset by itself under **What PerfLimiter has changed**.
+
+**Goals** (Settings → Goals)
+- Local AI, Build, Gaming, Quiet, Video export and Battery deadline. A preview lists every change before a goal starts. Give it an end
+  time, or stop it on the page or in the panel. When it ends, only what it changed goes back. Fans, GPU memory and app budgets are never
+  touched by a goal.
+- Goals can be renamed, changed, duplicated, added and deleted. They stay on this Mac and never start by themselves. The levels they start
+  with are suggestions, not measurements.
+- **Battery deadline** also shows what the whole Mac may use on average to reach a time with a reserve left, beside its recent use on
+  battery. That is an estimate to read. It is never sent to the GPU.
+
+**Profiles** (Settings → Profiles)
+- Named CPU and GPU levels, chosen by hand or, if you switch that on, by time, app in front and power source. A slider you move, or
+  **Restore everything**, wins. A profile chosen by itself leaves the GPU limit alone unless you allow it. While a goal's limits are on,
+  the profile waits and says so.
+- Choosing by itself is off again after PerfLimiter restarts, after **Restore everything**, and after another person took the screen while
+  a profile or limits were on. Switch it on again on the Profiles page. The profiles themselves stay.
+
+**Replay** (Settings → Replay, or ⇧⌘H)
+- Drag through the recorded past on one time axis, from 15 minutes to 30 days: CPU, GPU, power, temperature, memory and its pressure,
+  fans, battery, limits and notes. It only reads. Looking back changes no setting.
+- Pin two moments side by side, step from note to note, and go back to Live with one click or Escape.
+- **What changed?** sets a stretch of time beside the equal stretch before it. It names coincidence, never a cause.
+- Everything is there as a table too, which can be copied and marks estimated figures.
+
+**Find anything** (⌘K)
+- Finds pages, controls, settings and running apps, and goes there. A result that is held back says why. It never switches a limit on.
+- **Undo** for PerfLimiter's own settings, from the Settings list, from ⌘K or with ⌘Z. Limits, fans, GPU memory and app budgets are not
+  part of it; they have their own ways back.
+
+**Inside this Mac** (Settings → Hardware)
+- The parts of your Mac as a list, a table and a 3D cutaway. Choose a part and its layer lifts, with its live reading beside it. The
+  picture is a schematic, not your Mac's exact layout.
+- Each part answers five questions, with the reason: is it there, can it be read, may this version change it, was the effect measured
+  here, and was giving it back verified here. The last two come from **Check** and count only for the same Mac model, macOS build and
+  graphics driver.
+- A fan's requested and real speed stand apart, with the time of the reading. Battery voltage is shown. Screens that come, go or change
+  are noticed.
+
+**Local AI** (Settings → AI models)
+- **Compare runs…** finds, among measured results, the GPU limit that used the least chip power and still kept the speed you ask for. Use
+  one published M4 Max example or your own file. It measures nothing, changes nothing and keeps nothing.
+  [Guide and file format](https://github.com/OpenIteration/PerfLimiter/blob/main/docs/compare-runs.md).
+- **Compare 30, 50 and 80 %…** shows reading a prompt and writing the answer apart at each GPU level.
+- **Does my model fit?** can read a chosen model's own numbers, and takes several chats at once and the size of the conversation memory.
+
+**History, comparisons and battery**
+- **Did it help?** times a task you do yourself, three times with your setting and three times with one limit changed, then puts your
+  setting back. It claims only what three pairs allow. **Compare jobs…** does the same with times or charge that you enter.
+- History has a 30-day range, a table, the period before, and JSON beside CSV. It also records the fastest fan, the CPU and GPU levels
+  asked for, the GPU power target, the number of apps with a budget and the memory pressure.
+- Battery health as a chart, optional notes (low, unplugged, falling or paused on the adapter) and a travel checklist.
+
+**Apps and the panel**
+- Click a reading in the panel to open its control. Right-click it to move, unpin or hide it. Up to three graphs can be pinned.
+- Each app row shows its last minute of CPU use. A budget of at most one core takes one step, for 15 minutes or an hour. Each budget in
+  the panel has its time left and **Release now**.
+- The panel says what is busy and offers one budget to try, filled in but not applied.
+- An optional warning when the whole Mac is nearly out of memory, and a memory card on the **Now** page.
+
+**Everyday**
+- A first run in three steps, each of which can be skipped. **Keep awake** for a while. More readings in the menu bar, also on two lines.
+- Text up to 200 %, light or dark, and optional keyboard shortcuts for six actions.
+- **How it works** lists and searches every control: what it reaches, what it costs, how it is taken back. General links to the matching
+  macOS settings and can play a sound when the adapter is connected.
+- Brightness has its own ceiling on the adapter and on battery, with a ten-second preview. Scrolling over a fan slider changes the speed.
+- **Uninstall PerfLimiter…** and **Disable PerfLimiter…** (Settings → General) list every step first and remove nothing while a setting
+  still has to be given back.
+- `plctl report --json` gives the status to programs.
+
+### Changed
+- **The panel has a new order.** Status, graphs, small readings and apps come first. **Limit performance**, the sliders and the fans are
+  below them.
+- **New names:** the Settings page Monitor is now called **Now**. It opens from **All readings** in the panel. **Restore everything**
+  gives everything back and keeps the app running. **Move throttled apps to efficiency cores** (Settings → Limits) is now **Background
+  priority (efficiency cores)**. It can only be changed while **Pause and resume heavy apps** is on, because it does nothing without it.
+- Settings is a list that can be searched. It starts with Now, Apps, Goals, Replay and Hardware. The Limits page has the main switch and
+  the CPU and GPU sliders too.
+- A new look with soft depth. Cards lean slightly to the pointer. It rests with Reduce Motion, Increase Contrast, in Low Power Mode, and
+  on battery with **Read less often on battery**. **Depth that follows the pointer** (Settings → General) switches it off. Small grey
+  words, warnings and coloured figures are easier to read.
+- The first use of **Limit performance** lists what will change. The GPU limit, a fixed fan speed and an own GPU memory size are asked
+  about once, unless you used them already.
+- Under the CPU slider a preview says from which level Low Power Mode and background priority are used.
+- After a macOS update the GPU limit, fan speeds and GPU memory wait until **Settings → Check** passes again. Giving them back never
+  waits. A Mac that never passed a check is not held.
+- When another person takes the screen, the Mac-wide limits are given back.
+- If one of the GPU limit, energy mode or GPU memory changes fails, the others of that request are taken back too.
+- **Optimize** is now one choice of **Disabled**, **Preview** and **On**, and its levels can be edited. As before, it does not start by
+  itself when the app opens. **Resume Optimize after a normal restart** is new, and off until you choose it.
+- **Extra brightness** starts only when the normal brightness is at its maximum.
+- `plctl set` and `plctl fan` end Sustained performance together with its full fan speed and larger GPU memory. In 2.5.0 `plctl set` left
+  both and `plctl fan` left the GPU memory. A script that needs them has to ask for them again.
+- `plctl`: a value or option it cannot read is refused and changes nothing. A later command without `--minutes` keeps the longer time that
+  was left. `plctl performance off` and `plctl overclock off` end Sustained performance, a fixed fan speed and a GPU memory size equal to
+  the offered one; CPU and GPU limits stay. In 2.5.0 they gave everything back, which `plctl off` still does. They and `plctl fan auto`
+  leave app budgets alone.
+- PerfLimiter reads less often when nothing is on screen, and starts no GPU measurement while the Mac is too hot.
+- Closed, PerfLimiter does a small part of the work that 2.5.0 did. An open History page, opening Settings pages and the memory held
+  after the windows have been used cost more than in 2.5.0. [The figures](https://github.com/OpenIteration/PerfLimiter/blob/main/docs/overhead.md).
+
+### Fixed
+
+**Installing and removing**
+- **Install Helper** with a downloaded copy of the app could fail with "Bootstrap failed: 5". The installed files no longer keep macOS's
+  quarantine mark.
+- Uninstalling removes nothing unless everything was restored, and says what to do instead. Installing waits until the old helper has
+  stopped, and no longer changes the permissions of an existing `/usr/local/bin`.
+- **Not now** for a helper update counts for that build of the helper only.
+
+**Off means off**
+- Off and **Restore everything** work while a check, a calibration or a slow fan change runs. The test load ends at once.
+- Pressed while the helper does not answer, they are no longer forgotten. They are sent again when it answers, and your slider positions
+  stay.
+- The app no longer says that macOS manages everything while the helper has not answered, is too old to list its changes, or cannot read
+  its record.
+- Switching limits off and quickly on again leaves them on.
+- A setting could stay changed when the helper stopped between writing it and reading it back.
+- Quitting gives your limits back even while another logged-in person has PerfLimiter open.
+- Pressed while the helper is being updated, Off is not lost when the new helper takes the limits up again.
+- Changing the Mac's clock no longer ends limits early or keeps them longer than `plctl --minutes` asked for.
+
+**Fans**
+- A fan that refuses its speed, or takes only part of it, goes back to macOS. If another tool changes one fan, PerfLimiter
+  lets go of all of them. On an M5 that fan keeps the other tool's speed.
+- A fixed speed that sleep or heat ended does not come back until you choose it again. A fan choice made during Sustained performance
+  stays.
+
+**CPU limit and priority**
+- A command running in a terminal window is no longer paused.
+- An app on **Never pause** could still be paused through its helpers or the programs it starts.
+- Programs started by an app with background priority kept that priority after Off. Off no longer lifts a background priority that
+  something else gave.
+
+**GPU limit, profiles and Optimize**
+- **Calibrate** could store a maximum measured in Low Power Mode.
+- Whatever you change while **Calibrate** runs ends it, and your choice stays. Its end used to bring the settings from before back.
+- **Link CPU and GPU** could set a GPU limit before you had allowed it.
+- Profiles, comparisons and Optimize keep what you changed by hand and put back only their own changes.
+- **Resume limits after a normal restart** did not work while the app was running. Limits that come back belong to the person who switched
+  them on.
+
+**Words and figures**
+- Sustained performance is shown as active only when a reading shows the energy mode.
+- The panel no longer says "Limited" or "capped" when nothing is, and does not go on describing the Mac after the helper stopped
+  answering.
+- A missing CPU power reading is left out instead of counting as 0 W. A sensor that does not answer leaves a gap.
+- In History a mean counts time, not the number of readings, so an hour with a window open no longer outweighs a day in the background.
+- **Does my model fit?** measured only one part of a split model, and did not look at the GPU memory limit in force.
+- A shorter **Keep history for** deletes at once. A damaged line no longer hides the rest of the history.
+- The display ceiling was not applied when the limits were already on at launch. The charge reminder went on showing after unplugging.
+- VoiceOver has names for the sliders and for each small reading. States no longer rely on colour alone. Small readings are not cut off on
+  Macs with a lot of memory.
+
+### Not tested
+- **On a physical Mac: nothing of 2.6.0.** Limits, goals, profiles, stopping and restoring were tested with a pretend helper, the helper's
+  rules with pretend devices. Earlier results in the documents come from earlier versions.
+- What was tried with the real helper, on 26 December 2026 on GitHub's virtual Macs (macOS 15.8 and 26.7): a fresh install,
+  the update from 2.4.2 and 2.5.0, going back, and removing. All of it worked, the app stayed open for 20 seconds, and saved levels were
+  kept. Those Macs have no fans, no battery and no GPU power control, so no fan, battery or GPU limit was tried.
+- A CPU limit of 40 % for the whole Mac (`plctl set --cpu 40`) slowed our own busy test programs there from 93 to 97 % of the CPU to 7 to
+  17 %, and `plctl off` gave them their speed back. They got less than 40 % because the work of macOS itself counts too and is never paused.
+- A restart, sleep, a second screen, two people logged in, and a chip hot enough to end a fixed fan speed.
+- **Install Helper** worked from a copy marked as downloaded on two virtual Macs (macOS 15 and 26). The install script changed after that,
+  and 2.5.0 did not fail there, so the repair of "Bootstrap failed: 5" is not proven on a Mac that had it.
+- The new windows with a real pointer and with VoiceOver speaking. They were checked off screen.
+- Any physical Mac other than a MacBook Pro M4 Max, in any version.
+
+The app is signed ad hoc and not notarized by Apple.
+
+### Website and documents
+- Website: a new chapter, **Keep the speed you need**, makes the same choice as Compare runs with one measured Mac. A line can be dragged
+  to compare it with limits off. The first screen names version, macOS requirement and signing status, on phones too. Cards and buttons
+  answer the pointer and the keyboard.
+- [Everything the app does, and how each part was checked](https://github.com/OpenIteration/PerfLimiter/blob/main/docs/features.md).
+- For developers: the build and the release now also run the tests of the whole app over a pretend helper. `plbench compile` and
+  `plbench render` are new loads, and no figure from them is published. `scripts/compare-runs-export.py` makes a file for Compare runs.
+  `shared/` holds example records that no app writes yet.
+
 ## [2.5.0] — 2026-12-22
 
 ### Changed

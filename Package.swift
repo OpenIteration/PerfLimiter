@@ -22,6 +22,8 @@ let package = Package(
         .executableTarget(name: "plbench", linkerSettings: [.linkedFramework("Metal")]),
         .executableTarget(name: "plwallets", dependencies: ["DonationKit"]),
         .testTarget(name: "PerfLimiterCoreTests", dependencies: ["PerfLimiterCore", "PerfLimiterShared"]),
+        // Views hosted in a window that is never put on screen: what VoiceOver would be told.
+        .testTarget(name: "PerfLimiterViewTests", dependencies: ["PerfLimiter", "PerfLimiterShared"]),
     ],
     swiftLanguageModes: [.v5]
 )

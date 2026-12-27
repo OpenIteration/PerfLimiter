@@ -16,14 +16,20 @@ struct HardwareItem: Identifiable {
     var control: Control
     /// False when PerfLimiter had to make up a generic name because the device is not one it knows.
     var recognised = true
+    /// Size and rate of a screen, as they were when the devices were listed.
+    var mode: String?
 }
 
 enum HardwareInventory {
-    static func scan(chip: ChipInfo, fans: [FanInfo]) -> [HardwareItem] {
+    /// Screens are AppKit's, so they are listed on the main thread; the rest is scanned off it.
+    @MainActor static func screens() -> [(id: UInt32, name: String)] {
+        NSScreen.screens.map { (($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value ?? 0, $0.localizedName) }
+    }
+    static func scan(chip: ChipInfo, fans: [FanInfo], screens: [(id: UInt32, name: String)]) -> [HardwareItem] {
         var out: [HardwareItem] = []
         let knownChip = chip.generation > 0
         out.append(HardwareItem(id: "cpu", symbol: "cpu",
-                                name: knownChip ? "\(chip.name) processor" : "Processor (unrecognised chip \(chip.modelID))",
+                                name: knownChip ? "\(chip.name) CPU" : "CPU (unrecognised chip \(chip.modelID))",
                                 detail: "\(chip.performanceCores) performance + \(chip.efficiencyCores) efficiency cores",
                                 control: .limitsPage("CPU limit: app pause budget, efficiency cores, Low Power Mode"), recognised: knownChip))
 
@@ -32,8 +38,8 @@ enum HardwareInventory {
         for g in accelerators() {
             n += 1
             let builtIn = g.cls.hasPrefix("AGX")
-            let name = builtIn ? "\(chip.name) graphics" + (chip.gpuCores > 0 ? " (\(chip.gpuCores) cores)" : "")
-                               : "Graphics device \(n)" + (g.model.isEmpty ? "" : " — \(g.model)")
+            let name = builtIn ? "\(chip.name) GPU" + (chip.gpuCores > 0 ? " (\(chip.gpuCores) cores)" : "")
+                               : "GPU \(n)" + (g.model.isEmpty ? "" : " — \(g.model)")
             let control: HardwareItem.Control = g.hasPowerTarget && builtIn
                 ? .limitsPage("GPU power cap (experimental)")
                 : .readOnly(g.hasPowerTarget ? "It reports a power target, but PerfLimiter has only verified the built-in GPU. Read-only for now."
@@ -44,29 +50,31 @@ enum HardwareInventory {
             out.append(HardwareItem(id: "ane", symbol: "brain", name: "Neural Engine", detail: "Activity is estimated from its power draw",
                                     control: .readOnly("macOS has no limit for the Neural Engine, so there is nothing PerfLimiter can set.")))
         }
-        out.append(HardwareItem(id: "mem", symbol: "memorychip", name: "Memory", detail: String(format: "%.0f GB, shared by CPU and GPU", chip.memoryGB),
-                                control: .readOnly("macOS manages memory. PerfLimiter shows use and pressure only.")))
+        out.append(HardwareItem(id: "media", symbol: "film", name: "Media engines", detail: "Video encode and decode in the chip. Use: Unavailable",
+                                control: .readOnly("macOS gives apps no reading of how busy they are and no limit for them, so nothing is shown or set.")))
+        out.append(HardwareItem(id: "mem", symbol: "memorychip", name: "Memory", detail: String.localizedStringWithFormat("%.0f GB, shared by CPU and GPU", chip.memoryGB),
+                                control: .readOnly("macOS manages memory and PerfLimiter shows its use and pressure. Only the GPU’s share of it can be set, under AI models.")))
         for f in fans {
             out.append(HardwareItem(id: "fan-\(f.index)", symbol: "fan", name: fans.count == 1 ? "Fan" : "Fan \(f.index + 1)",
-                                    detail: String(format: "%.0f–%.0f RPM", f.minRPM, f.maxRPM), control: .fans))
+                                    detail: String.localizedStringWithFormat("%.0f–%.0f rpm", f.minRPM, f.maxRPM), control: .fans))
         }
         if fans.isEmpty {
             out.append(HardwareItem(id: "fan-none", symbol: "fan", name: "Fans", detail: "None reported",
                                     control: .readOnly("This Mac reports no controllable fans.")))
         }
         var d = 0
-        for s in NSScreen.screens {
-            let id = (s.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value ?? 0
+        for s in screens {
+            let id = s.id
             if CGDisplayIsBuiltin(id) != 0 {
-                out.append(HardwareItem(id: "display-\(id)", symbol: "laptopcomputer", name: "Built-in display", detail: s.localizedName,
-                                        control: .displayPage("Brightness ceiling (experimental)")))
+                out.append(HardwareItem(id: "display-\(id)", symbol: "laptopcomputer", name: "Built-in display", detail: s.name,
+                                        control: .displayPage("Brightness ceiling (experimental)"), mode: HardwareFacts.mode(id)))
             } else {
                 d += 1
-                let named = !s.localizedName.isEmpty
-                out.append(HardwareItem(id: "display-\(id)", symbol: "display", name: named ? s.localizedName : "External display \(d)",
+                let named = !s.name.isEmpty
+                out.append(HardwareItem(id: "display-\(id)", symbol: "display", name: named ? s.name : "External display \(d)",
                                         detail: "External display",
                                         control: .readOnly("PerfLimiter does not change external displays yet; this needs a connected display to build and verify."),
-                                        recognised: named))
+                                        recognised: named, mode: HardwareFacts.mode(id)))
             }
         }
         var p = 0
@@ -117,19 +125,19 @@ enum HardwareInventory {
 
 struct HardwareTab: View {
     @EnvironmentObject var model: AppModel
-    var body: some View {
-        Form {
-            fanSection
+    var body: some View { HardwarePageBody(link: model.inside, replay: model.replay) { fanSection; devices } }
+
+    @ViewBuilder private var devices: some View {
             Section {
                 ForEach(model.hardware) { item in
                     HStack(alignment: .top, spacing: 10) {
                         Image(systemName: item.symbol).frame(width: 22).foregroundStyle(.secondary)
                         VStack(alignment: .leading, spacing: 2) {
                             HStack {
-                                Text(item.name).font(.callout.weight(.medium))
+                                Text(name(item)).scaledFont(.callout.weight(.medium))
                                 if !item.recognised { Badge(text: "UNRECOGNISED", color: .orange) }
                             }
-                            Text(item.detail).font(.caption).foregroundStyle(.secondary)
+                            Text(item.detail).scaledFont(.caption).foregroundStyle(Ink.muted)
                             controlLine(item)
                         }
                         Spacer()
@@ -138,27 +146,28 @@ struct HardwareTab: View {
                 }
                 Button("Look again") { model.refreshHardware() }.controlSize(.small)
             } header: { Text("Everything this Mac reports") } footer: {
-                Text("A device PerfLimiter does not recognise is listed under a generic name. It gets a control only where macOS actually accepts one; otherwise it is shown read-only instead of a slider that does nothing.")
+                Text("A device PerfLimiter does not recognise is listed under a generic name. It gets a control only where macOS actually accepts one; otherwise it is shown read-only instead of a slider that does nothing.").foregroundStyle(Ink.muted)
             }
-        }
-        .formStyle(.grouped)
     }
+
+    /// A fan has the same name everywhere on this page.
+    private func name(_ i: HardwareItem) -> String { model.fans.first { "fan-\($0.index)" == i.id }.map { model.fanName($0.index) } ?? i.name }
 
     @ViewBuilder private var fanSection: some View {
         let fans = model.fans
         Section {
             if fans.isEmpty {
-                Text("This Mac reports no controllable fans.").foregroundStyle(.secondary)
+                Text("This Mac reports no controllable fans.").foregroundStyle(Ink.muted)
             } else {
                 ForEach(model.fansInDisplayOrder, id: \.index) { f in
                     LabeledContent(model.fanName(f.index)) {
-                        Text(f.isManual ? "fixed at \(Int(f.targetRPM).formatted()) RPM · now \(Int(f.actualRPM).formatted()) RPM"
-                                        : f.actualRPM < 1 ? "managed by macOS · off" : "managed by macOS · \(Int(f.actualRPM).formatted()) RPM")
-                            .font(.callout.monospacedDigit()).foregroundStyle(.secondary)
+                        Text(f.isManual ? "fixed at \(Int(f.targetRPM).formatted()) rpm · now \(Int(f.actualRPM).formatted()) rpm"
+                                        : f.actualRPM < 1 ? "managed by macOS · off" : "managed by macOS · \(Int(f.actualRPM).formatted()) rpm")
+                            .scaledFont(.callout.monospacedDigit()).foregroundStyle(Ink.muted)
                     }
                 }
                 HStack {
-                    Text(model.fanStateLine).font(.caption).foregroundStyle(model.fanStateNeedsAttention ? Color.orange : Color.secondary)
+                    Text(model.fanStateLine).scaledFont(.caption).foregroundStyle(model.fanStateNeedsAttention ? Ink.warning : Ink.muted)
                     Spacer()
                     Button("Fan settings…") { model.settingsTab = "limits" }.controlSize(.small)
                 }
@@ -168,9 +177,9 @@ struct HardwareTab: View {
 
     @ViewBuilder private func controlLine(_ item: HardwareItem) -> some View {
         switch item.control {
-        case .limitsPage(let t), .displayPage(let t), .batteryPage(let t): Text("Control: \(t)").font(.caption)
-        case .fans: Text("Control: Auto or a fixed speed").font(.caption)
-        case .readOnly(let why): Text("Read-only — \(why)").font(.caption).foregroundStyle(.secondary)
+        case .limitsPage(let t), .displayPage(let t), .batteryPage(let t): Text("Control: \(t)").scaledFont(.caption)
+        case .fans: Text("Control: Auto or a fixed speed").scaledFont(.caption)
+        case .readOnly(let why): Text("Read-only — \(why)").scaledFont(.caption).foregroundStyle(Ink.muted)
         }
     }
     @ViewBuilder private func controlButton(_ item: HardwareItem) -> some View {

@@ -1,6 +1,8 @@
 # Sustained performance: what the switch does, and what it cannot do
 
-This switch was called **Overclock** in earlier versions. `plctl overclock` still works as before.
+This switch was called **Overclock** in earlier versions. `plctl overclock on` still works as before.
+`plctl overclock off` now does the same as `plctl performance off`: it ends Sustained performance, a fixed fan speed and a GPU memory size equal to the offered one, and leaves CPU and GPU limits. Up to 2.5.0 it gave everything back.
+`plctl off` gives everything back.
 
 **It doesn’t overclock anything.** Apple Silicon's clock and voltage tables belong to Apple's signed firmware.
 We know of no app or macOS setting that raises them, and PerfLimiter does not try. The switch puts a Mac into the
@@ -62,7 +64,8 @@ the undocumented kernel setting `iogpu.wired_limit_mb`, where 0 means macOS deci
 8 GB (or 15 % where that is more) for macOS and apps, never replaces a value somebody else set, and puts 0 back when
 Sustained performance ends. It matters only for work that does not fit otherwise, such as very large AI models. If such a model really
 fills the memory, other apps can run short. Since 2.3 GPU memory is also a control of its own, with a size you choose; see [ai-models.md](ai-models.md).
-A size you chose there stays when Sustained performance starts and ends. Only programs started after the change see the new limit (checked: a new program saw 40960 MB instead
+A size you chose there stays when Sustained performance starts and ends.
+With `plctl`, a size equal to the offered one ends too and has to be set again. Only programs started after the change see the new limit (checked: a new program saw 40960 MB instead
 of 38338), so open the AI app after switching it on.
 
 ## Safety
@@ -83,8 +86,8 @@ apps: a 2-point HDR window makes macOS raise the backlight, and a scaled colour 
 take the brightness back at any time.
 
 - The warning comes first here too: eyes, heat, power, clipped HDR highlights, wrong colours.
-- A checkbox, ticked by default, sets the normal brightness to maximum first, through the same undocumented calls the
-  brightness keys use. The earlier value comes back afterwards unless it was changed in between.
+- The normal brightness is set to maximum first, through the same undocumented calls the brightness keys use; if that does
+  not work, Extra brightness does not start. The earlier value comes back afterwards unless it was changed in between.
 - It ends by itself when macOS reports serious heat, on sleep, when displays change, and at 20 % battery or less.
 - macOS drops the colour table when PerfLimiter ends, also after a crash.
 - It does not work together with other apps that change the colour table, such as f.lux.

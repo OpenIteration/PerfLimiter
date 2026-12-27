@@ -29,6 +29,9 @@ public struct GPUMemoryRange: Codable, Equatable, Sendable {
         recommendedMB = max(down(defaultMB), GPUMemory.offerMB(totalMB: totalMB, budgetMB: defaultMB).map(down) ?? 0)
         guard maxMB > minMB else { return nil }
     }
+    /// What the GPU may use now, from the setting as read back (0 = macOS decides). Another program,
+    /// or plctl, can have set it, so what PerfLimiter itself asked for does not answer this.
+    public func inForce(_ readBackMB: Int?) -> Int { readBackMB.flatMap { $0 > 0 ? $0 : nil } ?? defaultMB }
 }
 
 public enum GPUMemory {
@@ -65,37 +68,6 @@ public enum GPUMemory {
         let own = now == 0 ? budgetMB : totalMB <= 36_864 ? totalMB * 2 / 3 : totalMB * 3 / 4
         return GPUMemoryRange(totalMB: totalMB, defaultMB: own)
     }()
-}
-
-/// Rough size of a language model in memory. Estimates only: the real need depends on the model.
-public enum ModelFit {
-    /// Usual size of the quantised files, in bits per parameter, for a nominal 4, 5, 6, 8 or 16 bits.
-    static func realBits(_ bits: Int) -> Double { switch bits { case ...3: 3.5; case 4: 4.8; case 5: 5.7; case 6: 6.6; case 8: 8.5; default: Double(bits) } }
-    public static func weightsGB(billions: Double, bits: Int) -> Double { billions * 1e9 * realBits(bits) / 8 / 1_073_741_824 }
-    /// The conversation memory: about 0.13 MB per token for an 8-billion model, growing slower than the model.
-    public static func contextGB(billions: Double, tokens: Int) -> Double { 0.128 * pow(max(billions, 0.5) / 8, 0.45) * Double(tokens) / 1024 }
-    /// The conversation memory of a usual (dense) model, from its own numbers: one key and one value for every
-    /// layer, head and token. Sliding windows and shared caches need less; pictures and several chats need more.
-    public static func contextGB(layers: Int, kvHeads: Int, headWidth: Int, tokens: Int, bytes: Double = 2, chats: Int = 1) -> Double {
-        2 * Double(layers) * Double(kvHeads) * Double(headWidth) * Double(tokens) * bytes * Double(chats) / 1_073_741_824
-    }
-    public enum Verdict: Sendable, Equatable { case likely, tight, tooBig }
-    /// What the model may need, from … to …: a measured file is certain, a guessed one isn't, and the conversation least of all.
-    public static func span(weightsGB w: Double, measured: Bool, contextGB c: Double, exactContext: Bool) -> ClosedRange<Double> {
-        (w * (measured ? 1 : 0.9) + c * (exactContext ? 1 : 0.6) + 0.5)...(w * (measured ? 1.03 : 1.1) + c * (exactContext ? 1.05 : 1.6) + 1.5)
-    }
-    public static func verdict(_ need: ClosedRange<Double>, limitGB: Double) -> Verdict { need.upperBound <= limitGB ? .likely : need.lowerBound <= limitGB ? .tight : .tooBig }
-
-    /// Weights, conversation and 1 GB of working space.
-    public static func needGB(weightsGB: Double, billions: Double, tokens: Int) -> Double { weightsGB + contextGB(billions: billions, tokens: tokens) + 1 }
-    public static func largestBillions(limitGB: Double, bits: Int, tokens: Int) -> Int {
-        var best = 0
-        for b in 1...2000 {
-            let n = span(weightsGB: weightsGB(billions: Double(b), bits: bits), measured: false, contextGB: contextGB(billions: Double(b), tokens: tokens), exactContext: false)
-            if verdict(n, limitGB: limitGB) == .likely { best = b }          // what is suggested must not turn out to be tight
-        }
-        return best
-    }
 }
 
 /// Programs that run AI models, found by their process name. Nothing is sent to them or changed.

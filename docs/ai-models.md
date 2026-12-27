@@ -32,7 +32,9 @@ From the command line: `plctl gpu-memory 40`, `plctl gpu-memory auto`, `plctl gp
 The page estimates the memory a model needs: the weights, the memory of the conversation, and about 1 GB of working space. The
 answer is a range, because a conversation differs a lot between models, and it says *Likely fits*, *Tight* or *Likely too big*.
 If you know the model's own numbers (layers, key-value heads, width of a head), open **I know the numbers of my model**. You can
-also choose a `.gguf` file or a model folder; it is only measured, never opened. The table shows the middle of the range.
+also choose a `.gguf` file or a model folder; it is only measured. With **Read the model's own numbers when I
+choose a file** ticked (since 2.6.0), its first few megabytes or its `config.json` are also read, for those numbers only; nothing is kept or
+sent. The table shows the middle of the range.
 
 | Model | 4-bit | 8-bit |
 |---|---|---|
@@ -46,3 +48,6 @@ also choose a `.gguf` file or a model folder; it is only measured, never opened.
 
 In our own measurement, a 35-billion mixture-of-experts model at 4 bit kept 96 % of its speed with the GPU limited to 30 %, while
 the whole chip used 23 % less power: [benchmarks.md](benchmarks.md). Other models and Macs can behave differently.
+
+**Settings → AI models → Compare runs…** finds the setting that used the least chip power and still kept the speed you
+want, from the published example or from your own runs: [compare-runs.md](compare-runs.md).

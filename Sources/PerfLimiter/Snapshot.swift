@@ -5,15 +5,21 @@ import PerfLimiterShared
 
 @MainActor
 enum Snapshot {
+    private static var env: [String: String] { ProcessInfo.processInfo.environment }
+    private static var light: Bool { env["PERFLIMITER_SNAPSHOT_LIGHT"] == "1" }
     static func run(into dir: String) {
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
-        app.appearance = NSAppearance(named: .darkAqua)
+        // PERFLIMITER_SNAPSHOT_LIGHT=1: light instead of dark. With PERFLIMITER_SNAPSHOT_ISOLATED=1 the run
+        // does not talk to an installed helper either (see HelperClient).
+        app.appearance = NSAppearance(named: light ? .aqua : .darkAqua)
         try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
         let model = Shared.model
         if let r = ProcessInfo.processInfo.environment["PERFLIMITER_SNAPSHOT_RANGE"], let range = HistoryRange(rawValue: r) { model.historyRange = range }
         let wait = Double(ProcessInfo.processInfo.environment["PERFLIMITER_SNAPSHOT_WAIT"] ?? "") ?? 20
 
+        // PERFLIMITER_SNAPSHOT_TEXT=large|larger, PERFLIMITER_SNAPSHOT_CONTRAST=1: accessibility states.
+        if let t = env["PERFLIMITER_SNAPSHOT_TEXT"].flatMap(TextSize.init) { model.textSize = t }
         if model.apps.example {
             DispatchQueue.main.async { MainActor.assumeIsolated { AppsExample.run(model, into: dir) { v, name, dark in render(v, name: name, in: dir, dark: dark) }; exit(0) } }
             app.run()
@@ -35,8 +41,11 @@ enum Snapshot {
                     var st = model.helperStatus ?? HelperStatus()
                     st.overclockAvailable = true; st.highPowerSupported = PowerModes.highPowerSupported; st.highPowerMode = oc == "on"
                     model.helperStatus = st; model.helperOutdated = false
-                    model.overclockAsking = oc == "ask"; model.extraBrightness.asking = oc == "bright"; st.gpuMemoryRange = GPUMemory.range; st.gpuMemoryLimitMB = 0; st.gpuMemoryOfferMB = st.gpuMemoryRange?.recommendedMB; model.helperStatus = st; model.config.overclock = oc == "on" ? true : nil; if oc == "memory" { model.config.gpuMemoryMB = st.gpuMemoryRange?.maxMB }
+                    model.overclockAsking = oc == "ask"; model.extraBrightness.asking = oc == "bright"; st.gpuMemoryRange = GPUMemory.range; st.gpuMemoryLimitMB = 0; st.gpuMemoryOfferMB = st.gpuMemoryRange?.recommendedMB; model.helperStatus = st; model.config.overclock = oc == "on" ? true : nil; if oc == "memory" { model.config.gpuMemoryMB = st.gpuMemoryRange?.maxMB; model.helperStatus?.gpuMemoryLimitMB = st.gpuMemoryRange?.maxMB }
                 }
+                if env["PERFLIMITER_SNAPSHOT_HELPER"] == "ready" { model.helperInstalled = true; model.helperReachable = true; model.helperOutdated = false; model.helperStatus = model.helperStatus ?? HelperStatus() }
+                // PERFLIMITER_SNAPSHOT_REMOVAL=disable|uninstall: the confirmation in Settings → General.
+                if let r = env["PERFLIMITER_SNAPSHOT_REMOVAL"] { model.removal = RemovalChoices(uninstall: r == "uninstall") }
                 render(PopoverView().environmentObject(model), name: "popover", in: dir)
                 if ProcessInfo.processInfo.environment["PERFLIMITER_SNAPSHOT_FAN"] != nil {
                     // The Fans section sits below the fold of the Limits page; draw it by itself.
@@ -56,10 +65,15 @@ enum Snapshot {
             MainActor.assumeIsolated {
                 // PERFLIMITER_SNAPSHOT_HELPER=none|silent|unreadable|update: draw the page in that state. Only the picture changes.
                 let state = ProcessInfo.processInfo.environment["PERFLIMITER_SNAPSHOT_HELPER"]
-                if let state {
+                if let state, state != "ready" {
                     model.helperInstalled = state != "none"; model.helperUnreadable = state == "unreadable" ? 2 : 0; model.helperReachable = state == "update"; model.helperOutdated = state == "update"; model.helperUpdateLater = false
                 }
                 render(SettingsView().environmentObject(model), name: "settings-\(tab)" + (state.map { "-helper-" + $0 } ?? ""), in: dir)
+                if tab == "general" { render(GeneralTab().frame(width: 820, height: 1500).environmentObject(model).appAccessibility(model.textSize), name: "settings-general-whole", in: dir) }
+                // The lower half of these pages is below the fold.
+                if tab == "monitor" { render(MonitorTab().frame(width: 820, height: 1900).environmentObject(model).appAccessibility(model.textSize), name: "settings-monitor-whole", in: dir) }
+                if tab == "history" { render(HistoryTab().frame(width: 820, height: 1400).environmentObject(model).appAccessibility(model.textSize), name: "settings-history-whole", in: dir) }
+                if tab == "helper" { render(HelperTab().frame(width: 820, height: 560).environmentObject(model).appAccessibility(model.textSize), name: "settings-helper-page", in: dir) }
                 if tab == "battery" { render(BatteryTab().frame(width: 820, height: 1500).environmentObject(model), name: "settings-battery-whole", in: dir) }      // its lower half is below the fold
                 renderTabs(Array(tabs.dropFirst()), model: model, dir: dir)
             }
@@ -67,7 +81,8 @@ enum Snapshot {
     }
 
     private static func renderSupport(_ pages: [DonationModel.Page], model: AppModel, dir: String) {
-        guard let page = pages.first else { NSApp.terminate(nil); return }
+        // PERFLIMITER_SNAPSHOT_SUPPORT=0: leave the support pages out (one of them asks for prices online).
+        guard let page = pages.first, env["PERFLIMITER_SNAPSHOT_SUPPORT"] != "0" else { NSApp.terminate(nil); return }
         model.donation.load()
         model.donation.page = page
         if page == .crypto { model.donation.prices.refreshIfNeeded() }
@@ -79,7 +94,8 @@ enum Snapshot {
         }
     }
 
-    private static func render<V: View>(_ view: V, name: String, in dir: String, dark: Bool = true) {
+    private static func render<V: View>(_ view: V, name: String, in dir: String, dark: Bool? = nil) {
+        let dark = dark ?? !light
         let framed = view
             .background(Color(nsColor: .windowBackgroundColor))
             .environment(\.colorScheme, dark ? .dark : .light)

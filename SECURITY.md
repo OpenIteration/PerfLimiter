@@ -13,10 +13,16 @@ Include the steps to reproduce and the macOS version. You should get a reply wit
 The helper (`com.perflimiter.helper`, a LaunchDaemon) can only:
 
 - set or remove the GPU power target,
-- switch the macOS energy mode (Low Power Mode) for the power adapter and for the battery,
+- switch the macOS energy mode (`pmset powermode`: Automatic, Low Power or High Power) for the power adapter and for the
+  battery. High Power Mode is used only for Sustained performance (2.2 and later), on Macs that offer it,
+- change how much memory the GPU may use (the kernel setting `iogpu.wired_limit_mb`: with Sustained performance since 2.2, as a
+  control of its own since 2.3), inside a range worked out from the Mac's memory, and put the earlier value back,
 - hold each fan at a fixed speed inside the range the Mac reports, and hand them back to macOS (2.0 and later; since 2.1 also while the CPU and GPU limits are off),
 - pause, resume and change the scheduling priority of **non-system processes owned by ordinary users**,
-- run `powermetrics` with a fixed set of arguments to read power figures.
+- run `pmset` (to read and set the energy mode) and `powermetrics` (to read power figures), with arguments the helper builds
+  itself, and start a second copy of itself as a watchdog,
+- stop or restart itself when a client asks, after giving back the limits. With **Resume limits after a normal restart** on,
+  a restart brings the CPU and GPU limits back (see the exception below).
 
 **App budgets (2.4.0).** A client can also send a list of at most 16 apps with a CPU budget each. The helper accepts it only from
 the person logged in at the screen, looks up every process itself (number, start time, user, bundle identifier), refuses protected
@@ -25,14 +31,34 @@ the app's last sign of life. This adds no new kind of action: apps are paused an
 can't see or replace a list that is in force. The process record (`throttled.json`, mode 600) holds process numbers and start times,
 no app names. Names, bundle identifiers and memory alerts stay in the app's own preferences; nothing is sent anywhere.
 
-It runs no commands supplied by the client. Levels, minutes and fan speeds are clamped to fixed
-ranges, and a fan speed is clamped again to the fan's own minimum and maximum. Every change is
-written to a root-only journal (`/Library/Application Support/PerfLimiter/journal.json`, mode 600)
+It runs no commands supplied by the client. Levels, minutes, fan speeds and the GPU memory size are clamped to fixed
+ranges, and a fan speed is clamped again to the fan's own minimum and maximum. Every change to a system setting or a fan
+is written to a root-only journal (`/Library/Application Support/PerfLimiter/journal.json`, mode 600)
 before the hardware is touched, so it can be undone after a crash.
 
 The helper works on a time-limited authorization: the app renews it every few seconds, and `plctl`
 asks for a number of minutes. When it runs out, when the app quits or crashes, and on SIGTERM, the
-helper stops managing and gives everything back.
+helper stops managing and gives everything back. One exception: with **Resume limits after a normal
+restart** on (off by default), a helper stopped by SIGTERM while limits are on releases paused apps,
+the GPU power target and the fans, and leaves the energy mode and GPU memory setting in its journal
+for the next start to adopt or undo.
+
+### Fan control
+
+A fixed fan speed makes the Mac cool itself less, or more, than macOS would choose, so it has its own rules:
+
+- The speed is written to the system management controller through undocumented keys, and each fan's mode and target are
+  read back. All fans are held together or none.
+- It starts only when the chip temperature can be read, is below 85 °C, and macOS reports no serious thermal pressure.
+- The helper checks every 5 seconds and hands the fans back after two readings of 95 °C or more, on serious thermal
+  pressure, or after two checks without a temperature. When every fan is at the top of its range there is no faster
+  speed to hand back to, so then only critical thermal pressure or a missing temperature does it.
+- The fans also go back before sleep, on **Auto**, **Quit & restore** and `plctl off`, when the authorization runs out and
+  when the app quits or crashes. A fixed speed is never started from a stored setting.
+- If the helper itself is killed, the fans keep their speed until it starts again (launchd restarts it) and hands them
+  back. If it cannot start, restart the Mac (whether a restart alone frees the fans has not been tested).
+
+The temperature rules are tested with a simulated controller, not on a hot chip.
 
 The display brightness ceiling is set by the app as the logged-in user, not by the helper.
 
@@ -67,6 +93,10 @@ fresh copy limits this.
 **No hardened runtime, no notarization.** macOS Gatekeeper cannot vouch for the app, and code can
 be injected into the app process by other software running as the same user.
 
+**Updates are manual.** PerfLimiter does not update itself. A `.sha256` file next to a download shows that
+the file arrived unchanged, not who built it, and release builds can't be reproduced byte for byte
+([docs/reproducibility.md](docs/reproducibility.md)).
+
 **Undocumented interfaces.** The GPU power target, the fan keys of the SMC and the brightness
 call are not public Apple interfaces. A macOS update can change or remove them.
 
@@ -83,4 +113,6 @@ not have) a release could:
    opens it without the "Open Anyway" step,
 4. register the helper with `SMAppService` instead of a script, which removes the second limitation.
 
-None of this is done today, and no release claims to be notarized.
+Steps 1 and 3 are prepared in the build and release scripts as options that are **off by default**, and
+have never been run with a real certificate ([docs/releasing.md](docs/releasing.md)). Steps 2 and 4 need
+changes to the app and are not done. No release is signed with a Developer ID or notarized.

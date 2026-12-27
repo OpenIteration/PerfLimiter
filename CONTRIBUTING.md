@@ -7,9 +7,11 @@ Thanks for helping. A few notes keep things smooth. Everyone taking part follows
 
 ```bash
 swift build                      # debug build of every target
+scripts/test.sh                  # unit tests; fake hardware only, nothing on your Mac is limited
+scripts/check-secrets.sh         # no keys, tokens or private files among the tracked files
 scripts/build-app.sh             # release build of build/PerfLimiter.app
 scripts/build-app.sh --install   # …and copy it to /Applications
-scripts/verify.sh                # measure 100 / 50 / 10 % (needs the helper installed)
+scripts/verify.sh                # measure 100 / 50 / 10 % (needs the helper installed; applies real limits)
 ```
 
 The Command Line Tools alone are enough. Xcode is not required.
@@ -31,11 +33,13 @@ Results from Macs other than the M4 Max are the most useful contribution. Open a
 
 - Keep one change per pull request, and describe how you tested it. Include measurements if the change affects a limit.
 - Update `CHANGELOG.md` under an "Unreleased" heading.
-- CI must pass: it builds every target, builds the app bundle, checks its signature and checks
-  the donation QR fingerprints.
+- CI must pass: it checks for secrets, runs the unit tests, builds every target, builds the app bundle,
+  checks its signature and checks the donation QR fingerprints.
 
 ## Releases
 
 Maintainers bump `CFBundleShortVersionString` in `Resources/Info.plist`, move the
 "Unreleased" notes in `CHANGELOG.md` under the new version, then push a `vX.Y.Z` tag.
-The Release workflow builds the app, attaches the zip and its SHA-256, and publishes the notes.
+The Release workflow checks for secrets, runs the tests, builds the app, attaches the DMG and the zip with their
+SHA-256 files, and publishes the notes. Optional signing, notarization and how to take a release back:
+[docs/releasing.md](docs/releasing.md).

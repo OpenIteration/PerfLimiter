@@ -46,8 +46,91 @@ public struct TelemetrySample: Codable, Sendable, Equatable {
     public var batteryPercent: Double = -1     // 0...1, -1 = no battery
     public var batteryCharging = false
     public var onAC = true
+    /// Whether this reading really included the GPU and Neural Engine energy counters. nil = a
+    /// helper that does not say; then only a figure above zero counts as read.
+    public var gpuPowerRead: Bool? = nil
+    public var anePowerRead: Bool? = nil
     public init() {}
     public var packagePowerW: Double { cpuPowerW + gpuPowerW + anePowerW }
+    /// CPU power for graphs and history; nil when this reading has none, which is not 0 W.
+    public var cpuPowerReading: Double? { quality(of: .cpu) == .unavailable ? nil : cpuPowerW }
+}
+
+// MARK: - How good a reading is
+
+/// Where a figure on screen comes from. Every power reading is one of these.
+public enum ReadingQuality: String, Sendable, CaseIterable {
+    /// Read from a sensor or an energy counter.
+    case measured
+    /// Worked out from measured figures.
+    case derived
+    /// Worked out with an assumption, shown with "≈".
+    case estimated
+    /// The printed rating of a part, not what it is delivering.
+    case rated
+    /// Read a while ago; the Mac may be doing something else by now.
+    case stale
+    /// This Mac, or this reading, gave no figure.
+    case unavailable
+
+    public var word: String {
+        switch self {
+        case .measured: return "Measured"
+        case .derived: return "Derived"
+        case .estimated: return "Estimated"
+        case .rated: return "Rating"
+        case .stale: return "Stale"
+        case .unavailable: return "No reading"
+        }
+    }
+
+    /// Older than this and a figure no longer describes now.
+    public static let staleAfter: TimeInterval = 10
+
+    public func aged(_ age: TimeInterval) -> ReadingQuality {
+        self != .unavailable && self != .rated && age > Self.staleAfter ? .stale : self
+    }
+}
+
+public enum PowerReading: String, Sendable, CaseIterable { case chip, cpu, gpu, ane, system }
+
+public extension TelemetrySample {
+    func quality(of reading: PowerReading, now: Date? = nil) -> ReadingQuality {
+        let q: ReadingQuality
+        switch reading {
+        case .chip: q = socPowerW > 0 ? .measured : cpuPowerW + gpuPowerW + anePowerW > 0 ? .derived : .unavailable
+        case .cpu: q = cpuPowerW <= 0 ? .unavailable : cpuPowerEstimated ? .estimated : .measured
+        case .gpu: q = (gpuPowerRead ?? (gpuPowerW > 0)) ? .measured : .unavailable
+        case .ane: q = (anePowerRead ?? (anePowerW > 0)) ? .measured : .unavailable
+        case .system: q = systemPowerW > 0 ? .measured : .unavailable
+        }
+        return q.aged((now ?? date).timeIntervalSince(date))
+    }
+
+    func watts(_ reading: PowerReading) -> Double {
+        switch reading {
+        case .chip: return socPowerW > 0 ? socPowerW : cpuPowerW + gpuPowerW + anePowerW
+        case .cpu: return cpuPowerW
+        case .gpu: return gpuPowerW
+        case .ane: return anePowerW
+        case .system: return systemPowerW
+        }
+    }
+}
+
+public enum ReadingText {
+    /// "12 W", "≈ 3.1 W" or "No reading": never a zero that nothing measured.
+    public static func watts(_ value: Double, _ quality: ReadingQuality) -> String {
+        guard quality != .unavailable else { return ReadingQuality.unavailable.word }
+        let number = value >= 10 ? String(format: "%.0f W", value) : String(format: "%.1f W", value)
+        return quality == .estimated ? "≈ " + number : number
+    }
+    /// The Neural Engine line: activity is estimated from its power, so without power there is neither.
+    public static func neuralEngine(_ s: TelemetrySample, now: Date? = nil) -> String {
+        let q = s.quality(of: .ane, now: now)
+        guard q != .unavailable else { return ReadingQuality.unavailable.word }
+        return "≈ \(Int((s.aneActivity * 100).rounded())) % · " + watts(s.anePowerW, q) + (q == .stale ? " (stale)" : "")
+    }
 }
 
 // MARK: - IOReport (libIOReport.dylib, private but stable since macOS 11)
@@ -88,7 +171,8 @@ private final class IOReportSampler {
     private var sub: AnyObject?
     private var channels: CFMutableDictionary?
     private var last: CFDictionary?
-    private var lastTime = Date()
+    /// Not the time of day: when that is set back, 30 s of energy would count as a moment's.
+    private var lastTime = DispatchTime.now().uptimeNanoseconds
     /// Frequency tables (MHz) for P cluster, E cluster, GPU, read from the device tree.
     private let pFreqs: [Double], eFreqs: [Double], mFreqs: [Double], gFreqs: [Double]
 
@@ -118,14 +202,16 @@ private final class IOReportSampler {
 
     /// Fills power and frequency fields in `s` using the delta since the last call.
     func fill(_ s: inout TelemetrySample) {
+        s.gpuPowerRead = false; s.anePowerRead = false          // until the counters have been seen
         guard let sub, let channels, let create = IOR.createSamples, let delta = IOR.delta,
               let now = create(sub, channels, nil)?.takeRetainedValue() else { return }
-        let t = Date()
+        let t = DispatchTime.now().uptimeNanoseconds
         defer { last = now; lastTime = t }
         guard let prev = last, let d = delta(prev, now, nil)?.takeRetainedValue() as NSDictionary?,
               let list = d["IOReportChannels"] as? [NSDictionary] else { return }
-        let dt = max(t.timeIntervalSince(lastTime), 0.05)
+        let dt = max(Double(t - lastTime) / 1e9, 0.05)
         var cpuJ = 0.0, gpuJ = 0.0, aneJ = 0.0, dramJ = 0.0
+        var sawGPU = false, sawANE = false
         var pRes = [Double](repeating: 0, count: pFreqs.count), eRes = [Double](repeating: 0, count: eFreqs.count)
         var mRes = [Double](repeating: 0, count: mFreqs.count)
         var gRes = [Double](repeating: 0, count: gFreqs.count)
@@ -139,8 +225,8 @@ private final class IOReportSampler {
                 let j: Double = unit == "nJ" ? v / 1e9 : unit == "uJ" ? v / 1e6 : v / 1e3
                 switch CounterNames.energy(name) {
                 case .cpu: cpuJ += j
-                case .gpu: gpuJ += j
-                case .ane: aneJ += j
+                case .gpu: gpuJ += j; sawGPU = true
+                case .ane: aneJ += j; sawANE = true
                 case .dram: dramJ += j
                 case nil: break
                 }
@@ -165,6 +251,7 @@ private final class IOReportSampler {
                 }
             }
         }
+        s.gpuPowerRead = sawGPU; s.anePowerRead = sawANE
         s.cpuPowerW = cpuJ / dt
         s.gpuPowerW = gpuJ / dt
         s.anePowerW = aneJ / dt

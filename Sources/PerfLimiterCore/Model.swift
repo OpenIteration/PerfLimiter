@@ -165,6 +165,9 @@ public struct JournalRecord: Codable, Equatable, Sendable {
     public var lastCheck: Date?
     public var attempts = 0
     public var reason: String?
+    /// Values a write may have left behind that could not be read afterwards. They are PerfLimiter's,
+    /// not the person's. nil in older journals and once a value has been read back.
+    public var possiblyWritten: [ControlValue]?
 }
 
 /// What the person last asked for. Persisted BEFORE any restoration is queued.
