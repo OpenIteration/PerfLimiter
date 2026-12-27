@@ -40,8 +40,10 @@ private final class CountingHelper: HelperClient {
     func turn(_ s: Double = 0.5) async { for _ in 0..<4 { host.layoutSubtreeIfNeeded(); try? await Task.sleep(nanoseconds: UInt64(s / 4 * 1e9)) }; _ = host.accessibilityChildren() }
     /// At least the given time, and on a slow Mac as long as it takes, up to half a minute. What is asked for is still checked afterwards.
     func turn(_ s: Double, until ready: () -> Bool) async {
-        await turn(s); let end = Date().addingTimeInterval(30)
-        while !ready(), Date() < end { await turn(0.3) }
+        // Counted in looks, not in seconds: on a build machine one drawing of the 3D page alone can take longer than any limit in seconds.
+        let start = Date(); await turn(s); var looks = 1, longest = Date().timeIntervalSince(start)
+        while !ready(), looks < 60 { let t = Date(); await turn(0.3); looks += 1; longest = max(longest, Date().timeIntervalSince(t)) }
+        print(String(format: "WAITED %.1f s in %d looks, the longest %.1f s", Date().timeIntervalSince(start), looks, longest))
     }
     /// Everything VoiceOver finds.
     var elements: [NSObject] {
@@ -99,7 +101,7 @@ extension WholeApp { @MainActor @Suite(.serialized, .enabled(if: isolated)) stru
         let went = b.press("GPU: show inside this Mac"); #expect(went, "\(b.buttons)")
         if FeelState.shared.wanted, !FeelState.shared.saving, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion { #expect(m.inside.flight?.value == "71 %") }
         await b.turn(1.2) { m.settingsTab == "hardware" && m.inside.flight == nil && b.buttons.contains("In Replay") }; b.shoot("app-inside")
-        #expect(m.settingsTab == "hardware" && m.inside.asked == nil && m.inside.flight == nil && !m.inside.past)
+        #expect(m.settingsTab == "hardware" && m.inside.asked == nil && m.inside.flight == nil && !m.inside.past, "page \(m.settingsTab), asked \(String(describing: m.inside.asked)), flight \(String(describing: m.inside.flight)), past \(m.inside.past)")
         #expect(b.buttons.contains("Back to Now") && b.buttons.contains("In Replay"), "\(b.buttons)")
         #expect(b.press("Back to Now"))
         await b.turn(1.5) { m.settingsTab == "monitor" && m.inside.back == nil && m.inside.flight == nil && b.window.firstResponder !== b.window && b.window.firstResponder !== first }

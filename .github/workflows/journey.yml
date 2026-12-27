@@ -1,0 +1,24 @@
+name: Journey check
+on:
+  push:
+    branches: ['check/journey-*']
+permissions:
+  contents: read
+jobs:
+  look:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-26]
+        plate: ['before', 'after']
+    name: ${{ matrix.os }} ${{ matrix.plate }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - if: matrix.plate == 'after'
+        run: git apply plate.patch
+      - run: swift build --build-tests 2>&1 | tail -3
+      - run: |
+          home=$(mktemp -d)
+          for k in 1 2; do CFFIXED_USER_HOME="$home" PERFLIMITER_SNAPSHOT_DIR="$home/p" PERFLIMITER_SNAPSHOT_ISOLATED=1 swift test --skip-build --filter WholeAppInside 2>&1 | grep -E "✘|✔|WAITED|TRAVEL|error" | cut -c1-500; done
