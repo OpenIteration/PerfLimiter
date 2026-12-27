@@ -31,10 +31,10 @@ private let end = ReplayExample.end
     }
     @Test func aReadingOnItsWayIsGoneInTheEndAndWhenAnythingElseIsDone() async {
         let link = InsideLink(ReplayExample.desk()), r = CGRect(x: 0, y: 0, width: 90, height: 42)
-        link.leave("Graphics", "71 %", from: r, to: "hardware"); link.stop(); #expect(link.flight == nil)
+        link.leave("GPU", "71 %", from: r, to: "hardware"); link.stop(); #expect(link.flight == nil)
         link.land(at: r); #expect(link.flight == nil)                                // it does not come back
-        link.leave("Graphics", "71 %", from: r, to: "hardware"); for _ in 0..<300 where link.flight != nil { try? await Task.sleep(nanoseconds: 100_000_000) }; #expect(link.flight == nil, "nobody said where to")
-        link.leave("Graphics", "71 %", from: r, to: "hardware"); link.leave("Memory", "3 GB", from: r, to: "hardware"); try? await Task.sleep(nanoseconds: 200_000_000); #expect(link.flight?.title == "Memory")
+        link.leave("GPU", "71 %", from: r, to: "hardware"); for _ in 0..<300 where link.flight != nil { try? await Task.sleep(nanoseconds: 100_000_000) }; #expect(link.flight == nil, "nobody said where to")
+        link.leave("GPU", "71 %", from: r, to: "hardware"); link.leave("Memory", "3 GB", from: r, to: "hardware"); try? await Task.sleep(nanoseconds: 200_000_000); #expect(link.flight?.title == "Memory")
     }
     /// The plate starts exactly over the place it left, wherever that is in the window, and lands exactly on the other.
     @Test func thePlateIsDrawnWhereItLeftAndWhereItLands() async throws {
@@ -60,7 +60,7 @@ private let end = ReplayExample.end
             return x.map { rep.colorAt(x: Int(Double($0) * k), y: Int(Double(y) * k))?.usingColorSpace(.deviceRGB)?.brightnessComponent ?? 1 }.min() ?? 1
         }
         #expect(try ink(22...118, 58) > 0.98 && ink(242...338, 228) > 0.98)
-        link.leave("Graphics", "71 %", from: try #require(a.rect), to: "hardware"); wait(0.05)
+        link.leave("GPU", "71 %", from: try #require(a.rect), to: "hardware"); wait(0.05)
         #expect(try ink(22...118, 58) < 0.5 && ink(242...338, 228) > 0.98)
         link.land(at: try #require(b.rect)); wait(0.6)
         #expect(try ink(22...118, 58) > 0.98)

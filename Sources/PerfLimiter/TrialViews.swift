@@ -350,20 +350,27 @@ struct TrialTraces: View {
     var body: some View {
         let span = max(without.seconds, with.seconds, 1), top = max((without.trace + with.trace).map(\.watts).max() ?? 1, 1)
         VStack(alignment: .leading, spacing: 2) {
-            Canvas { g, size in
-                for (run, dashed) in [(without, true), (with, false)] {
-                    var p = Path()
-                    for (i, t) in run.trace.enumerated() {
-                        let pt = CGPoint(x: t.at / span * size.width, y: size.height - t.watts / top * (size.height - 2))
-                        if i == 0 { p.move(to: pt) } else { p.addLine(to: pt) }
-                    }
-                    g.stroke(p, with: .color(dashed ? .secondary : Palette.gpu), style: StrokeStyle(lineWidth: 1.5, dash: dashed ? [4, 3] : []))
-                }
+            // Plain shapes, not a Canvas (see HistoryChart).
+            ZStack {
+                PowerTrace(points: without.trace, span: span, top: top).stroke(Color.secondary, style: StrokeStyle(lineWidth: 1.5, dash: [4, 3]))
+                PowerTrace(points: with.trace, span: span, top: top).stroke(Palette.gpu, style: StrokeStyle(lineWidth: 1.5))
             }
             .frame(height: 60)
             Text(String.localizedStringWithFormat("Power in the last pair, up to %.0f W over %.0f s. Dashed: your own setting.", top, span))
                 .scaledFont(.caption2).foregroundStyle(Ink.muted)
         }
         .accessibilityElement(children: .combine)
+    }
+}
+
+private struct PowerTrace: Shape {
+    let points: [TaskTrial.TracePoint], span: Double, top: Double
+    func path(in r: CGRect) -> Path {
+        var p = Path()
+        for (i, t) in points.enumerated() {
+            let at = CGPoint(x: t.at / span * r.width, y: r.height - t.watts / top * (r.height - 2))
+            if i == 0 { p.move(to: at) } else { p.addLine(to: at) }
+        }
+        return p
     }
 }

@@ -516,9 +516,7 @@ final class AppModel: ObservableObject {
     func activityChanged() {
         FeelState.shared.set(readingLess: activity.savingOnBattery)
         guard let timer else { return }             // not started yet, or stopped for good
-        let interval = Cadence.interval(activity)
-        guard abs(timer.timeInterval - interval) > 0.01 else { return }
-        startTimer(interval)
+        if let next = Cadence.change(from: timer.timeInterval, to: activity, hasRead: lastTick != nil) { startTimer(next) }
     }
 
     /// The last step before a Disable or Uninstall quits the app.

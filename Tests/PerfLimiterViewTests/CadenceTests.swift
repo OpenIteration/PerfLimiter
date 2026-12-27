@@ -20,6 +20,11 @@ import Foundation
         #expect(every { $0.savingOnBattery = true; $0.menuBarReading = true } == 10)
         #expect(every { $0.savingOnBattery = true; $0.readingsShown = true } == 2)
     }
+    @Test func theFirstReadingIsNotPutOff() {
+        #expect(Cadence.change(from: 1, to: Activity(), hasRead: false) == nil)
+        #expect(Cadence.change(from: 1, to: Activity(), hasRead: true) == 30)
+        #expect(Cadence.change(from: 30, to: Activity(), hasRead: true) == nil)
+    }
     @Test func aLateReadingStandsForTheWholeWait() {
         #expect(Cadence.points(0.9) == 1)
         #expect(Cadence.points(30.2) == 30)

@@ -81,7 +81,7 @@ struct PlateSurface: View {
         let rim = shape.strokeBorder(LinearGradient(colors: [.white.opacity(dark ? 0.20 : 0.95), .white.opacity(0)], startPoint: .topLeading, endPoint: .center), lineWidth: 1)
         Group {
             if kind == .grouped { shape.fill(.primary.opacity(Self.grouped)) }
-            else { shape.fill(.background.opacity(0.72).shadow(.drop(color: .black.opacity(dark ? 0.30 : 0.10), radius: 6, x: 1, y: 3))) }
+            else { shape.fill(.background.opacity(0.72)).background { PlateShadow(kind: dark ? .restDark : .restLight) } }
         }
         // On a light window the lit rim is white on white, so the line goes over it and all four edges can be seen.
         .overlay { if dark { shape.strokeBorder(.separator.opacity(0.6), lineWidth: 0.5) } else { rim } }
@@ -113,7 +113,8 @@ private struct RaisedShadow: View {
     @Environment(\.colorScheme) private var scheme
     var body: some View {
         RoundedRectangle(cornerRadius: LookSize.card, style: .continuous)
-            .fill(.background.opacity(0.72).shadow(.drop(color: .black.opacity(scheme == .dark ? 0.40 : 0.16), radius: 12, x: 3, y: 7)))
+            .fill(.background.opacity(0.72))
+            .background { PlateShadow(kind: scheme == .dark ? .raisedDark : .raisedLight) }
     }
 }
 
