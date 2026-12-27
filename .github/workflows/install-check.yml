@@ -73,13 +73,13 @@ jobs:
             y=(); for ((i=0;i<n;i++)); do "$HOME/pl-busy" & y+=($!); done; sleep 2; free=$(over)
             plctl set --cpu 40 --minutes 3 >/dev/null 2>&1 || plctl set --cpu 40 >/dev/null; sleep 15
             for k in 1 2 3; do held=$(over); echo "  $1 at 40 %, look $k: test programs and all: $held | $(plctl status | grep -E 'pause/resume' | cut -c1-120)"; done
-            echo "  busiest others:"; ps -Aro %cpu=,comm= | grep -v pl-busy | head -6
+            echo "  busiest others:"; ps -Aro %cpu=,comm= | grep -v pl-busy | head -6 || true
             plctl off >/dev/null; sleep 4; after=$(over)
             echo "SUM $1 $FROM: test programs, all | free $free | limited $held | after off $after"
             awk -v a=${free% *} -v b=${held% *} 'BEGIN{exit !(b < 0.75*a)}' && ok "$1: the limit slows the test programs" || fail "$1: the limit did not hold"
             awk -v a=${free% *} -v b=${after% *} 'BEGIN{exit !(b > 0.85*a)}' && ok "$1: full speed again after off" || fail "$1: still slowed after off"
             ps -o state= -p "$(IFS=,; echo "${y[*]}")" | grep -q T && fail "$1: a test program is still paused" || ok "$1: no test program is paused"
-            kill "${y[@]}"; wait "${y[@]}" 2>/dev/null; }
+            kill "${y[@]}"; wait "${y[@]}" 2>/dev/null || true; }
           limit 2.6.0
           if [ "$FROM" != nothing ]; then
             echo "=== back to $FROM"; put old.dmg; xattr -dr $Q "$A"; helper "back to $FROM"; [ "v$(version)" = "$FROM" ] && ok "old version is back" || fail "going back"; app "back to $FROM"; limit "$FROM"
