@@ -138,7 +138,10 @@ private func note(_ s: Double, _ text: String = "note") -> HistoryEvent { Histor
     }
     /// With no window open there is a reading every 30 seconds. The lanes draw a line there, so the table has figures there.
     @Test func aSlowReadingFillsTheRowsItStandsFor() {
-        let t = timeline((0...31).map { sample(Double($0) * 30 - 30, [.systemPower: Double($0)], every: 30, estimated: $0 == 3 ? [.systemPower] : []) }, 0, 910)
+        let read = (0...31).map { (i: Int) -> HistorySample in
+            sample(Double(i) * 30 - 30, [.systemPower: Double(i)], every: 30, estimated: i == 3 ? [.systemPower] : [])
+        }
+        let t = timeline(read, 0, 910)
         let rows = t.rows(every: 5)
         #expect(t.gaps.isEmpty && rows.count == 182 && !rows.contains(where: \.isGap))
         #expect(rows[1].means[.systemPower] == 2 && rows[7].means[.systemPower] == 3 && rows[8].estimated == [.systemPower] && rows[181].means[.systemPower] == 31)
@@ -168,7 +171,10 @@ private func note(_ s: Double, _ text: String = "note") -> HistoryEvent { Histor
 
 @Suite struct ReplayWhatChanged {
     private func steps(_ low: Double, _ high: Double, wobble: Double = 0) -> [HistorySample] {
-        (1...600).map { sample(Double($0), [.gpuPower: ($0 <= 300 ? low : high) + ($0 % 2 == 0 ? wobble : -wobble), .cpuUsage: 20]) }
+        (1...600).map { (i: Int) -> HistorySample in
+            let level: Double = i <= 300 ? low : high, off: Double = i.isMultiple(of: 2) ? wobble : -wobble
+            return sample(Double(i), [.gpuPower: level + off, .cpuUsage: 20])
+        }
     }
     @Test func theStretchIsHeldAgainstTheOneOfEqualLengthBefore() throws {
         let t = timeline(steps(10, 40), events: [note(100, "before"), note(300, "edge"), note(301, "in"), note(600, "last")], 0, 600)

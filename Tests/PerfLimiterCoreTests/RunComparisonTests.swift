@@ -98,8 +98,9 @@ private let base = row("null", decode: "100", prompt: "1000", chip: "40")
         #expect(problem(file(base + "," + row("50", more: #", "chipWSpread": -1"#)))?.contains("chipWSpread") == true)
     }
     @Test func sizeIsLimited() {
-        #expect(problem(file([base] + (0...100).map { row("\($0)") })) == nil)                      // 102 rows, every target
-        #expect(problem(file(([base] + (0...100).map { row("\($0)") } + [row("5")]).joined(separator: ",")))?.contains("more than 102") == true)
+        let all: [String] = [base] + (0...100).map { row("\($0)") }, tooMany: [String] = all + [row("5")]
+        #expect(problem(file(all)) == nil)                      // 102 rows, every target
+        #expect(problem(file(tooMany.joined(separator: ",")))?.contains("more than 102") == true)
         var big = file(); big.append(Data(repeating: 32, count: RunFile.mostBytes - big.count))
         #expect(problem(big) == nil)
         big.append(32)

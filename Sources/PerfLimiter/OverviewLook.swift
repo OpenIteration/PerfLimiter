@@ -192,7 +192,10 @@ enum DropPlace {
     static func words(level: Int) -> String { level >= 100 ? "No limit" : "\(level) %" }
     static func width(level: Int) -> CGFloat { level >= 100 ? 60 : size.width }
     /// The middle of the thumb, from the left edge of the slider.
-    static func thumbX(level: Int, width: CGFloat) -> CGFloat { thumb + CGFloat(min(100, max(0, level))) / 100 * max(0, width - 2 * thumb) }
+    static func thumbX(level: Int, width: CGFloat) -> CGFloat {
+        let share = CGFloat(min(100, max(0, level))) / 100, way: CGFloat = max(0, width - 2 * thumb)
+        return thumb + share * way
+    }
     /// Whether the head has room straight above the thumb: it never covers the name or the figure.
     static func fits(x: CGFloat, width: CGFloat, after title: CGFloat, before figure: CGFloat) -> Bool {
         x - width / 2 >= title + afterTitle && x + width / 2 <= figure - beforeFigure
