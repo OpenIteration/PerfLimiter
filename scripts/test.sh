@@ -7,7 +7,8 @@ for attempt in 1 2 3 4; do
   echo "$out" | grep -q "TestingMacros' not found" || break
   [ $attempt = 4 ] && { echo "swift-testing macro plugin not found after 4 attempts"; exit 2; }
 done
-show() { echo "$out" | grep -E "✘|Test run with|error:" | sed -E 's/\x1b\[[0-9;]*m//g' | cut -c1-220 | head -40; }
+# The failures, and not the tests that are skipped here on purpose, which carry the same sign.
+show() { echo "$out" | sed -E 's/\x1b\[[0-9;]*m//g' | grep -E "✘|Test run with|error:" | grep -vE " skipped\.$| skipped: " | cut -c1-400 | head -80; }
 show
 [ $code = 0 ] || exit $code
 # The app's own model over a pretend helper. It reads files in the home folder, so it gets an empty
