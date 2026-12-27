@@ -7,7 +7,7 @@ public enum PL {
     public static let machService = "com.perflimiter.helper"
     public static let appBundleID = "com.perflimiter.app"
     public static let ctlIdentifier = "com.perflimiter.plctl"
-    public static let helperVersion = "2.5.0"
+    public static let helperVersion = "2.6.0"
     public static let helperPath = "/Library/PrivilegedHelperTools/com.perflimiter.helper"
     public static let daemonPlistPath = "/Library/LaunchDaemons/com.perflimiter.helper.plist"
     public static let stateDir = "/Library/Application Support/PerfLimiter"
@@ -57,6 +57,16 @@ public struct LimitConfig: Codable, Sendable, Equatable {
     /// True when Optimize (not a person's hand) sent this request. An automatic request never
     /// takes back a control the person changed themselves.
     public var automatic: Bool? = nil
+    /// Set by Settings → Check: "running" while it measures (nothing is held back from the check
+    /// itself), "passed" once it did, which records this macOS build in the helper (OSGate).
+    public var check: String? = nil
+    /// How many times the helper had taken the fans back (sleep, heat) when this request was made.
+    /// The helper reports the number and a client echoes it; a fan speed asked for with an older
+    /// number is left out. nil from a client that has not read a status.
+    public var fanHandBacks: Int? = nil
+    /// True when an automatic request only puts the person's own setting back, so that it still
+    /// counts as theirs for "Resume limits after a normal restart".
+    public var ownLevels: Bool? = nil
     /// Fixed fan speed in RPM for every fan (nil = macOS manages the fans).
     /// A helper that reports `fansAlone` holds it also while `enabled` is false: the fans are
     /// their own control. Such a request needs a session like any other, and the helper removes
@@ -77,8 +87,44 @@ public struct LimitConfig: Codable, Sendable, Equatable {
     public init() {}
 
     public var wantsOverclock: Bool { overclock == true }
+    /// Levels of a moment (Optimize, a profile), which a restart does not bring back.
+    public var temporaryLevels: Bool { automatic == true && ownLevels != true }
+    /// What the person is told when that happened to their request.
+    public static let staleFans = "The fans had just gone back to macOS. Choose the speed again."
+    /// Drops a fan speed that was asked for before the latest hand-back: it comes back only when a
+    /// person chooses it again. Everything else stays asked for. True when something was dropped.
+    public mutating func dropStaleFans(handBacks: Int) -> Bool {
+        guard wantsFixedFans, let seen = fanHandBacks, seen != handBacks else { return false }
+        clearFanRequest()
+        return true
+    }
+    /// What to ask for while the GPU's full power is measured: nothing that holds the GPU back,
+    /// Low Power Mode included, which lowers GPU clocks.
+    public func calibrationProbe() -> LimitConfig {
+        var p = self
+        p.linked = false; p.gpuLevel = 100; p.cpuLevel = 100; p.lowPowerModeAtOrBelow = nil
+        return p
+    }
+    /// The helper took a fixed fan speed back (sleep, heat) while Sustained performance stayed on.
+    /// The speed remembered for its end has then ended too: it comes back only by hand.
+    public static func fansWereTakenBack(app: LimitConfig, helper: LimitConfig) -> Bool {
+        app.wantsOverclock && helper.wantsOverclock && app.wantsFixedFans && !helper.wantsFixedFans
+    }
     /// Everything that is only ever held on request and must never come back by itself.
     public mutating func clearHeldRequests() { clearFanRequest(); overclock = nil; gpuMemoryMB = nil }
+    /// Without Sustained performance and what came with it. The helper does not record where a GPU
+    /// memory size came from, so only the size Sustained performance offers counts as its own.
+    public mutating func endPerformance(offerMB: Int?) {
+        overclock = nil; clearFanRequest()
+        if gpuMemoryMB == offerMB { gpuMemoryMB = nil }
+    }
+
+    /// `plctl fan`, before the new speeds are filled in: the fans on their own end Sustained performance
+    /// together with what came with it.
+    public mutating func beginFansAlone(offerMB: Int?) {
+        if wantsOverclock { endPerformance(offerMB: offerMB) }
+        overclock = nil; clearFanRequest()
+    }
 
     /// True when a fixed fan speed is asked for, in either form.
     public var wantsFixedFans: Bool { fanRPM != nil || !(fanRPMs ?? []).isEmpty }
@@ -102,7 +148,14 @@ public struct LimitConfig: Codable, Sendable, Equatable {
     public var effectiveCPU: Int { cpuLevel }
     public var effectiveGPU: Int { linked ? cpuLevel : gpuLevel }
 
-    public static func clampLevel(_ v: Int) -> Int { min(100, max(0, Int((Double(v) / 10).rounded()) * 10)) }
+    /// What a CPU level leads to with these thresholds.
+    public func cpuRule(level: Int) -> CPULevelRule {
+        CPULevelRule(level: level, timeBudgetOn: dutyCycleEnabled, lowPowerAtOrBelow: lowPowerModeAtOrBelow,
+                     backgroundAtOrBelow: efficiencyCoresAtOrBelow)
+    }
+
+    /// Limited before it is rounded: a huge number must not overflow in the root helper.
+    public static func clampLevel(_ v: Int) -> Int { Int((Double(min(100, max(0, v))) / 10).rounded()) * 10 }
 }
 
 /// One mechanism's live state, reported back to the UI so it can show exactly what is applied.
@@ -120,6 +173,8 @@ public struct MechanismStatus: Codable, Sendable, Equatable, Identifiable {
 }
 
 public struct HelperStatus: Codable, Sendable, Equatable {
+    /// The helper has a switch and Reset for single controls (`controlAction`).
+    public var perControlSwitch: Bool? = nil
     public var version: String = PL.helperVersion
     public var config = LimitConfig()
     public var applied: Bool = false
@@ -162,6 +217,23 @@ public struct HelperStatus: Codable, Sendable, Equatable {
     public var appBudgets: Int? = nil
     /// How many app budgets are live. Which apps they are is told only to the app that set them.
     public var appBudgetCount: Int? = nil
+    /// macOS says the Mac is too hot, so PerfLimiter's own test load and sampling are paused
+    /// (nil from older helpers).
+    public var ownWorkPaused: Bool? = nil
+    /// True while the helper holds back the undocumented controls until Settings → Check passes again
+    /// (nil from older helpers).
+    public var undocumentedHeld: Bool? = nil
+    /// True from helpers that know `appWillPowerOff` (nil from older ones).
+    public var restartNotice: Bool? = nil
+    /// The helper's record of its changes cannot be read, so a setting may still be changed without
+    /// being listed in `fields` (nil when it can be read, and from older helpers).
+    public var recordUnreadable: Bool? = nil
+    /// Why the limits last ended without anyone pressing Off (EndReason), and when. Plain text, so that
+    /// a reason an older app does not know breaks nothing. "none" after the next start or Off, nil from older helpers.
+    public var endedBecause: String? = nil
+    public var endedAt: Date? = nil
+    /// True while the session is one the helper took up by itself at its start (nil otherwise, and from older helpers).
+    public var resumed: Bool? = nil
     public init() {}
     public var restorePending: [FieldStatus] { (fields ?? []).filter { $0.state == .restorePending } }
 }
@@ -179,12 +251,17 @@ public struct HelperStatus: Codable, Sendable, Equatable {
     func retryRestore(reply: @escaping (Data) -> Void)
     /// Gives up one unfinished restore without writing anything (field, scope).
     func giveUpRestore(field: String, scope: String, reply: @escaping (Data) -> Void)
+    /// One control's own switch and Reset: "off", "on" or "reset" (give the original back once).
+    func controlAction(field: String, scope: String, action: String, reply: @escaping (Data) -> Void)
     /// Removes every limit, restores power settings, persists enabled = false.
     func releaseAll(reply: @escaping (Data) -> Void)
     /// The app calls this every few seconds; lets the helper detect crashes.
     func heartbeat(reply: @escaping (Bool) -> Void)
     /// Sent by the app on a normal quit, so the helper can tell a quit from a crash.
     func appWillQuit(reply: @escaping (Bool) -> Void)
+    /// Sent when macOS announces a restart, shutdown or logout, before the app quits, so that
+    /// "Resume limits after a normal restart" holds. Ask only when `HelperStatus.restartNotice` is set.
+    func appWillPowerOff(reply: @escaping (Bool) -> Void)
     /// Opens a session for app budgets: 0 and a reason when refused. Older helpers do not have
     /// these three calls; ask for them only when `HelperStatus.appBudgets` is set.
     /// `automatic` is true when no person acted just now; it never ends the crash-loop safe mode.

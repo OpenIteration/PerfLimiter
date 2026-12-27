@@ -12,18 +12,18 @@ import PerfLimiterShared
 
 @MainActor
 final class ExtraBrightness: ObservableObject {
-    @Published private(set) var on = false
+    @Published private(set) var on: Bool
     @Published private(set) var factor = 1.0
     @Published var asking = false
     @Published private(set) var note: String?
-    /// The checkbox in the warning: set the normal brightness to maximum first. On unless switched off.
-    static let maxFirstKey = "extraBrightness.maxFirst"
-    static var maxFirst: Bool { UserDefaults.standard.object(forKey: maxFirstKey) as? Bool ?? true }
     /// The brightness from before, kept on disk so that it also comes back after a crash.
     private static let originalKey = "extraBrightness.originalPercent"
     /// Checked every 2 seconds while the boost is on.
     var stopReason: () -> String? = { nil }
     var log: (String) -> Void = { _ in }
+
+    /// `on` is true only for a picture or a test of what is said while it is on. The screen is not touched.
+    init(on: Bool = false) { self.on = on }
 
     private var window: NSWindow?, layer: CAMetalLayer?, queue: MTLCommandQueue?
     private var base: (r: [CGGammaValue], g: [CGGammaValue], b: [CGGammaValue])?
@@ -51,13 +51,13 @@ final class ExtraBrightness: ObservableObject {
         asking = false
         guard !on, !HelperClient.readOnly else { return }
         if let why = stopReason() { note = "Not turned on: \(why)."; return }
-        guard let s = Self.screen, let id = Self.displayID(s), Self.supported, let table = Self.readTable(id), openWindow(on: s) else {
-            note = "This screen did not accept extra brightness."; closeWindow(); return
+        guard let s = Self.screen, let id = Self.displayID(s), Self.supported, let table = Self.readTable(id) else {
+            note = "This screen did not accept extra brightness."; return
         }
+        if let why = BoostRule.startRefusal(atMaximum: raiseBrightness()) { restoreBrightness(); note = "Not turned on: \(why)."; return }
+        guard openWindow(on: s) else { restoreBrightness(); note = "This screen did not accept extra brightness."; closeWindow(); return }
         base = table; on = true; note = nil
-        let raised = Self.maxFirst && raiseBrightness()
-        if Self.maxFirst && !raised { note = "On, but the normal brightness could not be set to maximum." }
-        log("Extra brightness turned on" + (raised ? ", with the normal brightness at maximum." : "."))
+        log("Extra brightness turned on, with the normal brightness at maximum.")
         timer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.tick() } }
         let ws = NSWorkspace.shared.notificationCenter, nc = NotificationCenter.default
         func watch(_ c: NotificationCenter, _ n: Notification.Name, _ why: String) {
@@ -96,7 +96,7 @@ final class ExtraBrightness: ObservableObject {
     }
     private func raiseBrightness() -> Bool {
         guard let d = DisplayBrightness.builtin, DisplayBrightness.canChange(d), let now = DisplayBrightness.percent(d) else { return false }
-        if now >= 99 { return true }
+        if BoostRule.isMaximum(now) { return true }
         // A value still waiting to be put back is the real original; it is not replaced.
         if UserDefaults.standard.object(forKey: Self.originalKey) == nil { UserDefaults.standard.set(now, forKey: Self.originalKey) }
         guard DisplayBrightness.set(d, percent: 100) else { UserDefaults.standard.removeObject(forKey: Self.originalKey); return false }
@@ -156,21 +156,20 @@ final class ExtraBrightness: ObservableObject {
 /// The switch in the panel, with its warning.
 struct ExtraBrightnessRow: View {
     @ObservedObject var boost: ExtraBrightness
-    @AppStorage(ExtraBrightness.maxFirstKey) private var maxFirst = true
 
     private var line: String {
         if let n = boost.note { return n }
-        guard boost.on else { return "Brighter than macOS normally allows." }
-        return boost.factor > 1.01 ? String(format: "On · screen signal raised to %.0f %%", boost.factor * 100) : "On · waiting for macOS to allow more"
+        guard boost.on else { return "Brighter than macOS normally allows. Very bright parts of a picture can lose detail." }
+        return boost.factor > 1.01 ? String.localizedStringWithFormat("On · screen signal raised to %.0f %%", boost.factor * 100) : "On · waiting for macOS to allow more"
     }
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
                 Toggle(isOn: Binding(get: { boost.on || boost.asking }, set: { boost.switched($0) })) {
                     HStack(spacing: 8) {
-                        Image(systemName: "sun.max.fill").foregroundStyle(boost.on ? Color.yellow : .orange).frame(width: 16)
+                        Image(systemName: "sun.max.fill").foregroundStyle(boost.on ? Color.yellow : Ink.limited).signColumn().signBubble(Palette.limited)
                         VStack(alignment: .leading, spacing: 1) {
-                            Text("Extra brightness").font(.system(size: 12.5, weight: .semibold))
-                            Text(line).font(.system(size: 10.5)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                            Text("Extra brightness").scaledFont(.system(size: 12.5, weight: .semibold))
+                            Text(line).scaledFont(.system(size: 10.5)).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
                         }
                         Spacer(minLength: 0)
                     }
@@ -182,14 +181,13 @@ struct ExtraBrightnessRow: View {
     private var warning: some View {
         VStack(alignment: .leading, spacing: 7) {
             Label("Read this before you turn it on", systemImage: "exclamationmark.triangle.fill")
-                .font(.system(size: 12, weight: .bold)).foregroundStyle(.red)
+                .scaledFont(.system(size: 12, weight: .bold)).foregroundStyle(FanInk.warn)
             WarningLine("sun.max.fill", "The whole screen uses the brightness macOS keeps for HDR video. In a dark room that is uncomfortable for your eyes.")
             WarningLine("thermometer.high", "The screen gets warmer and uses clearly more power. Apple does not plan for this all day long: use it for sunlight, not as a habit.")
             if let d = ExtraBrightness.displayText { WarningLine("display", d) }
             WarningLine("photo", "HDR videos and very bright pictures lose detail in the highlights. Do not judge colours while it is on.")
             WarningLine("arrow.uturn.backward", "It ends by itself when the Mac gets too hot, sleeps, changes displays, has 20 % battery or less, or when PerfLimiter dims the display. Quitting PerfLimiter ends it too. A brightness you set by hand stays.")
-            Toggle("Set the normal brightness to maximum first", isOn: $maxFirst).toggleStyle(.checkbox).font(.system(size: 11.5))
-                .help("For the brightest picture. Your earlier brightness comes back when Extra brightness ends, unless you changed it in between.")
+            WarningLine("sun.max", "The normal brightness is set to maximum first. Your earlier brightness comes back when this ends, unless you changed it in between.")
             HStack {
                 Button("Cancel") { boost.asking = false }.keyboardShortcut(.cancelAction)
                 Spacer()
@@ -206,8 +204,8 @@ struct WarningLine: View {
     init(_ symbol: String, _ text: String) { self.symbol = symbol; self.text = text }
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 7) {
-            Image(systemName: symbol).font(.system(size: 10.5)).foregroundStyle(.orange).frame(width: 16)
-            Text(text).font(.system(size: 11)).fixedSize(horizontal: false, vertical: true)
+            Image(systemName: symbol).scaledFont(.system(size: 10.5)).foregroundStyle(Ink.limited).signColumn()
+            Text(text).scaledFont(.system(size: 11)).fixedSize(horizontal: false, vertical: true)
         }
     }
 }

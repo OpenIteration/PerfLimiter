@@ -1,6 +1,8 @@
 #!/bin/bash
 # make-dmg.sh — packs PerfLimiter.app into a drag-to-Applications disk image.
 # Usage: scripts/make-dmg.sh <path/to/PerfLimiter.app> <version> [output-dir]
+# PL_SIGN_IDENTITY signs the image with a Developer ID instead of ad-hoc. PL_NOTARIZE=1 (the release
+# will be notarized) leaves out the "If macOS blocks the app" note. Both are off by default.
 set -euo pipefail
 
 APP="${1:?path to PerfLimiter.app}"
@@ -14,7 +16,7 @@ trap 'rm -rf "$STAGE"' EXIT
 
 ditto "$APP" "$STAGE/PerfLimiter.app"
 ln -s /Applications "$STAGE/Applications"
-cat > "$STAGE/If macOS blocks the app.txt" <<'EOF'
+[ "${PL_NOTARIZE:-}" = 1 ] || cat > "$STAGE/If macOS blocks the app.txt" <<'EOF'
 PerfLimiter is free and open source, but it is not notarized by Apple
 (that needs a paid Apple Developer account). macOS therefore blocks it
 the first time it opens.
@@ -38,6 +40,10 @@ mkdir -p "$OUT"
 rm -f "$DMG"
 hdiutil create -quiet -volname "PerfLimiter $VERSION" -srcfolder "$STAGE" \
   -fs HFS+ -format UDZO -imagekey zlib-level=9 -ov "$DMG"
-codesign --force --sign - "$DMG"
+if [ -n "${PL_SIGN_IDENTITY:-}" ]; then
+  codesign --force --timestamp --sign "$PL_SIGN_IDENTITY" "$DMG"
+else
+  codesign --force --sign - "$DMG"
+fi
 hdiutil verify -quiet "$DMG"
 echo "Built $DMG"

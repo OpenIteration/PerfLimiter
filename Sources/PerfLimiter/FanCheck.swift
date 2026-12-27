@@ -30,7 +30,7 @@ enum FanCheck {
     }
     private static func watch(_ m: AppModel, _ label: String, seconds: Double, every: Double = 1) async {
         var left = seconds
-        while left > 0 { try? await Task.sleep(nanoseconds: UInt64(every * 1e9)); left -= every; m.refreshFans(); snap(m, label) }
+        while left > 0 { try? await Task.sleep(nanoseconds: UInt64(every * 1e9)); left -= every; m.refreshFansNow(); snap(m, label) }
     }
 
     /// PERFLIMITER_OCCHECK=<log file>: the same kind of test for Overclock. It really switches the
@@ -42,7 +42,7 @@ enum FanCheck {
         Task { @MainActor in
             func pause(_ s: Double) async { try? await Task.sleep(nanoseconds: UInt64(s * 1e9)) }
             @MainActor func note(_ l: String) async {
-                for _ in 0..<2 { m.refreshStatus(); m.refreshFans(); await pause(0.7) }
+                for _ in 0..<2 { m.refreshStatus(); m.refreshFansNow(); await pause(0.7) }
                 write("\(l): asked \(m.config.gpuMemoryMB ?? 0) MB, really \(GPUMemory.limitMB ?? -1) MB, limits \(m.config.enabled), overclock \(m.overclockOn), fans \(m.config.fanRPM ?? 0), “\(m.gpuMemoryLine.text)” / “\(m.managerLine)”")
             }
             await pause(8); await note("start")
@@ -66,12 +66,12 @@ enum FanCheck {
     private static func startOverclockCheck(_ m: AppModel) {
         Task { @MainActor in
             @MainActor func note(_ label: String) async {
-                for _ in 0..<2 { m.refreshStatus(); m.refreshFans(); try? await Task.sleep(nanoseconds: 700_000_000) }
+                for _ in 0..<2 { m.refreshStatus(); m.refreshFansNow(); try? await Task.sleep(nanoseconds: 700_000_000) }
                 snap(m, label)
                 write("         overclock \(m.overclockOn) asking \(m.overclockAsking) limits \(m.config.enabled)  shows: “\(m.overclockStateLine)”  GPU memory limit \(GPUMemory.limitMB ?? -1) MB, Metal \(GPUMemory.budgetMB) MB")
             }
             func pause(_ s: Double) async { try? await Task.sleep(nanoseconds: UInt64(s * 1e9)) }
-            await pause(6); m.refreshFans(); await note("start")
+            await pause(6); m.refreshFansNow(); await note("start")
             guard m.overclockAvailable, !m.config.enabled, !m.fanCustom, m.config.cpuLevel == 100, m.config.effectiveGPU == 100 else {
                 write("NOT RUN: needs the new helper, limits off, fans on Auto and both limit sliders at 100 %."); write("DONE"); return
             }
@@ -104,11 +104,6 @@ enum FanCheck {
                 write("-- 9  brightness changed by hand to 80 % while on: 80 % must stay; then put back to \(mine) %")
                 m.extraBrightness.start(); await pause(3); light("on"); DisplayBrightness.set(d, percent: 80); await pause(2); light("80 % by hand")
                 m.extraBrightness.switched(false); await pause(1); light("off"); DisplayBrightness.set(d, percent: mine); await pause(1)
-                write("-- 10 checkbox off: the brightness must not move")
-                let had = UserDefaults.standard.object(forKey: ExtraBrightness.maxFirstKey)
-                UserDefaults.standard.set(false, forKey: ExtraBrightness.maxFirstKey)
-                m.extraBrightness.start(); await pause(3); light("on"); m.extraBrightness.switched(false); await pause(1); light("off")
-                if let had { UserDefaults.standard.set(had, forKey: ExtraBrightness.maxFirstKey) } else { UserDefaults.standard.removeObject(forKey: ExtraBrightness.maxFirstKey) }
             }
             write("-- 11 ends by itself on (simulated) heat")
             let real = m.extraBrightness.stopReason
@@ -125,7 +120,7 @@ enum FanCheck {
         guard logPath != nil, !HelperClient.readOnly else { return }
         Task { @MainActor in
             try? await Task.sleep(nanoseconds: 6_000_000_000)
-            m.refreshFans()
+            m.refreshFansNow()
             snap(m, "start")
             guard m.helperReachable, !m.config.enabled, !m.fanCustom, m.config.cpuLevel == 100, m.config.effectiveGPU == 100,
                   m.fans.count >= 1, m.fansAloneAvailable else {

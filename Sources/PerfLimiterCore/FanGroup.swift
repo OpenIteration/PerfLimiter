@@ -57,7 +57,7 @@ public struct FanSafety: Sendable {
 
 public final class FanGroup {
     public enum Outcome: Equatable, Sendable {
-        /// The speed asked for each fan, in fan order.
+        /// The speed each fan is held at, in fan order: the one asked for, inside the fan's own range.
         case applied([Int])
         case released(pending: Int)
         /// Not attempted (temperature rules, no fans, a fan the person took back).
@@ -107,8 +107,10 @@ public final class FanGroup {
             return Outcome.refused("This Mac has \(adapters.count) fan\(adapters.count == 1 ? "" : "s"), but \(speeds.count) speed\(speeds.count == 1 ? " was" : "s were") given. The fans stay with macOS.")
                 .withPending(p)
         }
+        let targets: [Int] = zip(adapters, speeds).map { a, rpm in inRange(rpm, a.index) }
         if !isHolding, let why = safety.engageRefusal(sensors()) { return .refused(why) }
-        for (a, rpm) in zip(adapters, speeds) {
+        let wasHolding = isHolding
+        for (a, rpm) in zip(adapters, targets) {
             switch core.apply(a.descriptor.key, .number(Double(rpm)), token: token) {
             case .applied: continue
             case .stale:
@@ -126,12 +128,20 @@ public final class FanGroup {
                 // All fans or none: one fan at a fixed speed next to one that is not would
                 // leave the controller unlocked with a fan nobody manages.
                 let p = releaseAll()
-                return .failed(why + (adapters.count > 1 ? " Every fan was handed back to macOS." : ""), pending: p)
+                return .failed(why + (adapters.count > 1 && p == 0 ? " Every fan was handed back to macOS." : ""), pending: p)
             }
         }
-        hot = 0; blind = 0
-        heldAtMaximum = zip(adapters, speeds).allSatisfy { a, rpm in driver.info(a.index).map { Double(rpm) >= $0.maxRPM - 1 } ?? false }
-        return .applied(speeds)
+        // A request while the fans are already held must not start the heat and sensor checks over.
+        if !wasHolding { hot = 0; blind = 0 }
+        heldAtMaximum = zip(adapters, targets).allSatisfy { a, rpm in driver.info(a.index).map { Double(rpm) >= $0.maxRPM - 1 } ?? false }
+        return .applied(targets)
+    }
+
+    /// The speed the driver will really hold. A limit that is not a whole number does not count as another speed.
+    private func inRange(_ rpm: Int, _ fan: Int) -> Int {
+        guard let f = driver.info(fan) else { return rpm }
+        let held: Double = FanDriver.clamp(Double(rpm), f)
+        return abs(held - Double(rpm)) < 1 ? rpm : Int(held)
     }
 
     /// Hands every fan back. Returns how many hand-backs could not be confirmed yet.
@@ -163,6 +173,21 @@ public final class FanGroup {
         let p = releaseAll()
         return why + " — fans handed back to macOS and the fixed speed switched off"
             + (p > 0 ? " (\(p) hand-back(s) still being confirmed)." : ".")
+    }
+
+    /// Call with what `observe()` reported. When something outside PerfLimiter changed a held fan, the
+    /// fans still held go back to macOS too: never one held next to one that is not. True = the
+    /// fixed speed is over, and the caller drops the request until a person chooses a speed again.
+    ///
+    /// Only fans PerfLimiter still holds are given back. On an M5 a speed another tool set on the
+    /// other fan stays. M1–M4 have one unlock for all fans, so there that fan goes back as well:
+    /// leaving it would mean keeping ours forced too.
+    public func letGo(after events: [CoreEvent]) -> Bool {
+        guard events.contains(where: { $0.key.map(keys.contains) ?? false }) else { return false }
+        // Not `releaseAll`: that would forget which fan was changed from outside.
+        for a in adapters where core.records.contains(where: { $0.key == a.descriptor.key }) { core.releaseField(a.descriptor.key) }
+        hot = 0; blind = 0
+        return true
     }
 
     /// Before sleep: the fans go back to macOS at once, without waiting for the controller.

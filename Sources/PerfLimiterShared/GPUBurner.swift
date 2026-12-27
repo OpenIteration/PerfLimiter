@@ -1,9 +1,12 @@
 // GPUBurner.swift — a short full-GPU load used to calibrate "100 %" GPU power.
 import Foundation
 import Metal
+import PerfLimiterCore
 
 public final class GPUBurner: @unchecked Sendable {
-    private var running = false
+    private var running = false, batches = 0
+    /// Command buffers of the test load finished so far; a rate of these is the work done.
+    public var completedBatches: Int { lock.lock(); defer { lock.unlock() }; return batches }
     private let lock = NSLock()
     public init() {}
 
@@ -36,7 +39,8 @@ public final class GPUBurner: @unchecked Sendable {
             let bytes = Int(n) * Int(n) * 4
             guard let A = dev.makeBuffer(length: bytes), let B = dev.makeBuffer(length: bytes),
                   let C = dev.makeBuffer(length: bytes) else { return }
-            while self.isRunning {
+            // The load ends by itself, and never starts, when macOS says the Mac is too hot.
+            while self.isRunning && OwnWork.allowed(ProcessInfo.processInfo.thermalState) {
                 guard let cb = q.makeCommandBuffer() else { break }
                 for _ in 0..<4 {
                     guard let e = cb.makeComputeCommandEncoder() else { break }
@@ -48,6 +52,7 @@ public final class GPUBurner: @unchecked Sendable {
                     e.endEncoding()
                 }
                 cb.commit(); cb.waitUntilCompleted()
+                self.lock.lock(); self.batches += 1; self.lock.unlock()
             }
         }.start()
     }

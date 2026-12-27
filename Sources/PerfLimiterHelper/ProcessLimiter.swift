@@ -9,32 +9,26 @@
 //    clock speed and reserves no core. macOS has no interface that caps another app's CPU.
 //  • Only processes of logged-in users (uid ≥ 501) whose program lies outside the system folders
 //    are touched, never the window server or the short list in `Protected`.
+//  • What a shell is waiting on in a terminal is never paused: the shell would take the pause for
+//    Ctrl-Z. It can still get background priority.
 //  • Pausing goes through HoldKeeper: record first, own pauses only, same process only. A second
 //    process, the watchdog, resumes everything if the helper dies or stops answering.
 import Foundation
 import Darwin
 import PerfLimiterShared
 
-// MARK: real processes
-
-final class SignalActuator: ProcessActuator {
-    func look(_ id: ProcessIdentity) -> ProcessLook { ProcessTable.look(id) }
-    func pause(_ pid: Int32) -> Bool { pid > 1 && kill(pid, SIGSTOP) == 0 }
-    func resume(_ pid: Int32) -> Bool { pid > 1 && kill(pid, SIGCONT) == 0 }
-    func setBackground(_ pid: Int32, _ on: Bool) -> Bool { setpriority(PRIO_DARWIN_PROCESS, id_t(pid), on ? PRIO_DARWIN_BG : 0) == 0 }
-    func isBackground(_ pid: Int32) -> Bool { errno = 0; let r = getpriority(PRIO_DARWIN_PROCESS, id_t(pid)); return errno == 0 && r != 0 }
-}
+// MARK: real processes (the signals themselves are `SignalActuator`, in PerfLimiterShared)
 
 /// The record on disk: numbers only, readable by its owner only, replaced in one step.
 /// The field names are those of earlier helpers, so either version can recover the other's.
 final class HoldFile: HoldLedger {
-    private struct Line: Codable { var pid: Int32, startSec: UInt64, startUsec: UInt64, name: String, bgSet: Bool }
+    private struct Line: Codable { var pid: Int32, startSec: UInt64, startUsec: UInt64, name: String, bgSet: Bool, heir: Bool? }
     static let standardPath = getuid() == 0 ? PL.stateDir + "/throttled.json" : NSTemporaryDirectory() + "perflimiter-throttled.json"
     let path: String
     init(path: String = HoldFile.standardPath) { self.path = path }
 
     func write(_ entries: [HoldEntry]) -> Bool {
-        guard let data = try? JSONEncoder().encode(entries.map { Line(pid: $0.id.pid, startSec: $0.id.startSec, startUsec: $0.id.startUsec, name: "", bgSet: $0.background) }) else { return false }
+        guard let data = try? JSONEncoder().encode(entries.map { Line(pid: $0.id.pid, startSec: $0.id.startSec, startUsec: $0.id.startUsec, name: "", bgSet: $0.background, heir: $0.heir ? true : nil) }) else { return false }
         let temp = path + ".new"; unlink(temp)
         let fd = open(temp, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600); guard fd >= 0 else { return false }
         let ok = data.withUnsafeBytes { Darwin.write(fd, $0.baseAddress, $0.count) } == data.count && fsync(fd) == 0
@@ -44,13 +38,15 @@ final class HoldFile: HoldLedger {
     }
     func read() -> [HoldEntry]? {
         guard let d = FileManager.default.contents(atPath: path) else { return access(path, F_OK) == 0 ? nil : [] }
-        return (try? JSONDecoder().decode([Line].self, from: d))?.map { HoldEntry(id: ProcessIdentity(pid: $0.pid, startSec: $0.startSec, startUsec: $0.startUsec), background: $0.bgSet) }
+        return (try? JSONDecoder().decode([Line].self, from: d))?.map { HoldEntry(id: ProcessIdentity(pid: $0.pid, startSec: $0.startSec, startUsec: $0.startUsec), background: $0.bgSet, heir: $0.heir == true) }
     }
     /// Resumes whatever an earlier helper left paused. Safe to call when nothing is.
-    static func recover(reason: String, clear: Bool = true) {
+    @discardableResult
+    static func recover(reason: String, clear: Bool = true) -> (stuck: Int, readable: Bool) {
         let r = HoldKeeper.recover(actuator: SignalActuator(), ledger: HoldFile(), clear: clear)
         if !r.readable { Log.write("Recovery (\(reason)): the record cannot be read; it is kept.") }
         else if r.resumed + r.stuck > 0 { Log.write("Recovery (\(reason)): resumed \(r.resumed) process(es)" + (r.stuck > 0 ? ", \(r.stuck) still stopped" : "")) }
+        return (r.stuck, r.readable)
     }
 }
 
@@ -137,7 +133,8 @@ final class ProcessLimiter {
     private let wake = DispatchSemaphore(value: 0)
     private var thread: Thread?
     // configuration
-    private var macCores: Double?, confine = false, apps: [App] = [], excluded = Protected.names, macExcluded = Protected.names
+    private var macCores: Double?, confine = false, apps: [App] = [], excluded: [String] = [], macExcluded: [String] = []   // the person's lists
+    private var macInBackground = false
     private var generation: UInt64 = 0, asleep = false
     // result of the last plan
     private struct Slot { var key: String; var fraction: Double; var ids: [ProcessIdentity] }
@@ -147,6 +144,7 @@ final class ProcessLimiter {
     private let table = ProcessTable()
     private var meter = UseMeter(longestGapSeconds: 3), planner = AppBudgetPlanner(), meterAt: UInt64 = 0
     private var busy = BusySet(), windows: [UUID: [(dt: Double, use: Double)]] = [:]
+    private let bundleNames = BundleNames()
     private let ncpu = Double(ProcessInfo.processInfo.activeProcessorCount)
     static let period = 0.1, restKey = "mac"
 
@@ -156,10 +154,10 @@ final class ProcessLimiter {
 
     /// The Mac-wide CPU limit. It does not touch the app budgets.
     func configure(level: Int, confineToEfficiencyCores: Bool, extraExcluded: [String]) {
-        change { macCores = Double(level) / 100 * ncpu; confine = confineToEfficiencyCores; macExcluded = Protected.names.union(extraExcluded) }
+        change { macCores = Double(level) / 100 * ncpu; confine = confineToEfficiencyCores; macExcluded = extraExcluded }
     }
     /// Ends the Mac-wide limit only.
-    func stop() { change { macCores = nil; confine = false; schedule.removeAll { $0.key == Self.restKey }; macNames = []; macFraction = 1 } }
+    func stop() { change { macCores = nil; confine = false; schedule.removeAll { $0.key == Self.restKey }; macNames = []; macFraction = 1; macInBackground = false } }
 
     /// The complete list of app budgets. Whoever left it runs freely before this returns.
     func setApps(_ list: [App], excluded extra: [String]) {
@@ -168,7 +166,7 @@ final class ProcessLimiter {
             for s in schedule where s.key != Self.restKey && !stay.contains(s.key) { s.ids.forEach(keeper.resume) }
             schedule.removeAll { $0.key != Self.restKey && !stay.contains($0.key) }
             reports = reports.filter { stay.contains($0.key.uuidString) }
-            apps = list; excluded = Protected.names.union(extra)
+            apps = list; excluded = extra
         }
     }
     /// Takes budgets away at once, without waiting for the engine's queue. Returns true when any was live.
@@ -186,7 +184,7 @@ final class ProcessLimiter {
     /// Off, Quit, stop: nothing stays slowed down. Returns how many processes could not be resumed.
     @discardableResult func releaseEverything() -> Int {
         lock.lock(); defer { lock.unlock() }
-        generation += 1; macCores = nil; confine = false; apps = []; schedule = []; reports = [:]; macNames = []; macFraction = 1
+        generation += 1; macCores = nil; confine = false; apps = []; schedule = []; reports = [:]; macNames = []; macFraction = 1; macInBackground = false
         return releaseLocked()
     }
     func pauseForSleep(_ p: Bool) { lock.lock(); asleep = p; keeper.suspend(p); generation += 1; if p { watchdog.beat(armed: false) }; lock.unlock(); if !p { wake.signal() } }
@@ -208,7 +206,9 @@ final class ProcessLimiter {
     var failure: String? { keeper.failure }
     var isIdle: Bool { lock.lock(); defer { lock.unlock() }; return macCores == nil && apps.isEmpty }
     func report(_ id: UUID) -> Report? { lock.lock(); defer { lock.unlock() }; return reports[id] }
-    func snapshot() -> (names: [String], fraction: Double, confined: Bool) { lock.lock(); defer { lock.unlock() }; return (macNames, macFraction, confine) }
+    /// `confined`: the level asks for background priority. `inBackground`: something has it now, a
+    /// terminal's command included, which is never among `names`.
+    func snapshot() -> (names: [String], fraction: Double, confined: Bool, inBackground: Bool) { lock.lock(); defer { lock.unlock() }; return (macNames, macFraction, confine, macInBackground) }
 
     // MARK: loop
 
@@ -261,22 +261,31 @@ final class ProcessLimiter {
         guard dt > 0, measured.cores != nil else { return }
 
         let me = getpid(), dog = watchdog.processID, foreign = keeper.foreignNow
-        func eligible(_ r: ProcessRecord, _ names: Set<String>) -> Bool {
-            r.uid >= 501 && r.id.pid != me && r.id.pid != dog && !names.contains(r.name) && !ProcessTable.isSystemPath(r.path) && !foreign.contains(r.id)
+        let listed = NeverSlow.covered(records, typed: never, shownNames: bundleNames.of)
+        let macListed = NeverSlow.covered(records, typed: macNever, shownNames: bundleNames.of)
+        func eligible(_ r: ProcessRecord, _ theirs: Set<ProcessIdentity>) -> Bool {
+            r.uid >= 501 && r.id.pid != me && r.id.pid != dog && !Protected.names.contains(r.name) && !theirs.contains(r.id)
+                && !ProcessTable.isSystemPath(r.path) && !foreign.contains(r.id)
         }
         var groups: [BudgetGroup] = [], taken: Set<ProcessIdentity> = [], next: [UUID: Report] = [:]
+        // A shell's job may be slowed by priority, never paused: it counts as use we cannot control.
+        var shellJobs: Set<ProcessIdentity> = []
+        func pausable(_ id: ProcessIdentity) -> Bool {
+            guard ProcessTable.watchedByShell(id.pid) else { return true }
+            shellJobs.insert(id); return false
+        }
         for a in list {
             let parts = assigned[a.main] ?? []; var rep = Report()
             rep.gone = !parts.contains { $0.id == a.main }
-            let members = parts.map { BudgetMember(id: $0.id, use: use[$0.id] ?? 0, controllable: eligible($0, never)) }
+            let members = parts.map { BudgetMember(id: $0.id, use: use[$0.id] ?? 0, controllable: eligible($0, listed) && pausable($0.id)) }
             rep.members = members.count; rep.protected = members.filter { !$0.controllable }.count
             taken.formUnion(parts.map(\.id)); next[a.id] = rep
             if !rep.gone { groups.append(BudgetGroup(key: a.id.uuidString, cap: a.cap, members: members)) }
         }
         if mac != nil {
             // The Mac-wide limit slows down the busy ones among all other apps, as it always has.
-            busy.update(Dictionary(records.filter { !taken.contains($0.id) && eligible($0, macNever) }.map { ($0.id, use[$0.id] ?? 0) }, uniquingKeysWith: { a, _ in a }), fraction: macFraction)
-            groups.append(BudgetGroup(key: Self.restKey, cap: nil, members: busy.sorted.map { BudgetMember(id: $0, use: use[$0] ?? 0, controllable: true) }))
+            busy.update(Dictionary(records.filter { !taken.contains($0.id) && eligible($0, macListed) }.map { ($0.id, use[$0.id] ?? 0) }, uniquingKeysWith: { a, _ in a }), fraction: macFraction)
+            groups.append(BudgetGroup(key: Self.restKey, cap: nil, members: busy.sorted.map { BudgetMember(id: $0, use: use[$0] ?? 0, controllable: pausable($0)) }))
         } else { busy.clear() }
         // An app with its own budget keeps its normal priority; the rest is confined while it is busy.
         let confined = mac != nil && wantConfine ? busy.ids : []
@@ -286,7 +295,7 @@ final class ProcessLimiter {
         var slots: [Slot] = [], want: Set<ProcessIdentity> = [], names: [String] = [], fraction = 1.0
         for p in plans {
             if !p.controlled.isEmpty { slots.append(Slot(key: p.key, fraction: p.fraction, ids: p.controlled)); want.formUnion(p.controlled) }
-            if p.key == Self.restKey { let ids = confined.isEmpty ? Set(p.controlled) : confined; names = records.filter { ids.contains($0.id) }.map(\.name).sorted(); fraction = p.fraction; continue }
+            if p.key == Self.restKey { let ids = (confined.isEmpty ? Set(p.controlled) : confined).subtracting(shellJobs); names = records.filter { ids.contains($0.id) }.map(\.name).sorted(); fraction = p.fraction; continue }
             guard let id = UUID(uuidString: p.key) else { continue }
             var w = windows[id] ?? []; w.append((dt, p.use)); while w.count > 1, w.dropFirst().reduce(0, { $0 + $1.dt }) >= 10 { w.removeFirst() }; windows[id] = w
             let span = w.reduce(0) { $0 + $1.dt }
@@ -303,7 +312,7 @@ final class ProcessLimiter {
         guard gen == generation, active else { return }                                       // decided for a situation that is over
         let allowed = keeper.admit(wanted, background: confined)
         schedule = slots.map { Slot(key: $0.key, fraction: $0.fraction, ids: $0.ids.filter(allowed.contains)) }.filter { !$0.ids.isEmpty }
-        planAt = now; reports = next; macNames = allowed.isEmpty ? [] : names; macFraction = fraction; lastTotalUsage = total
+        planAt = now; reports = next; macNames = allowed.isEmpty ? [] : names; macInBackground = !confined.isDisjoint(with: allowed); macFraction = fraction; lastTotalUsage = total
         watchdog.beat(armed: !allowed.isEmpty)
     }
 }

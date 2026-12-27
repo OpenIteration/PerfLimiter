@@ -65,6 +65,13 @@ public final class FanDriver {
     /// macOS when its turn comes; that is PerfLimiter's own doing, not a change from outside.
     public private(set) var handBackRequested = false
 
+    /// Fans PerfLimiter forced that did not take their speed and are not confirmed back yet. Whatever
+    /// target they show is PerfLimiter's doing, not a speed someone else chose.
+    private var unfinished: Set<Int> = []
+    /// The target each fan last took from PerfLimiter, until it is back with macOS.
+    private var held: [Int: Double] = [:]
+    func stillOurs(_ i: Int) -> Bool { unfinished.contains(i) }
+
     public var count: Int { Int(bus.number("FNum") ?? 0) }
 
     public func info(_ i: Int) -> FanInfo? {
@@ -83,12 +90,17 @@ public final class FanDriver {
     /// Measured on a 2024 MacBook Pro (Mac16,5, macOS 27.3): a mode change is refused until the
     /// unlock key is set, and after setting it macOS needs about 8 seconds to let go of the fans.
     /// So the first fan waits (up to 20 s); the others follow at once.
+    ///
+    /// A fan this call took from macOS, or that still had PerfLimiter's earlier speed, and that then
+    /// refuses the new one is handed back before the error is thrown. If that cannot be confirmed, `stillOurs` is true until it can.
     public func setManual(_ i: Int, rpm: Double) throws {
         guard let f = info(i) else { throw ControlError.unavailable("This Mac does not report fan \(i + 1) as controllable.") }
         let target = Self.clamp(rpm, f)
         handBackRequested = false
         var manual = bus.number(modeKey(i)) == Self.manualMode
-        if !manual {
+        let taken = !manual
+        let ours = taken || held[i].map { abs($0 - f.targetRPM) <= 1 } ?? false
+        if taken {
             if let t = bus.number("Ftst"), t != 1 { _ = bus.write("Ftst", 1) }
             var tries = 0
             while !manual, tries < 80 {
@@ -108,8 +120,12 @@ public final class FanDriver {
         }
         for _ in 0..<10 {
             _ = bus.write("F\(i)Tg", target)
-            if let t = bus.number("F\(i)Tg"), abs(t - target) <= 1 { return }
+            if let t = bus.number("F\(i)Tg"), abs(t - target) <= 1 { unfinished.remove(i); held[i] = target; return }
             bus.pause(0.1)
+        }
+        if ours {
+            unfinished.insert(i)
+            try? setAutomatic(i)
         }
         throw ControlError.writeFailed("Fan \(i + 1) did not take the target speed.")
     }
@@ -122,13 +138,14 @@ public final class FanDriver {
     public func setAutomatic(_ i: Int) throws {
         guard i >= 0, i < count else { return }
         func isAuto() -> Bool { bus.number(modeKey(i)).map { $0 != Self.manualMode } ?? false }
-        if isAuto() { relockIfUnused(); return }
+        if isAuto() { unfinished.remove(i); held[i] = nil; relockIfUnused(); return }
         handBackRequested = true
         if let o = automaticMode(i) { _ = bus.write(modeKey(i), o) }     // works on some firmware; harmless where refused
         if !isAuto(), hasUnlock { _ = bus.write("Ftst", 0) }
         var waited = 0
         while !isAuto(), waited < 32 { bus.pause(0.25); waited += 1 }
         guard isAuto() else { throw ControlError.writeFailed("Fan \(i + 1) is still at a fixed speed; macOS has not taken it back.") }
+        unfinished.remove(i); held[i] = nil
         relockIfUnused()
     }
 
@@ -193,6 +210,8 @@ public final class FanAdapter: ControlAdapter {
         if current.value == .systemManaged, wokeRecently { wokeRecently = false; return .systemAdaptation }
         // PerfLimiter asked for the hand-back itself (all fans go back together).
         if current.value == .systemManaged, driver.handBackRequested { return .none }
+        // PerfLimiter forced it, it refused its speed, and the hand-back is still to be confirmed.
+        if current.value != .systemManaged, driver.stillOurs(index) { return .none }
         // Back to automatic without a wake, or a different fixed speed: another tool or the
         // person did that. We do not fight over the fans.
         return .userOverride
@@ -218,6 +237,8 @@ public final class FakeFanBus: FanBus {
     public var refuseManualFor: Set<Int> = []
     /// Fans (0-based) that accept forced mode but refuse a target speed.
     public var refuseTargetFor: Set<Int> = []
+    /// The controller quietly keeps a lower target than the one written.
+    public var highestTarget: Double?
     public var writes: [String] = []
     public private(set) var pauses = 0
     private var unlockAt: Int?
@@ -269,7 +290,8 @@ public final class FakeFanBus: FanBus {
             let fan = String(key.prefix(2))
             guard values[fan + (m5 ? "md" : "Md")] == 1 else { return false }
             if let i = Int(fan.dropFirst()), refuseTargetFor.contains(i) { return false }
-            values[key] = value; values[fan + "Ac"] = value; return true
+            let kept = Swift.min(value, highestTarget ?? value)
+            values[key] = kept; values[fan + "Ac"] = kept; return true
         }
         return false
     }

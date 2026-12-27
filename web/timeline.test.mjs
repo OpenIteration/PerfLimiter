@@ -73,5 +73,19 @@ is(tl.spin(null, 0.05, '4200', 4).turn <= tl.FAN.step && tl.FAN.step < Math.PI /
 is(tl.paceOf(900, 900, 0.5, false) === 0 && tl.paceOf(90, 900, 0.1, false) === 1 && tl.paceOf(-90, 900, 0.1, false) === 1 && tl.paceOf(0.2, 900, 0.016, true) === 0 && tl.paceOf(9000, 900, 0.016, true) === 4 && tl.paceOf(90, 900, 0, true) === 0, 'pace: jumps, noise and missing time count as rest, both directions the same');
 is([0, 0.06, 0.4, 0.5, 0.553, 0.6, 0.69, 0.95].every(tl.bladesSeen) && ![0.1, 0.2, 0.3, 0.75, 0.8, 0.9, 0.98, 1].some(tl.bladesSeen), 'the fans turn only where a blade can be seen');
 
+// The published camera path: position, target, lens, roll and shift, for wide and tall windows. A change here is a change of the film.
+const FILM = {
+  0: [[-9.6, -28.4, 14.4, 0.2, 2.2, 5.4, 35, 0, 0.215, 0.045], [-4.6, -19.5, 14.5, -0.1, -0.9, 2.4, 43, 0, 0, 0.27]],
+  0.137: [[-2.7, -2.1, 1.74, -2.2, 3.9, 1.56, 43, 0, 0.205, 0], [-2.2, -3.7, 1.78, -2.2, 3.9, 1.56, 67, 0, 0, -0.3]],
+  0.26: [[-2.6742, -2.0742, 1.74, -2.2, 3.9, 1.56, 42.3198, 0, 0.205, 0], [-2.2, -3.7, 1.78, -2.2, 3.9, 1.56, 67, 0, 0, -0.3]],
+  0.428: [[-0.2, -5.6, 5, 2.8, -2.05, 2.15, 36, 0, 0.17, 0], [-0.2, -5.6, 5, 2.75, -2.05, 1.9, 54, 0, 0, -0.2]],
+  0.553: [[1.7, -1.3, 6.5, 4.1, 1.45, 0.9, 42, 0, 0.17, 0], [1.6, -2.2, 8.2, 4.1, 1.45, 0.9, 62, 0, 0, -0.2]],
+  0.757: [[3.3, -9.9, 5.4, 1, -4.2, 1.7, 32, 0, 0.17, 0], [3.3, -9.9, 5.4, 0.8, -3.9, 1.6, 52, 0, 0, -0.2]],
+  0.876: [[-2.7, -10.2, 6.8, -3.6, -3.7, 1.7, 31, 0, 0.17, 0], [-2.7, -10.2, 6.8, -3.6, -3.7, 1.7, 44, 0, 0, -0.2]],
+  1: [[0, -0.05, 44, 0, 0, 1.6, 28, 0, 0, 0], [0, -0.05, 44, 0, 0, 1.6, 52, 0, 0, 0]]
+};
+for (const [p, both] of Object.entries(FILM)) both.forEach((want, tall) => { const c = tl.cameraAt(+p, !!tall), got = [c.pos, c.at, c.fov, c.roll, c.shift].flat(); is(got.length === want.length && got.every((x, i) => Math.abs(x - want[i]) < 1e-3), `the camera stands where it always stood at ${p} ${tall ? 'tall' : 'wide'}`, got.join()); });
+is(tl.CHAPTERS.map((c) => c.id).join() === 'top,gpu,cpu,fans,local-ai,hand-back', 'the chapters and their order');
+
 console.log(`timeline: ${passed} checks passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

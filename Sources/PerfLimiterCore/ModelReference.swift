@@ -9,6 +9,10 @@ public struct ModelEntry: Codable, Equatable, Sendable {
     public var identifiers: [String]
     public var label: String
     public var family: String          // "MacBook Pro" / "MacBook Air"
+    /// The year Apple gives for the model (with the month where Apple's name has one). nil = not given.
+    public var release: String?
+    /// What sets it apart inside its family: the size and, where Apple's name says it, the chip.
+    public var variant: String?
     public var cycleReference: Int
 }
 
@@ -31,38 +35,40 @@ public struct ModelReferenceTable: Codable, Sendable {
     // Cycle counts: support.apple.com/102888, published 5 Nov 2026, read 20 Dec 2026 — one shared
     // table row gives 1000 for every MacBook Pro below, another gives 1000 for every MacBook Air.
     // Identifiers: support.apple.com/108052 (Pro, published 5 Nov 2026) and /102869 (Air, 14 Sep 2026).
-    // "MacBook Neo" is in the cycle table (1000) but its identifier was not verified, so it is not listed.
+    // "MacBook Neo" is in the cycle table (1000) but its identifier was not verified, so it is not listed
+    // (looked again 24 Dec 2026: support.apple.com/103257 and /102869 give none).
+    // release: the year in Apple's name for the model, else the "Year introduced" on the identify pages.
     static let json = #"""
     {"schema":1,
      "cycleSource":"https://support.apple.com/en-us/102888","cycleSourcePublished":"2026-11-05",
      "identifierSources":["https://support.apple.com/en-us/108052","https://support.apple.com/en-us/102869"],
      "reviewed":"2026-12-20","verification":"labels and identifiers read from Apple's pages; cycle counts from the shared table rows",
      "models":[
-      {"identifiers":["Mac18,1"],"label":"MacBook Pro (14-inch, M6)","family":"MacBook Pro","cycleReference":1000},
-      {"identifiers":["Mac17,11","Mac17,13"],"label":"MacBook Pro (14-inch PROLED XDR, M5 Pro or M5 Max)","family":"MacBook Pro","cycleReference":1000},
-      {"identifiers":["Mac17,10","Mac17,12"],"label":"MacBook Pro (16-inch PROLED XDR, M5 Pro or M5 Max)","family":"MacBook Pro","cycleReference":1000},
-      {"identifiers":["Mac17,7","Mac17,9"],"label":"MacBook Pro (14-inch, M5 Pro or M5 Max)","family":"MacBook Pro","cycleReference":1000},
-      {"identifiers":["Mac17,6","Mac17,8"],"label":"MacBook Pro (16-inch, M5 Pro or M5 Max)","family":"MacBook Pro","cycleReference":1000},
-      {"identifiers":["Mac17,2"],"label":"MacBook Pro (14-inch, M5)","family":"MacBook Pro","cycleReference":1000},
-      {"identifiers":["Mac16,1","Mac16,6","Mac16,8"],"label":"MacBook Pro (14-inch, 2024)","family":"MacBook Pro","cycleReference":1000},
-      {"identifiers":["Mac16,7","Mac16,5"],"label":"MacBook Pro (16-inch, 2024)","family":"MacBook Pro","cycleReference":1000},
-      {"identifiers":["Mac15,3","Mac15,6","Mac15,8","Mac15,10"],"label":"MacBook Pro (14-inch, Nov 2023)","family":"MacBook Pro","cycleReference":1000},
-      {"identifiers":["Mac15,7","Mac15,9","Mac15,11"],"label":"MacBook Pro (16-inch, Nov 2023)","family":"MacBook Pro","cycleReference":1000},
-      {"identifiers":["Mac14,5","Mac14,9"],"label":"MacBook Pro (14-inch, 2023)","family":"MacBook Pro","cycleReference":1000},
-      {"identifiers":["Mac14,6","Mac14,10"],"label":"MacBook Pro (16-inch, 2023)","family":"MacBook Pro","cycleReference":1000},
-      {"identifiers":["Mac14,7"],"label":"MacBook Pro (13-inch, M2, 2022)","family":"MacBook Pro","cycleReference":1000},
-      {"identifiers":["MacBookPro18,3","MacBookPro18,4"],"label":"MacBook Pro (14-inch, 2021)","family":"MacBook Pro","cycleReference":1000},
-      {"identifiers":["MacBookPro18,1","MacBookPro18,2"],"label":"MacBook Pro (16-inch, 2021)","family":"MacBook Pro","cycleReference":1000},
-      {"identifiers":["MacBookPro17,1"],"label":"MacBook Pro (13-inch, M1, 2020)","family":"MacBook Pro","cycleReference":1000},
-      {"identifiers":["Mac17,4"],"label":"MacBook Air (15-inch, M5)","family":"MacBook Air","cycleReference":1000},
-      {"identifiers":["Mac17,3"],"label":"MacBook Air (13-inch, M5)","family":"MacBook Air","cycleReference":1000},
-      {"identifiers":["Mac16,13"],"label":"MacBook Air (15-inch, M4, 2025)","family":"MacBook Air","cycleReference":1000},
-      {"identifiers":["Mac16,12"],"label":"MacBook Air (13-inch, M4, 2025)","family":"MacBook Air","cycleReference":1000},
-      {"identifiers":["Mac15,13"],"label":"MacBook Air (15-inch, M3, 2024)","family":"MacBook Air","cycleReference":1000},
-      {"identifiers":["Mac15,12"],"label":"MacBook Air (13-inch, M3, 2024)","family":"MacBook Air","cycleReference":1000},
-      {"identifiers":["Mac14,15"],"label":"MacBook Air (15-inch, M2, 2023)","family":"MacBook Air","cycleReference":1000},
-      {"identifiers":["Mac14,2"],"label":"MacBook Air (M2, 2022)","family":"MacBook Air","cycleReference":1000},
-      {"identifiers":["MacBookAir10,1"],"label":"MacBook Air (M1, 2020)","family":"MacBook Air","cycleReference":1000}
+      {"identifiers":["Mac18,1"],"label":"MacBook Pro (14-inch, M6)","release":"2026","variant":"14-inch, M6","family":"MacBook Pro","cycleReference":1000},
+      {"identifiers":["Mac17,11","Mac17,13"],"label":"MacBook Pro (14-inch PROLED XDR, M5 Pro or M5 Max)","release":"2026","variant":"14-inch PROLED XDR, M5 Pro or M5 Max","family":"MacBook Pro","cycleReference":1000},
+      {"identifiers":["Mac17,10","Mac17,12"],"label":"MacBook Pro (16-inch PROLED XDR, M5 Pro or M5 Max)","release":"2026","variant":"16-inch PROLED XDR, M5 Pro or M5 Max","family":"MacBook Pro","cycleReference":1000},
+      {"identifiers":["Mac17,7","Mac17,9"],"label":"MacBook Pro (14-inch, M5 Pro or M5 Max)","release":"2026","variant":"14-inch, M5 Pro or M5 Max","family":"MacBook Pro","cycleReference":1000},
+      {"identifiers":["Mac17,6","Mac17,8"],"label":"MacBook Pro (16-inch, M5 Pro or M5 Max)","release":"2026","variant":"16-inch, M5 Pro or M5 Max","family":"MacBook Pro","cycleReference":1000},
+      {"identifiers":["Mac17,2"],"label":"MacBook Pro (14-inch, M5)","release":"2025","variant":"14-inch, M5","family":"MacBook Pro","cycleReference":1000},
+      {"identifiers":["Mac16,1","Mac16,6","Mac16,8"],"label":"MacBook Pro (14-inch, 2024)","release":"2024","variant":"14-inch","family":"MacBook Pro","cycleReference":1000},
+      {"identifiers":["Mac16,7","Mac16,5"],"label":"MacBook Pro (16-inch, 2024)","release":"2024","variant":"16-inch","family":"MacBook Pro","cycleReference":1000},
+      {"identifiers":["Mac15,3","Mac15,6","Mac15,8","Mac15,10"],"label":"MacBook Pro (14-inch, Nov 2023)","release":"Nov 2023","variant":"14-inch","family":"MacBook Pro","cycleReference":1000},
+      {"identifiers":["Mac15,7","Mac15,9","Mac15,11"],"label":"MacBook Pro (16-inch, Nov 2023)","release":"Nov 2023","variant":"16-inch","family":"MacBook Pro","cycleReference":1000},
+      {"identifiers":["Mac14,5","Mac14,9"],"label":"MacBook Pro (14-inch, 2023)","release":"2023","variant":"14-inch","family":"MacBook Pro","cycleReference":1000},
+      {"identifiers":["Mac14,6","Mac14,10"],"label":"MacBook Pro (16-inch, 2023)","release":"2023","variant":"16-inch","family":"MacBook Pro","cycleReference":1000},
+      {"identifiers":["Mac14,7"],"label":"MacBook Pro (13-inch, M2, 2022)","release":"2022","variant":"13-inch, M2","family":"MacBook Pro","cycleReference":1000},
+      {"identifiers":["MacBookPro18,3","MacBookPro18,4"],"label":"MacBook Pro (14-inch, 2021)","release":"2021","variant":"14-inch","family":"MacBook Pro","cycleReference":1000},
+      {"identifiers":["MacBookPro18,1","MacBookPro18,2"],"label":"MacBook Pro (16-inch, 2021)","release":"2021","variant":"16-inch","family":"MacBook Pro","cycleReference":1000},
+      {"identifiers":["MacBookPro17,1"],"label":"MacBook Pro (13-inch, M1, 2020)","release":"2020","variant":"13-inch, M1","family":"MacBook Pro","cycleReference":1000},
+      {"identifiers":["Mac17,4"],"label":"MacBook Air (15-inch, M5)","release":"2026","variant":"15-inch, M5","family":"MacBook Air","cycleReference":1000},
+      {"identifiers":["Mac17,3"],"label":"MacBook Air (13-inch, M5)","release":"2026","variant":"13-inch, M5","family":"MacBook Air","cycleReference":1000},
+      {"identifiers":["Mac16,13"],"label":"MacBook Air (15-inch, M4, 2025)","release":"2025","variant":"15-inch, M4","family":"MacBook Air","cycleReference":1000},
+      {"identifiers":["Mac16,12"],"label":"MacBook Air (13-inch, M4, 2025)","release":"2025","variant":"13-inch, M4","family":"MacBook Air","cycleReference":1000},
+      {"identifiers":["Mac15,13"],"label":"MacBook Air (15-inch, M3, 2024)","release":"2024","variant":"15-inch, M3","family":"MacBook Air","cycleReference":1000},
+      {"identifiers":["Mac15,12"],"label":"MacBook Air (13-inch, M3, 2024)","release":"2024","variant":"13-inch, M3","family":"MacBook Air","cycleReference":1000},
+      {"identifiers":["Mac14,15"],"label":"MacBook Air (15-inch, M2, 2023)","release":"2023","variant":"15-inch, M2","family":"MacBook Air","cycleReference":1000},
+      {"identifiers":["Mac14,2"],"label":"MacBook Air (M2, 2022)","release":"2022","variant":"M2","family":"MacBook Air","cycleReference":1000},
+      {"identifiers":["MacBookAir10,1"],"label":"MacBook Air (M1, 2020)","release":"2020","variant":"M1","family":"MacBook Air","cycleReference":1000}
      ]}
     """#
 }
@@ -175,4 +181,30 @@ public enum AppleChargeLimit {
             ? "macOS has its own charge limit on this Mac: Open Battery Settings, click the info button next to Charging and choose 80 to 100 %. macOS keeps it, also when PerfLimiter is closed. Lower than 80 % isn’t offered. The reminder below can tell you earlier, but it doesn’t stop charging."
             : "Apple’s own charge limit (80 to 100 %) needs macOS Tahoe 26.4 or later. On this macOS you can use the reminder below and unplug yourself, and leave Optimized Battery Charging on."
     }
+}
+
+/// Four things that are easy to mistake for one another. PerfLimiter can read the state of none of
+/// Apple's three: there is no public way to ask which limits this Mac offers or which is chosen.
+/// Source: https://support.apple.com/en-us/102338 (read 24 December 2026).
+public struct ChargingFeature: Equatable, Sendable {
+    public var name: String
+    public var by: String
+    public var detail: String
+    /// What the control can do for the person: "Remind me", "System limit", "Unavailable", or
+    /// for the one-time override, just whose it is.
+    public var label: String
+
+    public static func all(major: Int, minor: Int) -> [ChargingFeature] {
+        [
+            ChargingFeature(name: "Optimized Battery Charging", by: "Apple",
+                            detail: "macOS learns your routine and can wait past 80 % until you need more. Switch it in Battery Settings, under the info button next to Charging or Battery Health.", label: "System limit"),
+            ChargingFeature(name: "Charge Limit", by: "Apple", detail: AppleChargeLimit.text(major: major, minor: minor),
+                            label: AppleChargeLimit.offered(major: major, minor: minor) ? "System limit" : "Unavailable"),
+            ChargingFeature(name: "Charge to Full Now", by: "Apple",
+                            detail: "For one time you need 100 %: while macOS is holding the charge, choose it from the battery menu in the menu bar.", label: "Apple"),
+            ChargingFeature(name: "Charge reminder", by: "PerfLimiter",
+                            detail: "A notification at the level you pick. It does not stop or start charging.", label: "Remind me"),
+        ]
+    }
+    public static let unreadable = "PerfLimiter cannot read whether Apple's features are on, or which limits this Mac offers. Battery Settings shows that."
 }

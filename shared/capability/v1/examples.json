@@ -1,0 +1,13 @@
+{
+  "schema": "perflimiter.capability.v1",
+  "note": "Made-up computers that show the format. They are not a list of supported hardware.",
+  "records": [
+    {"about": "Everything was seen on the computer itself", "provenHere": true, "record": {"control": "gpu.cap", "device": "Example laptop", "os": "Example OS 1.0", "found": {"answer": "yes", "evidence": "physical"}, "readable": {"answer": "yes", "evidence": "physical"}, "mayChange": {"answer": "yes", "evidence": "unit"}, "effectMeasured": {"answer": "yes", "evidence": "physical"}, "restoreVerified": {"answer": "yes", "evidence": "physical"}}},
+    {"about": "Only a pretend device was written: that proves nothing about a real one", "provenHere": false, "record": {"control": "gpu.powerLimit", "device": "Example desktop", "os": "Example OS 1.0", "driver": "Example driver 500.1", "found": {"answer": "yes", "evidence": "physical"}, "readable": {"answer": "yes", "evidence": "physical"}, "mayChange": {"answer": "yes", "evidence": "unit"}, "effectMeasured": {"answer": "yes", "evidence": "simulated"}, "restoreVerified": {"answer": "yes", "evidence": "simulated"}}},
+    {"about": "Can be read, and this version leaves it alone", "provenHere": false, "record": {"control": "fan.speed", "device": "Example desktop", "os": "Example OS 1.0", "found": {"answer": "yes", "evidence": "physical"}, "readable": {"answer": "yes", "evidence": "physical"}, "mayChange": {"answer": "no", "evidence": "unit"}, "effectMeasured": {"answer": "unknown", "evidence": "untested"}, "restoreVerified": {"answer": "unknown", "evidence": "untested"}}},
+    {"about": "A virtual machine without the device", "provenHere": false, "record": {"control": "gpu.cap", "device": "Example virtual machine", "os": "Example OS 1.0", "found": {"answer": "no", "evidence": "vm"}, "readable": {"answer": "no", "evidence": "vm"}, "mayChange": {"answer": "no", "evidence": "vm"}, "effectMeasured": {"answer": "unknown", "evidence": "untested"}, "restoreVerified": {"answer": "unknown", "evidence": "untested"}}}
+  ],
+  "refused": [
+    {"why": "a yes that nobody tested", "record": {"control": "gpu.cap", "device": "Example laptop", "os": "Example OS 1.0", "found": {"answer": "yes", "evidence": "physical"}, "readable": {"answer": "yes", "evidence": "physical"}, "mayChange": {"answer": "yes", "evidence": "unit"}, "effectMeasured": {"answer": "yes", "evidence": "untested"}, "restoreVerified": {"answer": "unknown", "evidence": "untested"}}}
+  ]
+}

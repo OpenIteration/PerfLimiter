@@ -31,4 +31,20 @@ import CoreGraphics
         #expect(PanelFrame.room(under: panel, on: CGRect(x: 0, y: 0, width: 800, height: 200)) == 320)
         #expect(PanelFrame.room(under: CGRect(x: 0, y: 5000, width: 360, height: 900), on: CGRect(x: 0, y: 0, width: 1512, height: 944)) == 932)      // still at its old place
     }
+    /// A panel that grows and shrinks for an hour, by heights that are no whole points: the top edge does not wander.
+    @Test func theTopEdgeStaysThroughManyChanges() {
+        var f = panel
+        for i in 0..<5000 { if let n = PanelFrame.fitted(f, to: 400 + CGFloat((i * 37) % 613) / 1.7) { f = n } }
+        #expect(abs(f.maxY - panel.maxY) < 1e-6 && f.minX == panel.minX && f.width == panel.width)
+    }
+    /// Content as tall as the room never goes below the usable end of the screen, on any screen.
+    @Test func theRoomKeepsThePanelOnItsScreen() {
+        for v in [CGRect(x: 0, y: 80, width: 1728, height: 1000), CGRect(x: 0, y: 0, width: 1280, height: 632), CGRect(x: -400, y: -900, width: 1024, height: 743)] {
+            for down in [0, 6, 37.5] as [CGFloat] {
+                let f = CGRect(x: v.midX, y: v.maxY - down - 700, width: 360, height: 700)
+                let room = PanelFrame.room(under: f, on: v) ?? 0, tall = PanelFrame.fitted(f, to: room) ?? f
+                #expect(tall.minY >= v.minY && tall.maxY == f.maxY, "\(v) \(down)")
+            }
+        }
+    }
 }

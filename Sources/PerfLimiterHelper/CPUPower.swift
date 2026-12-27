@@ -9,6 +9,7 @@
 // samples, so one run lasts 10 minutes. It is stopped once nobody has asked for 15 s. If the
 // helper dies, the run ends at its next write to the closed pipe, at the latest after 10 minutes.
 import Foundation
+import PerfLimiterCore
 
 final class CPUPowerStream: @unchecked Sendable {
     static let shared = CPUPowerStream()
@@ -23,6 +24,8 @@ final class CPUPowerStream: @unchecked Sendable {
     func current() -> Double? {
         q.sync {
             lastRequest = Date()
+            // powermetrics costs CPU time of its own: not while the Mac is too hot.
+            guard OwnWork.allowed(ProcessInfo.processInfo.thermalState) else { proc?.terminate(); proc = nil; latest = nil; return nil }
             if proc == nil { startLocked() }
             guard let l = latest, Date().timeIntervalSince(l.at) < 3 else { return nil }
             return l.watts
@@ -34,6 +37,7 @@ final class CPUPowerStream: @unchecked Sendable {
     }
 
     private func startLocked() {
+        guard OwnWork.allowed(ProcessInfo.processInfo.thermalState) else { return }      // also the restart after a run ends
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/usr/bin/powermetrics")
         p.arguments = ["-i", "1000", "-n", "600", "--samplers", "cpu_power"]

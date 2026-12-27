@@ -1,0 +1,23 @@
+name: Site check
+on:
+  push:
+    branches: ['check/site-*']
+permissions:
+  contents: read
+jobs:
+  site:
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - run: cd web && npm install --no-audit --no-fund && npx playwright install webkit
+      - run: web/stage.sh && python3 -B web/check.py
+      - name: Browser tests with axe-core
+        run: |
+          node web/serve.mjs > serve.log 2>&1 &
+          sleep 3
+          node web/test.mjs
+      - if: always()
+        run: |
+          node web/serve.mjs > serve2.log 2>&1 &
+          sleep 2; node web/feel.test.mjs | tail -20

@@ -36,7 +36,7 @@ private let ram: UInt64 = 34_359_738_368           // 32 GiB
     @Test func theChromeExample() {
         var d = AppDraft(); d.cpuOn = true; d.cpuText = "1.5"; d.memoryOn = true; d.memoryText = "4,000"
         let c = try! d.check(logicalCPUs: 16, installed: ram).get(); #expect(c.budget!.cores(logicalCPUs: 16) == 1.5 && c.alert!.threshold == .bytes(4_000_000_000))
-        #expect(AppText.allUnits(1.5, 16) == "1.5 cores = 150% CPU = 9.4% of this Mac"); #expect(AppText.budgetName(1.5, .cores, 16) == "1.5 core budget" && AppText.budgetName(1.5, .percent, 16) == "Budget of 150% CPU")
+        #expect(AppText.allUnits(1.5, 16) == "1.5 cores = 150 % CPU = 9.4 % of this Mac"); #expect(AppText.budgetName(1.5, .cores, 16) == "1.5 core budget" && AppText.budgetName(1.5, .percent, 16) == "Budget of 150 % CPU")
         d.setCPUUnit(.share, logicalCPUs: 16); #expect(d.cpuText == "9.375"); d.setCPUUnit(.percent, logicalCPUs: 16); #expect(d.cpuText == "150"); d.setCPUUnit(.cores, logicalCPUs: 16); #expect(d.cpuText == "1.5")
     }
     @Test func tenPercentOfMemory() {
@@ -56,5 +56,23 @@ private let ram: UInt64 = 34_359_738_368           // 32 GiB
     @Test func membersInWords() {
         #expect(AppText.members([]) == "Main app only"); #expect(AppText.members(["Google Chrome Helper (Renderer)", "Google Chrome Helper (Renderer)", "Google Chrome Helper (GPU)", "Google Chrome Helper"]) == "Main app, 2 renderers, 1 GPU helper and 1 helper"); #expect(AppText.members(["x"]) == "Main app and 1 helper")
         #expect(AppText.time(59.2) == "60 s" && AppText.time(840) == "14 min" && AppText.time(5400) == "1 h 30 min")
+    }
+}
+
+@Suite struct ReadingStateWords {
+    private func item(cores: Double?, measured: Int, members: Int) -> AppListItem {
+        var i = AppListItem(id: ProcessIdentity(pid: 1, startSec: 1, startUsec: 0), name: "A", bundleID: "a", path: "/a")
+        i.cores = cores; i.measured = measured; i.members = members
+        return i
+    }
+    @Test func theFourStates() {
+        #expect(AppReadingState.of(item(cores: nil, measured: 0, members: 3), belowLimit: true) == .unavailable)
+        #expect(AppReadingState.of(item(cores: 1, measured: 2, members: 3), belowLimit: true) == .partial)
+        #expect(AppReadingState.of(item(cores: 1, measured: 3, members: 3), belowLimit: true) == .waitingForActivity)
+        #expect(AppReadingState.of(item(cores: 1, measured: 3, members: 3), belowLimit: false) == .measured)
+        #expect(AppReadingState.allCases.map(\.rawValue) == ["Measured", "Partial", "Unavailable", "Waiting for activity"])
+    }
+    @Test func partialSaysHowMany() {
+        #expect(AppReadingState.partial.detail(item(cores: 1, measured: 2, members: 3)).hasPrefix("2 of 3 processes measured"))
     }
 }

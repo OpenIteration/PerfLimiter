@@ -34,16 +34,23 @@ Run-to-run spread was under 1 W. A fixed job of 100,000 GFLOP takes 42 s with li
 prompt caching. **Prompt processing** uses a ~4,500-token prompt (time to first token). **Generation** produces
 1,500 tokens. Power is sampled every second during generation.
 
-| Setting | Generation | Prompt processing | 1,500 tokens in | GPU power | Chip power | Tokens per joule (chip) |
-|---|---:|---:|---:|---:|---:|---:|
-| Limits off | 138.7 tok/s | 1,576 tok/s | 10.8 s | 33.0 W | 86.0 W | 1.61 |
-| GPU 50 % (cap 35 W) | 136.7 tok/s | 1,391 tok/s | 11.0 s | 38.4 W | 81.7 W | 1.67 |
-| GPU 30 % (cap 21 W) | 132.9 tok/s (−4 %) | 1,132 tok/s (−28 %) | 11.3 s | 22.8 W | 66.2 W (−23 %) | 2.01 (+25 %) |
-| GPU 10 % (cap 7 W) | 82.4 tok/s (−41 %) | 556 tok/s (−65 %) | 18.2 s | 8.1 W | 32.1 W (−63 %) | 2.57 (+60 %) |
+Measured with PerfLimiter 1.1.0, like the rest of this page. Temperature and whole-Mac power are the means of the
+same two runs.
+
+| Setting | Generation | Prompt processing | 1,500 tokens in | GPU power | Chip power | Tokens per joule (chip) | SoC temperature | Whole Mac |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Limits off | 138.7 tok/s | 1,576 tok/s | 10.8 s | 33.0 W | 86.0 W | 1.61 | 55 °C | 94 W |
+| GPU 50 % (cap 35 W) | 136.7 tok/s | 1,391 tok/s | 11.0 s | 38.4 W | 81.7 W | 1.67 | 59 °C | 93 W |
+| GPU 30 % (cap 21 W) | 132.9 tok/s (−4 %) | 1,132 tok/s (−28 %) | 11.3 s | 22.8 W | 66.2 W (−23 %) | 2.01 (+25 %) | 61 °C | 74 W (−22 %) |
+| GPU 10 % (cap 7 W) | 82.4 tok/s (−41 %) | 556 tok/s (−65 %) | 18.2 s | 8.1 W | 32.1 W (−63 %) | 2.57 (+60 %) | 59 °C | 40 W (−58 %) |
+
+The runs followed one another without a cool-down, so the temperatures show what the chip was at, not what a setting
+alone would give.
 
 **Re-check (3 more runs, same day):** limits off 139.1 tok/s, 1,582 tok/s prompt, 87.8 W chip; GPU 30 % 133.2 tok/s,
 1,123 tok/s prompt, 65.8 W chip. Across all 5 runs at GPU 30 %, generation was 130.7–135.6 tok/s (mean −4.2 %) and
-chip power −23 to −25 %. Results will vary if something else is using the GPU at the same time.
+chip power −23 to −25 %. The three re-check runs read 60 °C and 97 W whole Mac with limits off, 63 °C and
+73 W at GPU 30 %. Results will vary if something else is using the GPU at the same time.
 
 Why the shape: generating tokens is limited mostly by memory bandwidth, so it barely slows until the GPU limit gets
 low. Prompt processing is compute-bound and slows sooner. This model draws only about 33 W of GPU power by itself,
@@ -51,9 +58,11 @@ so at 50 % (35 W) the cap barely applies. In that run the 1-second average went 
 firmware settled. Chip power also includes the CPU, memory and the rest of the SoC. This model streamed some weights
 from the SSD.
 
-## CPU limit: synthetic integer load
+These four settings are the example in **Settings → AI models → Compare runs…**: [compare-runs.md](compare-runs.md).
 
-`scripts/benchmark.sh cpu`: 16 threads of integer work (`plbench cpu 16`).
+## CPU limit: synthetic floating-point load
+
+`scripts/benchmark.sh cpu`: 16 threads of floating-point work (`plbench cpu 16`).
 
 | Setting | CPU busy | Throughput | CPU power | Whole Mac |
 |---|---:|---:|---:|---:|
@@ -66,6 +75,18 @@ The CPU limit is **approximate**. It is a CPU-time budget that pauses and resume
 At 50 % and below, macOS Low Power Mode is also switched on, which is why power drops much more than the busy
 share. At 30 % and below the throttled work is also confined to the 4 efficiency cores (4 of 16 cores, which is why it reads about 24 % busy).
 
+## Compile and video render: not measured yet
+
+`scripts/benchmark.sh compile` compiles the same 32 generated C files with `clang -O2`, as many at a time as there
+are cores, at CPU 100, 80, 50 and 30 %. `scripts/benchmark.sh video` draws 1080p frames with Core Image on the GPU
+and encodes them as H.264, at GPU 100, 80, 50 and 30 %. No figures are published for either: both have only been
+built, not run.
+
+Since this change every load runs in a session of its own. PerfLimiter does not pause a command that is waiting in
+a terminal, so without this a CPU row would show background priority only. The CPU table above was measured with
+1.1.0, before that rule existed. Each compiler process is short, so how much of a compile the pause budget catches
+is one of the things the run has to show.
+
 ## Limitations
 
 - One Mac, one macOS version. Other M-series chips will differ.
@@ -73,15 +94,16 @@ share. At 30 % and below the throttled work is also confined to the 4 efficiency
 - Lower power does **not** mean proportionally longer battery life. The display and other parts use power too.
 - Room temperature and run order were not controlled, so temperatures are indicative only.
 - Not measured here: macOS Low Power Mode on its own (it needs an administrator command outside PerfLimiter), games,
-  video export and compilation.
+  video export and compilation (workloads for the last two exist now; see above).
 
 ## Reproduce
 
 ```bash
 swift build -c release
-scripts/benchmark.sh all                 # GPU and CPU, about 10 minutes, limits switched off afterwards
+scripts/benchmark.sh all                 # GPU, CPU, compile and video; limits switched off afterwards
 scripts/llm-benchmark.py --url http://127.0.0.1:8000/v1 --model <model-id> --levels default,50,30,10
 ```
 
-Raw results are written to `build/bench/`. Please share yours with a
+Raw results are written to `build/bench/`. [compare-runs.md](compare-runs.md) shows how to open your own model runs in the
+app. Please share yours with a
 [Results from my Mac](https://github.com/OpenIteration/PerfLimiter/issues/new?template=mac_results.yml) issue.

@@ -59,6 +59,22 @@ They have their own rules, for the same promise:
 
 Saved app settings are ordinary preferences of the app and hold no authorization. See [per-app-resources.md](per-app-resources.md).
 
+## Extra brightness
+
+Extra brightness is the second exception. The app writes the display itself; the coordinator, the helper and the journal are not involved.
+
+- **What it writes.** A scaled colour table for the built-in display, drawn again about every two seconds while it is on, and
+  the normal brightness, which is first set to maximum.
+- **Why it is outside.** The boost only exists while the app's own two-point HDR window is open: macOS raises the backlight for that
+  window and drops the colour table when the app's process ends. There is nothing a root helper could keep or give back for it,
+  and it needs no administrator rights.
+- **What restores it.** Switching it off, quitting, sleep, a change of displays, heat, a battery at 20 % or less, or dimming by
+  PerfLimiter end it: the colour table is restored (`CGDisplayRestoreColorSyncSettings`) and the earlier brightness is put back.
+  The earlier brightness is written down before it is raised, so it also comes back at the next launch after a crash, or when the
+  screen wakes. It is put back only if the brightness still stands at the maximum PerfLimiter set; any other value was chosen
+  since, and stays.
+- **What this cannot promise.** After a crash the brightness stays at maximum until PerfLimiter is opened again.
+
 ## Limits of what this can promise
 
 - A hard power loss can leave an energy-mode change in place until the helper next starts.
@@ -78,6 +94,7 @@ scripts/test.sh
 ```
 
 ```bash
+swift build -c release --product plctl
 .build/release/plctl selftest
 ```
 
@@ -114,3 +131,26 @@ CSV or delete it from the History page.
 **Picture-rendering runs are read-only.** When the app is started only to render its pages to
 PNG (`PERFLIMITER_SNAPSHOT_DIR`), every call that would change the helper, the display or the
 history file is ignored.
+
+## Fast user switching
+
+The Mac-wide limits, a fixed fan speed and a custom GPU memory size belong to whoever was at the screen when they were
+switched on. When a different person takes the screen the helper hands everything back and says why; switching back
+does not turn anything on again. A login window alone does not change these. App budgets are stricter: they also end at the login window.
+The helper also refuses to switch anything on for an app whose user is not at the screen (`plctl` is not held to this),
+and that app's automatic profiles go off if limits were on when the other person arrived.
+The rule (`ConsoleOwner`) is tested with made-up users; the test with two accounts on a real Mac has not been done, and
+this needs a helper built from this source.
+
+## One group for the Mac-wide writes
+
+GPU power, the energy mode and the GPU memory size are written in that order as one group. If a write does not take,
+nothing later is written and what this request had newly written or changed is given back, newest first; what was
+already held unchanged stays. Fans are confirmed last and have their own hand-back.
+
+## One control's switch and Reset
+
+Under "What PerfLimiter has changed" the GPU limit, the energy mode (both power sources together) and the GPU memory
+size have a switch and Reset. Off gives the original value back and keeps PerfLimiter away from that control, also
+for later requests, until it is switched on again or everything is turned off. Reset gives the original back once.
+It needs a helper built from this source (`controlAction`); with an older helper the rows have no switch.

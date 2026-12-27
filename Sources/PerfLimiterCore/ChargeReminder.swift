@@ -45,7 +45,7 @@ public enum ChargeReminder {
             state.armed = true; state.snoozeUntil = nil; state.showing = false
             return nil
         }
-        if !onAC { state.snoozeUntil = nil }               // unplugged: nothing left to remind about
+        if !onAC { state.snoozeUntil = nil; state.showing = false }   // unplugged: nothing left to remind about
         if let until = state.snoozeUntil, time >= until {
             state.snoozeUntil = nil
             if onAC, p >= config.target { state.showing = true; return text(p, config) }

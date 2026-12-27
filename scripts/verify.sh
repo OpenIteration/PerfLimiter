@@ -6,12 +6,9 @@ cd "$(dirname "$0")/.."
 CTL=${CTL:-/usr/local/bin/plctl}
 BENCH=${BENCH:-build/plbench}
 OUT=${OUT:-build/verify}
+. scripts/bench-rate.sh
 mkdir -p "$OUT"
 
-avg() { # file → averages of CPU%, cores, CPU W, GPU%, GPU W, cap, chip W, Mac W
-  awk 'NR>1 && $1 ~ /s$/ { n++; c+=$2; k+=$3; cw+=$4; g+=$5; gw+=$6; cap=$7; sw+=$12; mw+=$13 }
-       END { if (n) printf "cpu=%5.1f%% (%4.1f cores) cpuW=%5.1f  gpu=%5.1f%% gpuW=%5.1f cap=%-5s chipW=%5.1f macW=%5.1f", c/n, k/n, cw/n, g/n, gw/n, cap, sw/n, mw/n }' "$1"
-}
 bavg() { # bench log ("t=  3s  cpu= 5409.3 Mops/s  gpu=    0.0 GFLOP/s") → average of the last 6 lines
   tail -6 "$1" | sed -E 's/.*cpu= *([0-9.]+).*gpu= *([0-9.]+).*/\1 \2/' |
     awk '{ c+=$1; g+=$2; n++ } END { printf "bench: cpu %5.0f Mops/s  gpu %5.0f GFLOP/s", c/n, g/n }'
@@ -19,13 +16,14 @@ bavg() { # bench log ("t=  3s  cpu= 5409.3 Mops/s  gpu=    0.0 GFLOP/s") → ave
 run() { # name, plctl-args, bench-mode
   local name=$1 mode=$3
   $CTL $2 >/dev/null
-  $BENCH $mode 14 > "$OUT/$name.bench" &
+  # Its own session: a command a terminal waits for is never paused, so the CPU budget would not show.
+  $BENCH --own-session $mode 14 > "$OUT/$name.bench" &
   local b=$!
   sleep 6
   $CTL watch 6 --helper > "$OUT/$name.watch"
   $CTL pm > "$OUT/$name.pm"
   wait $b
-  printf "%-14s %s  %s  pm: %s\n" "$name" "$(avg "$OUT/$name.watch")" "$(bavg "$OUT/$name.bench")" \
+  printf "%-14s %s  %s  pm: %s\n" "$name" "$(watch_line "$OUT/$name.watch")" "$(bavg "$OUT/$name.bench")" \
     "$(grep -E '^(CPU|GPU) Power' "$OUT/$name.pm" | tr '\n' ' ')"
 }
 

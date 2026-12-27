@@ -6,42 +6,79 @@
 | --- | --- |
 | `site/index.html`, `assets/home.css`, `assets/js/` | Home page. `demo.js` is the measured example, `support.js` the tip box, `lib.js` shared helpers |
 | `site/assets/tour.css`, `assets/js/{mode,tour,timeline}.js` | The tour. `mode.js` chooses 3D or the simple view before the first paint, `timeline.js` holds cameras, steps and the movement of every part as plain numbers, `tour.js` connects them to the page: chapters, the comparison, history and focus |
+| `site/assets/keep.css`, `assets/js/keep.js` | “Keep the speed you need”: which measured setting used the least chip power and kept the speed asked for. The rows are printed in `index.html` and read from there. Same rule and cases as the app (`shared/comparison/v1/`) |
 | `site/assets/apps.css`, `assets/js/apps.js` | The “Manage one app” example. Fixed sample numbers, no reading of the visitor’s Mac. Its units, limits and words follow `AppResources.swift` in the app |
 | `web/scene/` | Source of the 3D instrument: `build.py` (Blender), `pack.mjs`, `src/world.js` (three.js), `shots.mjs` (still pictures), `cards.mjs` with `cards.py` (the pictures on the five chapter plates) |
 | `site/guide.html`, `assets/guide.css`, `assets/js/guide.js` | User guide |
+| `site/data/release.json` | The release the pages are allowed to describe, written by `release.py --record`. The pages carry its version and file links, for a visitor without JavaScript or without an answer from GitHub |
 | `site/data/benchmarks.json` | The measured results. The tables in both pages must match it; `check.py` compares them |
 | `Resources/donate/wallets.json`, `qr/` | The only source of addresses. The site never contains one itself |
 | `web/film/` | Source of the 24-second film, its poster and the social image, and of the Overclock film (`overclock/`) |
 | `site/assets/overclock-mac-*` | The Overclock film, wide (16:9) and tall (9:16), each with poster and captions. `site/assets/js/reel.js` picks the version and loads it on the visitor's click |
 | `site/assets/overclock.mp4` | The first Overclock film, 20 seconds with music. Its source isn't in this repository |
-| `site/assets/img/panel-*.webp` | Parts of the owner's own panel (version 2.4.2, one M4 Max). `panel-overclock` is the main picture and the sheet of glass in the 3D scene: `SHEET` in `timeline.js` |
+| `site/assets/img/` | Pictures of the app, all drawn off screen by `web/film/pictures.sh` with a made-up Mac and made-up apps, so the pages call them example data. `panel-hero` is the main picture and the sheet of glass in the 3D scene (`SHEET` in `timeline.js`, which has its size). `monitor` is the page Now, which was called Monitor up to 2.5.0 |
 
 ## Preview and check
 
 ```sh
 web/stage.sh                 # same steps as the Pages workflow, into build/site/PerfLimiter
-python3 web/check.py         # links, old anchors, results, QR fingerprints, no typed address
+python3 web/check.py         # links, old anchors, results, QR fingerprints, no typed address, claims against the release record
 node web/serve.mjs           # http://127.0.0.1:8942/PerfLimiter/
 ```
 
 Before the site or a new version goes online:
 
 ```sh
-python3 web/release.py       # is the offered DMG the tested one? Compares tag, commit, tests, names and checksums
-python3 web/release.test.py  # what that check must refuse, without a network
+python3 web/release.py           # is the offered DMG the tested one? Tag, commit, Build run, names, checksums, and the record
+python3 web/release.py --record  # after a release: rewrite site/data/release.json and the links in both pages (downloads the files), then commit them
+python3 web/release.test.py      # what that check must refuse, without a network
 ```
+
+`site/data/release.json` says which release the pages may make claims about. The Pages workflow runs `check.py` (versions,
+file links, macOS requirement, signing) and `release.py --gate` (tag, commit, Build run, file checksums) before it deploys.
+If either fails, nothing is published and the last site stays online. A new release therefore needs a new record before the
+next site change can go out; the download buttons still follow the newest release by themselves.
+
+A successful Build run counts if it built exactly the tagged files: the tagged commit, or a commit with the same git tree,
+such as the release branch before it was merged. `--no-download` takes GitHub's own checksum of each file and says so in the record.
 
 Browser tests need the tools once: `cd web && npm install && npx playwright install webkit`, plus Google Chrome.
 
 ```sh
 node web/timeline.test.mjs   # cameras, steps and reversals, without a browser
-node web/test.mjs            # Chrome and WebKit; ONLY=support or ONLY=apps runs one group, ONLY=tour the 3D tour
+node web/keep.test.mjs       # the choice in “Keep the speed you need”: shared cases, words and printed figures, without a browser
+node web/test.mjs            # Chrome and WebKit; ONLY=support or ONLY=apps runs one group, ONLY=keep the choice by speed, ONLY=tour the 3D tour
 ```
 
-The `tour` group needs a computer with hardware graphics. Without it, the group says it was skipped.
+`ONLY=targets`, `first` and `wording` check the 44 px targets, the first screen with its view switch, and the cancel and offline wording. The `tour` group needs a computer with hardware graphics. Without it, the group says it was skipped.
 
 The tests answer every GitHub and CoinGecko request with a fixture and never send money.
 For Lighthouse, start the preview and run `web/node_modules/.bin/lighthouse http://127.0.0.1:8942/PerfLimiter/`. GitHub allows 60 anonymous API requests an hour per address. After that it answers 403, the page keeps its plain download links, and Lighthouse reports a console error.
+
+## Movement
+
+`site/assets/js/feel.js` is the one place that moves buttons and cards; its styles are in `home.css`, and `web/feel.json` holds the springs and
+limits it shares with the app (`Sources/PerfLimiter/Feel.swift`). Rules: the action runs first and nothing waits for it; words and click areas stand
+still; only transform, translate, rotate, scale and opacity move; one loop, which ends when everything rests. `lib.js` asks for it (through `look.js`) after the
+page has loaded, and never with Reduce Motion, the simple view or data saving: those pages show the same plates and stand still.
+
+- `press` answers every `.btn` by itself. The icon of `.btn-primary` and `.btn-warm` leans up to 3 px to the pointer.
+- `space(card)`: a card that is only read may lean up to 2°. A large one leans less: it grows by at most 1.5 px at each edge (`growPx`) and its turn moves a corner by at most about 2.5 px (`turnPx`), so no edge goes further than about 4 px. Not for forms, warnings, donation addresses or QR pictures. A plate is put into the
+  card while it has the pointer, or while a control inside it has visible keyboard focus (light in the middle, once the page has stopped scrolling), and taken out again.
+  It paints the card's ground and shadow, which the card itself gives up meanwhile. Over a button inside the card the plate stays and only the button's icon leans. If one more child would change the card's height it stays flat.
+- `run(node, spring, property, (v) => value)` plays one property along a spring, for anything else.
+- With more contrast or forced colours there is no light, rim or shadow: every plate has a plain border instead. The slider and the bars of the example use system colours.
+- `level()` is 0 still, 1 light (typing, scrolling, selected text, more contrast, slow pictures) or 2 full. `still()` ends everything.
+  `force(n)` and `pictures()` are for tests.
+- `space(host, 'room')`: the `.layer` parts of the host shift up to 3, 6 and 9 px against the pointer. The last picture of the home page uses it.
+- `site/assets/js/look.js` says what the pages do with the kit: which cards lean, the plate that glides between choices, the signs that pop, and the
+  drop above the slider of the measured example. The drop shows the chosen, measured setting while a hand holds the slider; it is hidden from
+  VoiceOver, because the figure beside it says the same. Without `look.js` the pages look the same and stand still.
+- `assets/img/chip-fan.webp` is original work, drawn by `art/chip_fan.py` and reduced to 416 px; `art/README.md` says how.
+
+`node web/feel.test.mjs` checks the figures, the contrast, the weight and the page in Chrome and WebKit; `SHOTS=folder` keeps pictures.
+The 4 kB of the design guide are for the kit alone, `feel.js` with the styles of its plate. `look.js`, what the pages do with it, has its own 1.6 kB, and both
+together may weigh 5.6 kB. They load after the page, and not at all in the simple view, so the first view doesn't carry them.
 
 ## The instrument
 
@@ -77,6 +114,7 @@ node web/film/render.mjs --reuse     # the same, keeping Blender frames that exi
 node web/film/render.mjs --animatic  # quick half-size version in build/film35
 node web/film/render.mjs --stills    # 15 checking frames in build/film35/stills
 node web/film/render.mjs --social    # social.png; draws the website's 3D model
+node web/film/banner.mjs             # docs/images/banner.png, the README banner (panel from docs/images/popover.png)
 ```
 
 ### The Overclock film
@@ -98,18 +136,19 @@ It is an illustrated walkthrough, not a recording. The menu pictures are drawn b
 
 ### New app pictures
 
-`snapshot-states.patch` adds the menu states to the app's own snapshot mode. Use it in a scratch copy, never in a release:
-
 ```sh
-git worktree add --detach ../PerfLimiter-shots && cd ../PerfLimiter-shots
-git apply web/film/snapshot-states.patch
-swift build -c release
-PERFLIMITER_SNAPSHOT_DIR=/tmp/shots .build/release/PerfLimiter
-cd - && node web/film/crop.mjs /tmp/shots       # pictures on the page
-web/film/the-35w-test/crop.sh /tmp/shots        # pictures in the film
+web/film/pictures.sh                 # draws the app's views and cuts them: site/assets/img, docs/images/popover.png and app-budget.png
+web/stage.sh && node web/scene/shots.mjs top
+node web/film/render.mjs --social
+node web/film/banner.mjs
 ```
 
-The first lines of `crop.sh` name three small changes for the film's larger pictures. Snapshot mode only draws. It can't send anything to the helper, so no limit is applied. Two things in these pictures are set for drawing: the "on" state, and the amber tint of its switch, which the snapshot leaves out.
+The views come from `Tests/PerfLimiterViewTests/SitePictures.swift`. It opens no window on the screen and can't send anything to the helper, so no
+limit is applied. `pictures.sh` holds the cut-outs in pixels: after a change of the app, look at every picture. A new height also belongs in the
+`width` and `height` of the pages, and that of `panel-hero` in `SHEET`.
+
+The two films still show the menu of the version they were made with, and the pages say so. Their pictures came from the app's older snapshot mode:
+`snapshot-states.patch` and `the-35w-test/crop.sh`, which are kept with the film's source and fit only that version.
 
 ## Card or PayPal tips
 
@@ -127,9 +166,12 @@ To pause a wallet, set `"disabled": true` in `wallets.json`. A changed QR pictur
 
 ## Publish and undo
 
-Merging to `main` runs `.github/workflows/pages.yml`, which stages the site, checks the QR fingerprints and deploys. Download buttons follow the newest stable GitHub release by themselves. Only these names are accepted: `PerfLimiter-<version>.dmg`, `.zip` and their `.sha256` files.
+Merging to `main` runs `.github/workflows/pages.yml`, which stages the site, checks the QR fingerprints, the pages and the release record, and deploys. Download buttons follow the newest stable GitHub release by themselves. Only these names are accepted: `PerfLimiter-<version>.dmg`, `.zip` and their `.sha256` files.
 
 To undo, revert the merge commit and push it to `main`. The previous site returns with the next Pages run; app releases aren't affected.
+
+If the reverted change held the record of the newest release, the revert brings back an older record. The gate then stops the deployment and the faulty
+site stays online. So run `python3 web/release.py --record` after such a revert, and commit the record and both pages with it.
 
 After publishing, open the home page, one download, `#donate`, `guide.html` and a missing address.
 

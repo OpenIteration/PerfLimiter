@@ -1,0 +1,51 @@
+{
+  "schema": 1,
+  "product": "PerfLimiter for Mac",
+  "version": "2.5.0",
+  "tag": "v2.5.0",
+  "commit": "752e1e2e97bc3f5e6487088206c7e4f6d225c610",
+  "published_at": "2026-12-23T06:30:57Z",
+  "build_run": {
+    "id": 51264886596,
+    "url": "https://github.com/OpenIteration/PerfLimiter/actions/runs/51264886596",
+    "workflow": ".github/workflows/build.yml",
+    "conclusion": "success",
+    "commit": "623e229a811cf404f35619927b18f1d5ba9a9af7",
+    "covers": "a commit with the same files"
+  },
+  "files": [
+    {
+      "name": "PerfLimiter-2.5.0.dmg",
+      "size": 9937419,
+      "sha256": "8c78a4ff09e153297b174bddd6caaac1725d0bbb9dd906b703e3f88516efde72",
+      "url": "https://github.com/OpenIteration/PerfLimiter/releases/download/v2.5.0/PerfLimiter-2.5.0.dmg"
+    },
+    {
+      "name": "PerfLimiter-2.5.0.dmg.sha256",
+      "size": 88,
+      "sha256": "a3965cceacd189e13058c5ced7dc4af7535b08d2b1f33e3d2e6df6bafe623be9",
+      "url": "https://github.com/OpenIteration/PerfLimiter/releases/download/v2.5.0/PerfLimiter-2.5.0.dmg.sha256"
+    },
+    {
+      "name": "PerfLimiter-2.5.0.zip",
+      "size": 8762291,
+      "sha256": "a6006bd89f97aa77b9d6a957001441e0f9bcb94053e251686554b76b2e7addae",
+      "url": "https://github.com/OpenIteration/PerfLimiter/releases/download/v2.5.0/PerfLimiter-2.5.0.zip"
+    },
+    {
+      "name": "PerfLimiter-2.5.0.zip.sha256",
+      "size": 88,
+      "sha256": "d7db6b3ae5a22db9c22cf43cd43693f4b8114eec79e3d6935271394220908f78",
+      "url": "https://github.com/OpenIteration/PerfLimiter/releases/download/v2.5.0/PerfLimiter-2.5.0.zip.sha256"
+    }
+  ],
+  "digests_from": "GitHub's record of each file (not downloaded)",
+  "requires": {
+    "macos": "14.0",
+    "chip": "Apple Silicon"
+  },
+  "signing": {
+    "signature": "ad-hoc",
+    "notarized": false
+  }
+}

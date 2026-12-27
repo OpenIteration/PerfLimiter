@@ -23,6 +23,13 @@ struct BoostTests {
         #expect(BoostRule.stopReason(thermal: .critical, onAC: true, batteryPercent: nil) != nil)
     }
 
+    @Test("Extra brightness starts only with the normal brightness at maximum")
+    func needsMaximum() {
+        #expect(BoostRule.startRefusal(atMaximum: true) == nil)
+        #expect(BoostRule.startRefusal(atMaximum: false) == "the normal brightness could not be set to maximum")
+        #expect(BoostRule.isMaximum(100) && BoostRule.isMaximum(99) && !BoostRule.isMaximum(98.9))
+    }
+
     @Test("The earlier brightness comes back only if nobody changed it since")
     func brightnessBack() {
         #expect(BoostRule.restoresBrightness(original: 60, now: 100))
@@ -82,5 +89,21 @@ struct BoostTests {
         #expect(BoostRule.dimmingReason(limitsOn: false, ceilingOn: true, optimizeOn: false, optimizeDims: false) == nil)
         #expect(BoostRule.headroomText(display: "X", potential: 1, now: 1).contains("no extra")); #expect(BoostRule.headroomText(display: "X", potential: .nan, now: 1).contains("no extra"))
         #expect(BoostRule.headroomText(display: "X", potential: 16, now: 2).contains("up to 16.0 times"))
+    }
+}
+
+@Suite struct ChargingFeatureTexts {
+    @Test func fourThingsAreNamedApartAndOnlyOneIsPerfLimiters() {
+        let list = ChargingFeature.all(major: 27, minor: 0)
+        #expect(list.map(\.name) == ["Optimized Battery Charging", "Charge Limit", "Charge to Full Now", "Charge reminder"])
+        #expect(list.filter { $0.by == "PerfLimiter" }.map(\.name) == ["Charge reminder"])
+        #expect(list.last!.detail.contains("does not stop or start charging"))
+        #expect(ChargingFeature.unreadable.contains("cannot read"))
+        #expect(list.map(\.label) == ["System limit", "System limit", "Apple", "Remind me"])
+        #expect(ChargingFeature.all(major: 26, minor: 3)[1].label == "Unavailable")
+    }
+    @Test func theLimitIsNotOfferedOnAnOlderMacOS() {
+        #expect(ChargingFeature.all(major: 26, minor: 3)[1].detail.contains("needs macOS Tahoe 26.4"))
+        #expect(!ChargingFeature.all(major: 26, minor: 4)[1].detail.contains("needs macOS"))
     }
 }

@@ -6,6 +6,23 @@
 import SwiftUI
 import AppKit
 
+enum WindowShownRule {
+    /// Becoming key means the person is looking at it, even if the occlusion state lags a moment.
+    static func shown(closing: Bool, becameKey: Bool, isVisible: Bool, occlusionVisible: Bool) -> Bool {
+        !closing && isVisible && (becameKey || occlusionVisible)
+    }
+}
+
+/// Passes a value on only when it differs from the one before.
+struct OnlyChanges {
+    private var last: Bool?
+    mutating func take(_ v: Bool) -> Bool? {
+        guard v != last else { return nil }
+        last = v
+        return v
+    }
+}
+
 struct WindowVisibilityReader: NSViewRepresentable {
     let onChange: (Bool) -> Void
 
@@ -15,7 +32,7 @@ struct WindowVisibilityReader: NSViewRepresentable {
     final class Tracker: NSView {
         var onChange: ((Bool) -> Void)?
         private var tokens: [NSObjectProtocol] = []
-        private var last: Bool?
+        private var changes = OnlyChanges()
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
@@ -33,15 +50,14 @@ struct WindowVisibilityReader: NSViewRepresentable {
         }
 
         private func evaluate(_ name: Notification.Name?) {
-            guard let w = window, name != NSWindow.willCloseNotification else { report(false); return }
-            // Becoming key means the user is looking at it, even if the occlusion state lags a moment.
+            guard let w = window else { report(false); return }
             let key = name == NSWindow.didBecomeKeyNotification || name == NSWindow.didBecomeMainNotification
-            report(w.isVisible && (key || w.occlusionState.contains(.visible)))
+            report(WindowShownRule.shown(closing: name == NSWindow.willCloseNotification, becameKey: key, isVisible: w.isVisible,
+                                         occlusionVisible: w.occlusionState.contains(.visible)))
         }
 
         private func report(_ v: Bool) {
-            guard v != last else { return }
-            last = v
+            guard changes.take(v) != nil else { return }
             let f = onChange
             DispatchQueue.main.async { f?(v) }
         }
