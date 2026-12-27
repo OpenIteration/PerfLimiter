@@ -32,6 +32,9 @@ private final class StopHelper: HelperClient {
         core = make(); core.start(adopt: true); budgets = 0
         token = core.beginSession(automatic: true); resumed = token?.generation
         stored.session = token?.generation
+        // Fans and GPU memory never start by themselves: the new helper gives them back.
+        stored.clearHeldRequests()
+        for a in [memory] + fans { core.releaseField(a.descriptor.key) }
     }
     private var resumed: UInt64?
     func expire() {
@@ -225,9 +228,14 @@ extension WholeApp {
             if everything { #expect(m.restoreNote == RestoreResult.restored.line) }
         }
         /// Pressed while the helper is being replaced: the new one takes the limits up under a new number.
-        @Test(arguments: [false, true]) func offDuringAnUpdateOfTheHelperIsNotForgotten(everything: Bool) async {
+        /// A GPU memory size or a fan speed held beside the limits has gone back with the old helper.
+        @Test(arguments: [false, true], ["nothing", "memory", "fans"]) func offDuringAnUpdateOfTheHelperIsNotForgotten(everything: Bool, beside: String) async {
             let (h, m) = await app()
+            if beside == "memory" { m.setGPUMemory(40_960) }
+            if beside == "fans" { m.setFanRPM(3000) }
+            await wait(0.6)
             await limitsOn(m)
+            #expect(m.heldAlone == (beside != "nothing"))
             h.silent = true
             if everything { m.restoreEverything() } else { m.setEnabled(false) }
             await wait(0.1)
@@ -235,6 +243,7 @@ extension WholeApp {
             #expect(h.held.contains("gpu.cap") && h.stored.enabled)
             await settle(m); await settle(m)
             #expect(!m.config.enabled && h.held.isEmpty && !h.stored.enabled, "\(h.log)")
+            #expect(!m.heldAlone && !m.applying && m.config.session == nil)
         }
         /// Limits somebody has switched on since are a newer choice.
         @Test func anOlderOffDoesNotEndLimitsSwitchedOnElsewhere() async {
@@ -262,6 +271,31 @@ extension WholeApp {
             #expect(!m.calibrating)
             await settle(m)
             #expect(which != 0 || m.config.enabled)
+            m.restoreEverything(); await wait()
+        }
+        /// The other controls send the whole request too, so the same holds for them.
+        @Test(arguments: ["fans", "memory", "sustained on", "sustained off", "optimize"]) func anyOtherControlEndsACalibrationToo(which: String) async {
+            let (h, m) = await app()
+            if which == "sustained off" { m.startOverclock(fullFans: false, moreGPUMemory: false) } else { await limitsOn(m) }
+            await settle(m)
+            m.calibrating = true; h.apply(m.config.calibrationProbe()) { _ in }
+            m.setFanRPM(nil); m.setGPUMemory(nil); #expect(m.calibrating, "only reported again")
+            switch which {
+            case "fans": m.setFanRPM(3000)
+            case "memory": m.setGPUMemory(40_960)
+            case "sustained on": m.startOverclock(fullFans: false, moreGPUMemory: false)
+            case "sustained off": m.stopOverclock()
+            default: m.optimizeSettings.allowed = [.gpuCap]; m.startOptimize()
+            }
+            #expect(!m.calibrating)
+            await settle(m); await settle(m)
+            switch which {
+            case "fans": #expect(h.held.isSuperset(of: ["fans", "gpu.cap"]) && m.config.gpuLevel == 50)
+            case "memory": #expect(h.held.isSuperset(of: ["gpu.memory", "gpu.cap"]) && m.config.gpuLevel == 50)
+            case "sustained on": #expect(m.overclockOn && h.held == ["sustained"])
+            case "sustained off": #expect(!m.overclockOn && h.held.isEmpty)
+            default: #expect(m.optimizeOn)
+            }
             m.restoreEverything(); await wait()
         }
         /// Then nothing may be removed, so it must not be told as silence alone.

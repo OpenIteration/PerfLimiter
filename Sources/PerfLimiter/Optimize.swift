@@ -185,6 +185,7 @@ extension AppModel {
         var used = optimizeAllowed
         if used.contains(.gpuCap), !mayUse(.gpuPower) { used.remove(.gpuCap) }
         guard !used.isEmpty else { return }
+        calibrationGivesWay()
         trials.abandon()                  // first, so that the sliders remembered below are the person's own
         goals.limitsTaken()
         optimizeSettings.activation = .on; saveOptimizeSettings()

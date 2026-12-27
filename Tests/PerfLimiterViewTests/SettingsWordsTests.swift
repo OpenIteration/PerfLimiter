@@ -40,7 +40,13 @@ extension WholeApp { @MainActor @Suite(.serialized) struct SettingsFacts {
         #expect(m.mayPreviewCeiling(onAC: true) && !m.mayPreviewCeiling(onAC: false))
         m.battery.onAC = true
         #expect(!m.mayPreviewCeiling(onAC: true) && m.mayPreviewCeiling(onAC: false))
+        #expect(m.ceilingPreviewHelp(onAC: true).contains("in use now") && m.ceilingPreviewHelp(onAC: false).hasPrefix("Shows"))
+        // Then no ceiling is in use, and moving the slider shows nothing.
+        m.optimizeOn = true
+        #expect(!m.mayPreviewCeiling(onAC: false) && [true, false].allSatisfy { m.ceilingPreviewHelp(onAC: $0).hasPrefix("Works while") })
+        m.optimizeOn = false
         m.config.enabled = false; #expect(!m.mayPreviewCeiling(onAC: false))
+        #expect([true, false].allSatisfy { m.ceilingPreviewHelp(onAC: $0).hasPrefix("Works while") })
     }
     @Test func anAnswerInSettingsEndsTheFirstQuestion() {
         let m = model()

@@ -99,6 +99,9 @@ extension AppModel {
             return true
         }
         logEvent(.mode, "The helper answers again, and is told once more to give back what was switched off.")
+        // A helper that started again has a new number and has let go of the fans and the GPU memory by itself.
+        // A request with the old number would be refused, so there everything goes back.
+        if s.config.session != config.session { config.session = nil }
         if heldAlone, config.session != nil, !owed.everything { applyNow(stopping: true); return true }
         if config.session == nil { config.clearHeldRequests() }         // they go back with the rest
         applying = true
