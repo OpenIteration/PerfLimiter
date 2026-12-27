@@ -13,6 +13,6 @@ jobs:
       - uses: actions/checkout@v7
       - run: |
           swift --version
-          bad=0; list() { grep -E "error:|Build|Compiling" | sed -E 's/\x1b\[[0-9;]*m//g' | grep -E "error:|Build" | grep -v '`- error' | sort -u; }
-          for t in PerfLimiterCore PerfLimiter PerfLimiterHelper plctl plbench; do echo "== $t"; swift build --target $t -Xswiftc -whole-module-optimization 2>&1 | list; done
-          echo "== tests"; swift build --build-tests -Xswiftc -whole-module-optimization 2>&1 | list
+          list() { grep -E "error:|Build|Compiling" | sed -E 's/\x1b\[[0-9;]*m//g' | grep -E "error:|Build" | grep -v '`- error' | sort -u; }
+          for t in PerfLimiterCore PerfLimiter PerfLimiterHelper plctl plbench; do echo "== $t"; swift build --target $t --disable-index-store -Xswiftc -continue-building-after-errors 2>&1 | list; done
+          echo "== tests"; swift build --build-tests --disable-index-store -Xswiftc -continue-building-after-errors 2>&1 | list
