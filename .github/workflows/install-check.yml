@@ -64,7 +64,9 @@ jobs:
           fi
           app 2.6.0
           echo "=== a limit on this disposable Mac: one busy test process for each core"
-          n=$(sysctl -n hw.ncpu); y=(); for ((i=0;i<n;i++)); do yes > /dev/null & y+=($!); done; sleep 2
+          # our own program: the helper leaves everything in macOS's folders (such as /usr/bin/yes) alone on purpose
+          printf 'int main(void){volatile unsigned long x=0;for(;;)x++;}' > "$HOME/pl-busy.c"; clang -O1 -o "$HOME/pl-busy" "$HOME/pl-busy.c"
+          n=$(sysctl -n hw.ncpu); y=(); for ((i=0;i<n;i++)); do "$HOME/pl-busy" & y+=($!); done; sleep 2
           used() { ps -o time= -p "$(IFS=,; echo "${y[*]}")" | awk -F: '{s+=$1*60+$2} END {printf "%.2f", s}'; }
           over() { local a=$(used); sleep 10; local b=$(used); echo "$a $b" | awk -v n=$n '{printf "%.1f", ($2-$1)*10/n}'; }   # % of the whole CPU over 10 s
           free=$(over); plctl set --cpu 40 --minutes 3; sleep 15; held=$(over); plctl status | sed -n 1,12p; plctl off --preview; plctl off; sleep 4; after=$(over)
