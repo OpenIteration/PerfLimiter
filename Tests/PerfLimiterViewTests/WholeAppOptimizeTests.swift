@@ -26,7 +26,7 @@ extension WholeApp {
     @MainActor @Suite(.serialized) struct OptimizeAndSustained {
         private func app() async -> (AgreeingHelper, AppModel) {
             SliderMemory().defaults.removeObject(forKey: SliderMemory.key)
-            let h = AgreeingHelper(), m = AppModel(helper: h)
+            let h = AgreeingHelper(), m = AppModel(helper: h).onPretendMac()
             m.stopMonitoring()
             m.helperInstalled = true; m.helperReachable = true
             m.config = LimitConfig()

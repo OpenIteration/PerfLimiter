@@ -117,7 +117,7 @@ extension WholeApp {
         enum Mode: CaseIterable { case off, limits, sustained }
         private func app() async -> (StopHelper, AppModel) {
             SliderMemory().defaults.removeObject(forKey: SliderMemory.key)
-            let h = StopHelper(), m = AppModel(helper: h)
+            let h = StopHelper(), m = AppModel(helper: h).onPretendMac()
             m.stopMonitoring()
             m.helperInstalled = true; m.helperReachable = true
             m.config = LimitConfig()

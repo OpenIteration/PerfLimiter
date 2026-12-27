@@ -94,7 +94,7 @@ private final class PretendHelper: HelperClient {
     let model: AppModel
     init(allowed: [ExperimentalControl] = []) {
         SliderMemory().defaults.removeObject(forKey: SliderMemory.key)
-        model = AppModel(helper: helper)
+        model = AppModel(helper: helper).onPretendMac()
         model.stopMonitoring()                     // nothing by itself: each test moves the time
         model.helperInstalled = true; model.helperReachable = true
         model.config = LimitConfig()
@@ -324,7 +324,7 @@ private final class PretendHelper: HelperClient {
     @Test func theGPULimitTickedForOptimizeBeforeTheQuestionExistedStillWorks() async {
         await with(["optimizeAllowed": ["gpuCap"]]) {
             SliderMemory().defaults.removeObject(forKey: SliderMemory.key)
-            let h = PretendHelper(), m = AppModel(helper: h)
+            let h = PretendHelper(), m = AppModel(helper: h).onPretendMac()
             m.stopMonitoring(); m.helperInstalled = true; m.helperReachable = true
             m.refreshStatus(); try? await Task.sleep(nanoseconds: 300_000_000)
             lowBattery(m)

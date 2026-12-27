@@ -6,7 +6,7 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
-## [2.6.0] — 2026-12-26
+## [2.6.0] — 2026-12-27
 
 See what is active, stop exactly one thing, look back at what the Mac did, and set limits for the work in front of you. The menu-bar panel
 is still the whole app if that is all you want.
