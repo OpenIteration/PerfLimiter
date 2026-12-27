@@ -13,9 +13,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { part: own, args: "--filter WholeApp/[a-z]" }
-          - { part: whole, args: "--filter WholeApp" }
-          - { part: old, args: "--filter WholeApp" }
+          - { part: old, args: "--filter aGoalOverAProfileGoesBackToTheProfile" }
     name: ${{ matrix.part }}
     runs-on: macos-15
     timeout-minutes: 45
@@ -28,7 +26,7 @@ jobs:
         run: |
           home=$(mktemp -d); set -f; set +e
           CFFIXED_USER_HOME="$home" PERFLIMITER_SNAPSHOT_DIR="$home/p" PERFLIMITER_SNAPSHOT_ISOLATED=1 swift test --skip-build $ARGS > log.txt 2>&1; c=$?
-          sed -E 's/\x1b\[[0-9;]*m//g' log.txt | grep -E "✘|✔ Test run|error:|atal|rash" | cut -c1-600; echo "== exit $c, last lines"; tail -12 log.txt | cut -c1-400
+          sed -E 's/\x1b\[[0-9;]*m//g' log.txt | grep -E "✘|✔ Test run|error:|atal|rash" | cut -c1-600; echo "== exit $c, last lines"; tail -140 log.txt | cut -c1-400
           sleep 5; ls ~/Library/Logs/DiagnosticReports /Library/Logs/DiagnosticReports 2>/dev/null
           python3 - <<'PY'
           import glob, json, os

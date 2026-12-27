@@ -1,3 +1,4 @@
+import Darwin
 // What the panel and the Limits page say and do when an answer is missing, a measurement is running or the helper goes.
 // Made-up states and a pretend helper only. Runs with the other WholeApp tests (see there for the environment it needs).
 import Testing
@@ -83,18 +84,25 @@ extension WholeApp { @MainActor @Suite(.serialized, .enabled(if: isolated)) stru
         #expect(card(m, opened: [.fans]).contains("Fans: Auto"))
     }
     @Test func aGoalOverAProfileGoesBackToTheProfile() async {
+        signal(SIGTRAP) { _ in
+            var b = [UnsafeMutableRawPointer?](repeating: nil, count: 90)
+            let n = backtrace(&b, 90); write(2, "TRAP\n", 5); backtrace_symbols_fd(&b, n, 2); _exit(5)
+        }
+        func at(_ s: String) { let x = "AT " + s + "\n"; write(2, x, x.utf8.count) }
         let (_, m) = await echo()
         func start() async {
             m.goals = GoalsModel(goals: Goal.examples, hands: m.goalHands(GoalStore(path: "/nowhere/goals.json")))
-            m.goals.preview(m.goals.goals[3]); m.goals.start(); await settle(m)
+            at("made"); m.goals.preview(m.goals.goals[3]); at("preview, can start: \(m.goals.plan?.canStart as Any) \(m.goals.plan?.problems ?? [])"); m.goals.start(); at("started"); await settle(m)
+            at("settled, run nil: \(m.goals.run == nil), problem: \(m.goals.problem ?? "none")")
             #expect(m.goals.run != nil && m.goals.beneath?.on == true, "\(m.goals.problem ?? "")")
         }
-        m.setCPU(90); m.setEnabled(true); await settle(m); await start()
-        #expect(card(m, opened: []).contains("Stop goes back to your own limits."))
+        m.setCPU(90); m.setEnabled(true); await settle(m); await start(); at("first expect done")
+        let first = card(m, opened: []); at("card drawn")
+        #expect(first.contains("Stop goes back to your own limits.")); at("second expect done")
         m.restoreEverything(); await settle(m)
         let p = m.profiles.settings.profiles[1]
         m.profiles.choose(p); await settle(m); await start()
-        let over = card(m, opened: [])
+        at("second goal"); let over = card(m, opened: []); at("second card drawn")
         #expect(over.contains("Stop goes back to the profile “\(p.name)”.") && !over.contains("your own limits"), "\(over)")
         m.restoreEverything(); await settle(m)
     }
