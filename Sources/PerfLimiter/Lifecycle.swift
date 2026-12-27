@@ -12,13 +12,19 @@ extension AppModel {
         let s = loginService.status
         if s != loginStatus { loginStatus = s }
         // Allowed in System Settings meanwhile: the question is answered.
-        if askAboutLogin, s.registered { askAboutLogin = false; if onboarding == .login { onboarding = .controls } }
+        if askAboutLogin, s.registered { loginAnswered() }
+    }
+
+    /// The first-run card asks no longer, wherever the answer was given.
+    func loginAnswered() {
+        askAboutLogin = false
+        if onboarding == .login { onboarding = .controls }
     }
 
     /// The first-run card and the switch in Settings.
     func setLaunchAtLogin(_ on: Bool) {
         if HelperClient.readOnly { return }       // a picture or measuring run changes nothing
-        do { try loginItem.set(open: on); loginNote = nil; askAboutLogin = false }
+        do { try loginItem.set(open: on); loginNote = nil; loginAnswered() }
         catch { loginNote = "macOS did not accept this: \(error.localizedDescription)" }
         loginStatus = loginService.status
     }
@@ -63,7 +69,7 @@ extension AppModel {
             // Switched on again meanwhile: only the result is told, and the newer choice stays.
             let newest = self.switchings == asked
             if newest { self.applying = false }
-            guard let s else { if newest { self.stops.owed = OwedStop(session: session, everything: true) }; finish(.helperSilent); return }
+            guard let s else { if newest { self.stops.owed = OwedStop(session: session, everything: true) }; finish(mine.isEmpty ? .helperSilent : .pending(mine)); return }
             self.helperStatus = s
             if newest, !self.restoreManualSlidersIfNeeded() { self.pushConfigQuietly() }
             let pending = s.restorePending.map(\.title) + mine
@@ -117,8 +123,9 @@ extension AppModel {
     func removeSavedSettings() {
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("PerfLimiter")
         let domain = Bundle.main.bundleIdentifier
+        let days = historyDeleted ? nil : historyRetentionDays
         SettingsRemoval(directory: support, removePreferences: {
-            if let domain { UserDefaults.standard.removePersistentDomain(forName: domain) }
+            if let domain { SettingsRemoval.clear(.standard, domain: domain, keepingHistoryFor: days) }
         }).run()
     }
 

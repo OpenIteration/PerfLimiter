@@ -15,7 +15,7 @@ import PerfLimiterShared
     @Published private(set) var held = false
     /// The live picture is there, or being made. Without it the page shows a finished picture and uses no graphics memory.
     @Published private(set) var awake = false
-    /// The live picture has drawn, so the finished one over it is gone.
+    /// The live picture that is there has drawn, so no finished one is needed over it.
     @Published private(set) var drawn = false
     private var resting: Task<Void, Never>?
     /// How long the live picture stays after everything was put back.
@@ -46,10 +46,13 @@ import PerfLimiterShared
         guard awake else { return }
         resting = Task { [weak self, patience] in
             try? await Task.sleep(for: patience)
-            if !Task.isCancelled, let self { self.awake = false; self.drawn = false }
+            if !Task.isCancelled, let self { self.awake = false }
         }
     }
-    func hasDrawn() { if awake, !drawn { drawn = true } }
+    /// Also while not awake: in a narrow window the live picture is there from the start, and it says this only once.
+    func hasDrawn() { if !drawn { drawn = true } }
+    /// The live picture itself is gone; the next one has to draw again.
+    func liveLeft() { if drawn { drawn = false } }
     /// The picture left the page: it begins again with the finished one.
     func leftPicture() {
         resting?.cancel(); resting = nil
@@ -226,6 +229,11 @@ struct ExplorerView: View {
 
     // MARK: the picture
 
+    /// The Mac's own part first: a UPS is listed as a power source as well.
+    static func picked(_ p: MachinePart, in items: [ExplorerItem]) -> ExplorerItem? {
+        items.first { HardwareFacts.kept($0) == p } ?? items.first { $0.part == p }
+    }
+
     private func picture(_ items: [ExplorerItem], _ item: ExplorerItem?) -> some View {
         let layout = MachineLayout(HardwareFacts.shape(seen)), height = 344.0
         return GeometryReader { g in
@@ -264,7 +272,7 @@ struct ExplorerView: View {
 
     @ViewBuilder private func stage(_ layout: MachineLayout, _ pose: MachinePose, _ base: MachineCamera, _ items: [ExplorerItem], size: CGSize) -> some View {
         let pick: (MachinePart?) -> Void = { p in
-            if let p, let i = items.first(where: { $0.part == p }) { choose(i.id) } else { close() }
+            if let p, let i = Self.picked(p, in: items) { choose(i.id) } else { close() }
         }
         if seen.devices.isEmpty {
             Text("Looking for the parts of this Mac…").scaledFont(.caption).foregroundStyle(Ink.muted).frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -278,8 +286,9 @@ struct ExplorerView: View {
             ZStack {
                 if desk.awake || image == nil {
                     MachineView(shape: layout.shape, pose: pose, dark: scheme == .dark, moves: level > .still, held: desk.held, entry: image == nil || desk.drawn ? nil : whole, later: true, onFirst: desk.hasDrawn, onPick: pick, onTurn: turn)
+                        .onDisappear { desk.liveLeft() }
                 }
-                if let image, !desk.drawn {
+                if let image, !(desk.awake && desk.drawn) {
                     Image(nsImage: image).resizable().aspectRatio(contentMode: .fill).frame(width: size.width, height: size.height).clipped()
                         .overlay { MachineCover(onPick: { x, y in pick(layout.part(x: x, y: y, camera: base, aspect: size.width / size.height)) }, onTurn: turn) }
                         .transition(level == .still ? .identity : .asymmetric(insertion: .identity, removal: .opacity.animation(.easeOut(duration: 0.2))))      // the light behind it is a little wider

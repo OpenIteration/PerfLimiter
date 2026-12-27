@@ -96,13 +96,22 @@ struct ActiveNowCard: View {
         }
     }
 
+    /// What Stop of the goal puts back, when limits were on before it.
+    private var goesBackTo: String {
+        guard goals.beneath?.on == true else { return "" }
+        guard let p = model.profiles.current else { return " Stop goes back to your own limits." }
+        return " Stop goes back to the profile “\(p.name)”."
+    }
+    /// Switched off, but no answer has confirmed it. Without a helper nothing is left that could still be on.
+    private var offUnconfirmed: Bool { model.helperInstalled && (!known || model.stops.owed != nil) }
+
     @ViewBuilder private func row(_ t: ActiveThing) -> some View {
         switch t {
         case .limits:
             ActiveRow(symbol: "gauge.with.dots.needle.33percent", title: limitsTitle, note: inForce, warns: !known, end: "Turn off",
                       spoken: model.optimizeOn ? "Turn Optimize and its limits off" : "Turn limits off", help: "The same as the switch below. What goes back is listed there.", action: { model.switchLimits(false) })
         case .goal:
-            GoalPanelRow(goals: goals, levels: goals.setsLevels && goals.ending == nil ? levels + ". " + inForce + (goals.beneath?.on == true ? " Stop goes back to your own limits." : "") : nil)
+            GoalPanelRow(goals: goals, levels: goals.setsLevels && goals.ending == nil ? levels + ". " + inForce + goesBackTo : nil)
         case .sustained:
             ActiveRow(symbol: "flame.fill", title: "Sustained performance", note: model.overclockStateLine, end: "Turn off", spoken: "Turn Sustained performance off", action: model.stopOverclock)
         case .fans:
@@ -121,10 +130,17 @@ struct ActiveNowCard: View {
     /// It was on when the panel opened and is not any more. The row stays, without a button, so that nothing below moves.
     private func ended(_ t: ActiveThing) -> some View {
         switch t {
-        case .limits: return ActiveRow(symbol: "checkmark", title: "Limits are switched off")
+        case .limits:
+            if offUnconfirmed { return ActiveRow(symbol: "questionmark.circle", title: "Limits: not known", note: OffWords.answer(stillOn: nil), warns: true) }
+            return ActiveRow(symbol: "checkmark", title: "Limits are switched off")
         case .goal: return ActiveRow(symbol: "checkmark", title: "The goal has ended")
-        case .sustained: return ActiveRow(symbol: "checkmark", title: "Sustained performance is switched off")
-        case .fans: return ActiveRow(symbol: "checkmark", title: "Fans: Auto", note: model.fanStateLine)
+        case .sustained:
+            if offUnconfirmed { return ActiveRow(symbol: "questionmark.circle", title: "Sustained performance: not known", note: "The helper did not answer, so it may still be on.", warns: true) }
+            return ActiveRow(symbol: "checkmark", title: "Sustained performance is switched off")
+        case .fans:
+            // Sustained performance has put its own speed in place of the person's.
+            if model.overclockOn, model.fanCustom { return ActiveRow(symbol: "fanblades.fill", title: "Fans: set by Sustained performance", note: model.fanStateLine, warns: model.fanStateNeedsAttention) }
+            return ActiveRow(symbol: "checkmark", title: "Fans: Auto", note: model.fanStateLine)
         case .gpuMemory: return ActiveRow(symbol: "checkmark", title: "GPU memory: Auto", note: model.gpuMemoryLine.text)
         case .brightness: return ActiveRow(symbol: "checkmark", title: "Extra brightness is switched off")
         case .awake: return ActiveRow(symbol: "checkmark", title: "Keep awake has ended")

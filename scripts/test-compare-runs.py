@@ -6,6 +6,8 @@ import http.server, importlib.util, json, os, subprocess, sys, tempfile, threadi
 HERE = os.path.dirname(os.path.abspath(__file__))
 spec = importlib.util.spec_from_file_location("export", os.path.join(HERE, "compare-runs-export.py"))
 export = importlib.util.module_from_spec(spec); sys.dont_write_bytecode = True; spec.loader.exec_module(export)
+spec = importlib.util.spec_from_file_location("bench", os.path.join(HERE, "llm-benchmark.py"))
+bench = importlib.util.module_from_spec(spec); spec.loader.exec_module(bench)
 
 
 def row(level="default", run=1, **change):
@@ -46,7 +48,8 @@ class Export(unittest.TestCase):
         for change, part in [
             (dict(record="GONE"), "Older results"), (dict(token_source="chunks"), "did not report"), (dict(complete=False), "cut off"),
             (dict(long_complete=False), "cut off"), (dict(long_complete="GONE"), "cut off"), (dict(decode_samples=2), "power readings"),
-            (dict(decode_cap_w=None), "GPU cap"), (dict(decode_cap_w="changed"), "GPU cap"), (dict(power_source="battery"), "power sources"),
+            (dict(decode_cap_w=None), "GPU cap"), (dict(decode_cap_w="changed"), "GPU cap"),
+            (dict(decode_cap_w="unknown"), "could not be read"), (dict(level="default", run=2, decode_cap_w="unknown"), "could not be read"), (dict(power_source="battery"), "power sources"),
             (dict(power_source=None), "power sources"), (dict(session="ffffffffffff"), "starts"), (dict(model="other"), "models"),
             (dict(tokens=1400), "differ in length"), (dict(long_prompt_tokens=9000), "differ in length"), (dict(run=2), "interrupted"),
             (dict(tok_per_s=0), "tok_per_s"), (dict(tok_per_s=True), "tok_per_s"), (dict(decode_chip_w="GONE"), "decode_chip_w"), (dict(level="101"), "level"),
@@ -89,15 +92,45 @@ class Server(http.server.BaseHTTPRequestHandler):
 
 
 # Answers `watch` ten times a second with what `set` last asked for; everything else is only noted down.
+# Like a Mac without a whole-Mac power reading: "-" in the last column.
 PLCTL = r"""#!/bin/sh
 echo "$@" >> "$FAKE/calls"
 case "$1" in
 off) echo none > "$FAKE/cap";;
 set) echo 21.0 > "$FAKE/cap";;
 watch) i=0; while [ $i -lt 100 ]; do i=$((i+1)); read cap < "$FAKE/cap"; [ "$cap" = none ] && w=40.0 || w=30.0
-  echo "${i}s 1 1 1 1 9.0 $cap 0 1 1 50.0 $w 60.0"; sleep 0.1; done;;
+  echo "${i}s 1 1 1 1 9.0 $cap 0 1 1 50.0 $w -"; sleep 0.1; done;;
 esac
 """
+
+
+class WatchLines(unittest.TestCase):
+    def rows(self, *lines):
+        w = bench.Watch.__new__(bench.Watch)        # no plctl is started
+        w.rows, w.p = [], type("P", (), {"stdout": lines})
+        w._read()
+        return [dict(r, at=i) for i, r in enumerate(w.rows)]
+
+    def test_a_missing_figure_costs_only_itself(self):
+        rows = self.rows("  time   CPU%  cores  CPU W   GPU%  GPU W  cap W  ANE W  P-MHz  GPU-MHz  SoC°C  chipW   sysW",
+                         "1s 1 1 ~1.0 1 - none 0 1 1 - ~40.0 -", "2s 1 1 - 1 9.0 21.0 0 1 1 50.0 - 60.0")
+        self.assertEqual([{k: r[k] for k in ("cap_w", "gpu_w", "soc_c", "chip_w", "mac_w")} for r in rows],
+                         [dict(cap_w=None, gpu_w=None, soc_c=None, chip_w=40.0, mac_w=None),
+                          dict(cap_w=21.0, gpu_w=9.0, soc_c=50.0, chip_w=None, mac_w=60.0)])
+        self.assertEqual(bench.mean(rows, "chip_w", 2), 40.0)
+
+    def test_only_chip_power_that_was_read_counts(self):
+        line = "{}s 1 1 1 1 9.0 none 0 1 1 50.0 {} -".format
+        rows = self.rows(line(1, "10.0"), line(2, "40.0"), line(3, "-"), line(4, "42.0"))
+        self.assertEqual(bench.decode_power(rows, (0, 9)), dict(decode_samples=2, decode_chip_w=41.0, decode_cap_w=None))
+        self.assertEqual(bench.decode_power(self.rows(line(1, "-"), line(2, "-")), (0, 9)), dict(decode_samples=0))
+
+    def test_a_cap_nobody_could_read_is_not_no_cap(self):
+        line = "{}s 1 1 1 1 9.0 {} 0 1 1 50.0 40.0 -".format
+        for caps in (("?", "?", "?"), ("none", "none", "?"), ("21.0", "21.0", "?")):
+            with self.subTest(caps=caps):
+                rows = self.rows(*[line(i, c) for i, c in enumerate(caps, 1)])
+                self.assertEqual(bench.decode_power(rows, (0, 9))["decode_cap_w"], "unknown")
 
 
 class WholeWay(unittest.TestCase):
@@ -121,7 +154,10 @@ class WholeWay(unittest.TestCase):
         out = export.convert(results, "test")
         self.assertEqual([(r["gpuTargetPct"], r["chipW"]) for r in out["rows"]], [(None, 40.0), (30, 30.0)])
         self.assertEqual(calls[-1], "off")
-        self.assertIn("chip_w", json.loads(results.splitlines()[0]))        # the older fields are still there
+        first = json.loads(results.splitlines()[0])
+        self.assertIn("chip_w", first)        # the older fields are still there
+        self.assertIn("tok_per_joule_chip", first)
+        self.assertNotIn("mac_w", first)      # not read, so not written
 
     def test_pieces_are_not_taken_for_tokens(self):
         results, _ = self.benchmark(usage=False)

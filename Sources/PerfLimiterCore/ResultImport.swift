@@ -37,7 +37,7 @@ public enum ResultImport {
 
     public static func modelRuns(_ text: String) -> [ModelRun] {
         func run(_ o: [String: Any]) -> ModelRun? {
-            func num(_ key: String) -> Double? { (o[key] as? NSNumber)?.doubleValue.nonZero }
+            func num(_ key: String) -> Double? { (o[key] as? NSNumber)?.doubleValue.usable }
             guard let model = o["model"] as? String, !model.isEmpty, model.count <= 200 else { return nil }
             if let n = num("eval_count"), let ns = num("eval_duration") {                  // Ollama: nanoseconds
                 return ModelRun(model: model, setting: "", run: 1, promptTokens: num("prompt_eval_count").map(Int.init),
@@ -133,5 +133,6 @@ public enum ResultImport {
 }
 
 private extension Double {
-    var nonZero: Double? { isFinite && self > 0 ? self : nil }
+    /// Above zero and small enough for a whole number: a damaged file may hold any figure.
+    var usable: Double? { self > 0 && self <= 1e15 ? self : nil }
 }

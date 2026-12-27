@@ -171,7 +171,8 @@ private final class IOReportSampler {
     private var sub: AnyObject?
     private var channels: CFMutableDictionary?
     private var last: CFDictionary?
-    private var lastTime = Date()
+    /// Not the time of day: when that is set back, 30 s of energy would count as a moment's.
+    private var lastTime = DispatchTime.now().uptimeNanoseconds
     /// Frequency tables (MHz) for P cluster, E cluster, GPU, read from the device tree.
     private let pFreqs: [Double], eFreqs: [Double], mFreqs: [Double], gFreqs: [Double]
 
@@ -204,11 +205,11 @@ private final class IOReportSampler {
         s.gpuPowerRead = false; s.anePowerRead = false          // until the counters have been seen
         guard let sub, let channels, let create = IOR.createSamples, let delta = IOR.delta,
               let now = create(sub, channels, nil)?.takeRetainedValue() else { return }
-        let t = Date()
+        let t = DispatchTime.now().uptimeNanoseconds
         defer { last = now; lastTime = t }
         guard let prev = last, let d = delta(prev, now, nil)?.takeRetainedValue() as NSDictionary?,
               let list = d["IOReportChannels"] as? [NSDictionary] else { return }
-        let dt = max(t.timeIntervalSince(lastTime), 0.05)
+        let dt = max(Double(t - lastTime) / 1e9, 0.05)
         var cpuJ = 0.0, gpuJ = 0.0, aneJ = 0.0, dramJ = 0.0
         var sawGPU = false, sawANE = false
         var pRes = [Double](repeating: 0, count: pFreqs.count), eRes = [Double](repeating: 0, count: eFreqs.count)

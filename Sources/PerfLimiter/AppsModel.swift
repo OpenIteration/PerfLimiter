@@ -368,6 +368,8 @@ final class AppsModel: ObservableObject {
     }
     func releaseAllBudgets() {
         for id in managed.keys where managed[id]!.rule != nil { managed[id]!.rule = nil; managed[id]!.status = nil; managed[id]!.sending = true; managed[id]!.note = nil }
+        // Nothing to undo either: it would switch an older budget on.
+        for id in managed.keys { managed[id]!.before = nil; drop(id) }
         mark(); push(); if selected != nil { loadDraft() }
     }
     func turnOffAllAlerts() { for id in managed.keys { managed[id]!.alert = nil; managed[id]!.alertEnds = nil; clearWarning(id); drop(id) }; mark(); if selected != nil { loadDraft() } }

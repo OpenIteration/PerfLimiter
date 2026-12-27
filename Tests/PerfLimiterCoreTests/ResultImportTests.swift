@@ -36,6 +36,14 @@ private func row(_ level: String, _ run: Int, seconds: Double, watts: Double, to
         #expect(ResultImport.summary(Data("hello".utf8))[0].hasPrefix("No results"))
         #expect(ResultImport.modelRuns(#"{"model":"m","tokens":0,"decode_s":-1}"#).isEmpty)
     }
+    @Test func aNumberFarTooLargeIsNoResult() {
+        for text in [#"{"model":"m","eval_count":1e19,"eval_duration":1}"#, #"{"model":"m","tokens":1e19,"decode_s":1}"#] {
+            #expect(ResultImport.summary(Data(text.utf8))[0].hasPrefix("No results"))
+        }
+        // The rest of the row still counts.
+        let runs = ResultImport.modelRuns(#"{"model":"m","tokens":100,"decode_s":1,"run":1e300,"long_prompt_tokens":1e19}"#)
+        #expect(runs.map(\.run) == [1] && runs.first?.promptTokens == nil)
+    }
 }
 
 @Suite struct FrameLogs {

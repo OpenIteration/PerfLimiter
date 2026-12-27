@@ -21,7 +21,7 @@ private let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().d
         window.contentView = host
         wait(settle)
     }
-    func wait(_ s: Double) { host.layoutSubtreeIfNeeded(); RunLoop.current.run(until: Date().addingTimeInterval(s)); host.layoutSubtreeIfNeeded() }
+    func wait(_ s: Double) { pass(s, for: host) }
     var pixels: Data {
         guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { return Data() }
         host.cacheDisplay(in: host.bounds, to: rep)
@@ -85,17 +85,20 @@ private extension View {
         #expect(!DropPlace.fits(x: 262, width: 32, after: 50, before: 270), "the figure")
         #expect(DropPlace.lean(aside: 1000) == 1 && DropPlace.lean(aside: -1000) == -1 && DropPlace.lean(aside: 0) == 0)
     }
-    @Test func isThereOnlyWhileTheThumbIsHeld() {
+    @Test func isThereOnlyWhileTheThumbIsHeld() async throws {
         let hold = SliderHold()
         let stage = Shelf(held(60, hold: hold))
         let rest = stage.pixels
-        hold.held = true; stage.wait(0.8)
-        let shown = stage.pixels
+        hold.held = true
+        await comes(stage.host, "it comes") { stage.pixels != rest }
+        let shown = try await atRest(stage.host) { stage.pixels }
         #expect(shown != rest)
         stage.wait(0.6)
         #expect(stage.pixels == shown, "it stands still while the hand does")
-        hold.held = false; stage.wait(0.8)
-        #expect(stage.pixels == rest, "nothing is left of it")
+        hold.held = false
+        await comes(stage.host, "it goes") { stage.pixels != shown }
+        let last = try await atRest(stage.host) { stage.pixels }
+        #expect(last == rest, "nothing is left of it")
     }
     /// At the ends the drop waits beside the words: see `isPaintedClearOfTheWords`.
     @Test func notWithTheOldLook() {
@@ -131,10 +134,11 @@ private extension View {
 @MainActor @Suite struct PillTests {
     private final class State: ObservableObject { @Published var limiting = false }
     private struct Pill: View { @ObservedObject var s: State; var body: some View { StatusPill(limiting: s.limiting).frame(width: 120).feel(true, .full) } }
-    @Test func swellsOnceAndRests() {
-        let s = State(), stage = Shelf(Pill(s: s))
-        s.limiting = true; stage.wait(1.2)
-        let rest = stage.pixels
+    @Test func swellsOnceAndRests() async throws {
+        let s = State(), stage = Shelf(Pill(s: s)), free = stage.pixels
+        s.limiting = true
+        await comes(stage.host, "it changes") { stage.pixels != free }
+        let rest = try await atRest(stage.host) { stage.pixels }
         stage.wait(0.8)
         #expect(stage.pixels == rest)
         #expect(rest == Shelf(StatusPill(limiting: true).frame(width: 120).feel(true, .still)).pixels, "the size it had")
@@ -277,7 +281,7 @@ private final class Frames { var all: [LevelParts.Part: CGRect] = [:] }
             "ConsentViews": ["ConsentRows"],
             "Onboarding": ["OnboardingCard", "StepCard", "ControlsStepCard", "OptimizeStepCard"],
             "WhatIsBusyViews": ["WhatIsBusyCard"],
-            "QuickBudgetViews": ["QuickBudgetRow", "SeveralBudgetsButton"],
+            "QuickBudgetViews": ["QuickBudgetRow", "SeveralBudgetsButton", "BudgetPicker", "BudgetForm"],
             "Activation": ["ActivationCard"],
             "ProfilesViews": ["ProfileMenu"],
             "HistoryViews": ["ReminderBanner"],

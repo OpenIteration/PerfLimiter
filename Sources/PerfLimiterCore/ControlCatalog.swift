@@ -56,8 +56,8 @@ public enum ControlCatalog {
                      reset: "Switch it off; it also ends by itself", tradeoff: "Uses more power and warms the screen", fields: [], settings: nil),
         CatalogEntry(id: "brightness", name: "Display brightness ceiling", badge: "EXPERIMENTAL",
                      how: "Built-in display only. It only lowers brightness; change brightness yourself and PerfLimiter lets go.",
-                     scope: "The built-in display", activation: "Optimize, with brightness approved",
-                     reset: "Change the brightness yourself, or turn Optimize off", tradeoff: "A dimmer screen", fields: ["display.brightness"], settings: "displays"),
+                     scope: "The built-in display", activation: "Settings → General → Dim the built-in display while limits are on, or Optimize with brightness approved",
+                     reset: "Change the brightness yourself, switch the dimming off, or turn limits or Optimize off", tradeoff: "A dimmer screen", fields: ["display.brightness"], settings: "displays"),
         CatalogEntry(id: "battery", name: "Battery", badge: "READ-ONLY",
                      how: "Health facts are read and the charge reminder is a notification. PerfLimiter does not stop charging or set a charge limit.",
                      scope: "The battery", activation: "Nothing to switch: it is read",
@@ -76,15 +76,16 @@ public enum ControlCatalog {
 
     public static func words(_ v: ControlValue?, field: String) -> String {
         guard let v else { return "not reported" }
-        if field == "gpu.cap", let n = v.number { return String(format: "%.1f W", n / 1000) }
-        if field == "power.mode", let n = v.number { return ["Automatic", "Low Power", "High Power"][min(max(Int(n), 0), 2)] }
-        return v.description
+        return Recovery.value(v, field: field)
     }
 
     /// One line for each thing PerfLimiter holds of this control; nil when it has no journal field.
-    public static func values(_ e: CatalogEntry, fields: [FieldStatus]) -> [String]? {
+    /// `known` is false while an installed helper has not said what it holds, or cannot read its own record.
+    public static func values(_ e: CatalogEntry, fields: [FieldStatus], known: Bool = true) -> [String]? {
         guard !e.fields.isEmpty else { return nil }
         let held = fields.filter { e.fields.contains($0.key.field) && ($0.state == .applied || $0.state == .restorePending) }
+        // The app holds the display itself, so that is known without the helper.
+        if held.isEmpty, !known, e.fields != ["display.brightness"] { return ["Not known: the helper has not answered, or its record cannot be read."] }
         if held.isEmpty { return ["As macOS or you set it: PerfLimiter has not changed it."] }
         return held.map { f in
             let scope = f.key.scope == "system" ? "" : " (\(f.key.scope))"

@@ -44,6 +44,24 @@ private struct Run {
         let w = r.read(9, seconds: 10)
         #expect(w == 1)
     }
+    @Test func aRaisedThresholdGetsItsOwnWarning() {
+        var r = Run(); r.rule.percent = 80                               // 12.8 GB
+        let first = r.read(13, seconds: 20); r.rule.percent = 90
+        let under = r.read(13)
+        #expect(first == 1 && under == 0 && !r.watch.isWarning)
+        let over = r.read(15, seconds: 10)
+        #expect(over == 1)
+        // Raised, but still below what is in use: the same occasion.
+        r.rule.percent = 92; let same = r.read(15, seconds: 30)
+        #expect(same == 0 && r.watch.isWarning)
+    }
+    @Test func gigabytesStayBelowWhatIsInstalled() {
+        var rule = SystemMemoryRule()
+        #expect(rule.fitted(installed: 8 * gb) == rule, "in percent nothing changes")
+        rule.inPercent = false
+        #expect(rule.fitted(installed: 8 * gb).gigabytes == 7 && rule.fitted(installed: 16 * gb) == rule)
+        #expect(SystemMemoryRule.mostGigabytes(installed: 48 * gb) == 47 && SystemMemoryRule.mostGigabytes(installed: gb) == 2)
+    }
     @Test func newRulesAreOff() {
         #expect(!SystemMemoryRule().enabled && !SystemMemoryRule().keepSpikes)
     }

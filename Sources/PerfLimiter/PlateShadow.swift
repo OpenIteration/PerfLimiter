@@ -1,7 +1,7 @@
 // PlateShadow.swift: the soft shadow around a card, as one small picture that is stretched to the card's size.
 //
 // SwiftUI's own `.shadow(.drop(…))` on a fill looks the same, but it is drawn with Metal, like a Canvas: the first card on
-// screen cost about 260 MB of graphics memory for some seconds (measured on macOS 27.3, docs/overhead.md). This picture is
+// screen cost about 260 MB of graphics memory for some seconds (measured on macOS 27.3). This picture is
 // 70 to 100 points wide, is painted once for each kind and lies only outside the card, so that nothing shows through it.
 import SwiftUI
 import AppKit

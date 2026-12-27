@@ -3,7 +3,9 @@
 - `./scripts/test.sh`: unit tests (safe). Works with Command Line Tools only. It then runs `WholeAppTests`: the app's own model over a
   pretend helper, with an empty home folder. A plain `swift test` skips those.
 - `./scripts/test-measure-overhead.sh`: checks the overhead script against stand-in processes (safe).
-- `./scripts/test-bench-rate.sh`: checks how the benchmark reads its load's output (safe, starts no load).
+- `scripts/measure-app.sh`: what the app itself costs, one version beside another, from private copies that cannot reach the helper
+  (read-only, about seven minutes a run). Method and results: `docs/overhead.md`.
+- `./scripts/test-bench-rate.sh`: checks how the benchmark reads the output of its load and of `plctl watch` (safe, starts no load).
 - `swift build`: debug build. `scripts/build-app.sh`: app bundle (without `--install`).
 - `scripts/verify.sh`: LIVE stress test with real limits. Ask the owner first.
 - `python3 -B scripts/test-compare-runs.py`: the Compare runs exporter, with a pretend server and a pretend `plctl` (safe).
@@ -45,6 +47,16 @@ Windows repository (`tests/Checks.cs` at commit 4e86b83); those were not run or 
 | Command K, undo, panel readings | `PaletteTests`, `PaletteWordsTests`, `UndoTrailTests`, `WorkspaceTests`, `WorkspaceAppTests` | VoiceOver speaking |
 | Inside this Mac | `DeviceCapabilityTests`, `MachineLayoutTests`, `HardwareExplorerTests` | A real external screen, a desktop Mac, a Mac without fans or without Metal |
 | Compare runs | `RunComparisonTests`, `CompareRunsViewTests`, `scripts/test-compare-runs.py` | A real model with the changed benchmark script |
+
+With the real helper, on 26 December 2026 on GitHub's virtual Macs (macOS 15.8 and 26.7): a fresh install, the update from
+2.4.2 and 2.5.0 to 2.6.0, going back, and removing worked. The app stayed open for 20 seconds and saved levels were kept. Those Macs have
+no fans, no battery and no GPU power control, so no fan, battery or GPU limit was tried. No physical Mac was used.
+
+A CPU limit of 40 % was switched on there too (`plctl set --cpu 40`), with one busy test program of our own for each core. In six runs they
+went from 93 to 97 % of the CPU down to 7 to 17 %, and back to 89 to 97 % after `plctl off`; none was left paused. They got less than
+40 % because the budget is for the whole Mac: on the machine that was looked at closely, macOS's own work (Spotlight and others) used more
+than half of the CPU, and the helper never pauses programs in macOS's folders (`ProcessTable.isSystemPath`, `SystemProgramTests`).
+For the same reason a first try with `/usr/bin/yes` showed no effect: use a program outside those folders.
 
 ## Battery units against System Information (24 December 2026)
 

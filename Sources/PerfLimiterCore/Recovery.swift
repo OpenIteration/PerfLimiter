@@ -121,7 +121,7 @@ public struct Recovery: Equatable, Sendable {
         }
         if f.optimizeOn {
             other("optimize", "Optimize", "Running: it changes the controls you allowed as conditions change.",
-                  undo: "Press Off on the Optimize page, or press Restore everything.")
+                  undo: "Press “Turn off & restore” on the Optimize page, or press Restore everything.")
         }
         if f.pausesApps {
             other("cpu.budget", "CPU time budget", "Busy apps are paused and resumed many times a second, and may have background priority.",
@@ -154,7 +154,11 @@ public struct Recovery: Equatable, Sendable {
         }
         if let why = f.ended, !f.limitsOn, !silent {
             let at = f.endedAt.map { "At \($0.formatted(date: .omitted, time: .shortened)). " } ?? ""
-            items.append(RecoveryItem(id: "ended", title: "Limits", state: .ended, detail: at + why.words, undo: "Nothing to undo. Switch Limit performance on again when you want it.",
+            let left = items.contains { [.restorePending, .held].contains($0.state) }
+            let undo = left ? "What is still waiting or held is listed above."
+                : f.recordUnreadable ? "Whether everything is back is not known: the helper’s record cannot be read."
+                : "Nothing to undo. Switch Limit performance on again when you want it."
+            items.append(RecoveryItem(id: "ended", title: "Limits", state: .ended, detail: at + why.words, undo: undo,
                                       lastCheck: f.endedAt, stage: .expired))
         }
 
@@ -247,16 +251,17 @@ public struct Recovery: Equatable, Sendable {
         }
     }
 
-    static func value(_ v: ControlValue, _ s: FieldStatus) -> String {
+    static func value(_ v: ControlValue, _ s: FieldStatus) -> String { value(v, field: s.key.field, unit: s.unit) }
+    static func value(_ v: ControlValue, field: String, unit: String = "") -> String {
         if v == .systemManaged { return "managed by macOS" }
         guard let n = v.number else { return v.description }
-        switch s.key.field {
+        switch field {
         case "gpu.cap": return String(format: "%.1f W", n / 1000)
         case "power.mode": return ["Automatic", "Low Power", "High Power"][min(max(Int(n), 0), 2)]
         case "gpu.memory": return n == 0 ? "managed by macOS" : String(format: "%.0f GB", n / 1024)
         case "fan.speed": return String(format: "%.0f rpm", n)
         case "display.brightness": return String(format: "%.0f %%", n)
-        default: return v.description + s.unit
+        default: return v.description + unit
         }
     }
 }

@@ -89,6 +89,19 @@ private final class Fake {
         #expect(preferences == 1)
         #expect(try FileManager.default.contentsOfDirectory(atPath: dir.path) == ["history.csv"])
     }
+    /// The next start would otherwise drop what is older than 7 days.
+    @Test func aKeptHistoryKeepsItsLength() throws {
+        let name = "removal-test-\(UUID().uuidString)", d = try #require(UserDefaults(suiteName: name))
+        defer { d.removePersistentDomain(forName: name) }
+        func after(_ days: Int?) -> (Any?, Any?) {
+            d.set(30, forKey: "historyRetentionDays"); d.set("cpu", forKey: "menuBarStyle")
+            SettingsRemoval.clear(d, domain: name, keepingHistoryFor: days)
+            return (d.object(forKey: "historyRetentionDays"), d.object(forKey: "menuBarStyle"))
+        }
+        let kept = after(30); #expect(kept.0 as? Int == 30 && kept.1 == nil)
+        let gone = after(nil); #expect(gone.0 == nil && gone.1 == nil)
+        #expect(after(7).0 == nil)
+    }
     @Test func anEmptiedFolderGoesToo() throws {
         let dir = try folder(["journal.json"])
         SettingsRemoval(directory: dir, removePreferences: {}).run()

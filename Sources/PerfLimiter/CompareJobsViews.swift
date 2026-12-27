@@ -57,14 +57,19 @@ import PerfLimiterShared
     }
 
     private static func number(_ text: String) -> Double? { Double(text.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: ",", with: ".")) }
+    /// "1,200" seconds are twelve hundred, as in the Apps window; "0,5" is still a half.
+    private static func duration(_ text: String) -> Double? {
+        text.trimmingCharacters(in: .whitespaces).hasPrefix("0,") ? number(text) : NumberEntry.parse(text)
+    }
 
     func add() {
         let name = job.trimmingCharacters(in: .whitespaces)
         guard !name.isEmpty else { note = "Say what was done."; return }
         guard let level = Self.number(brightness), (0...100).contains(level) else { note = "Brightness is a number from 0 to 100."; return }
-        guard let t = Self.number(time), t.isFinite, t > 0 else { note = kind == .lightUse ? "Give the length in minutes." : "Give the time in seconds."; return }
+        guard let t = Self.duration(time), t.isFinite, t > 0 else { note = kind == .lightUse ? "Give the length in minutes." : "Give the time in seconds."; return }
         var energy: Double?
         if kind != .lightUse, !wattHours.trimmingCharacters(in: .whitespaces).isEmpty {
+            if NumberEntry.unclearComma(wattHours) { note = NumberEntry.commaQuestion; return }
             guard let w = Self.number(wattHours), w.isFinite, w > 0 else { note = "Energy is a number of watt-hours, or left empty."; return }
             energy = w
         }
@@ -78,21 +83,29 @@ import PerfLimiterShared
         let trial = Trial(kind: kind, job: name, setting: TrialSetting(cpu: cpu, gpu: gpu), pair: pair, onBattery: kind == .lightUse || onBattery,
                           brightness: Int(level.rounded()), seconds: kind == .lightUse ? t * 60 : t, wattHours: energy,
                           batteryStart: start, batteryEnd: end, completed: finished, hot: hot)
-        keep(trials + [trial])
+        let unsaved = keep(trials + [trial])
         time = ""; wattHours = ""; chargeStart = ""; chargeEnd = ""; finished = true; hot = false
         chooseWhatToCompare()
-        note = trial.problem.map { "Added, but it will not be counted: \($0)." } ?? "Added."
+        note = Self.say(trial.problem.map { "Added, but it will not be counted: \($0)." } ?? "Added.", unsaved)
     }
 
     func delete(_ id: UUID) {
-        keep(trials.filter { $0.id != id })
+        let unsaved = keep(trials.filter { $0.id != id })
         chooseWhatToCompare()
+        note = unsaved.map { Self.say("Deleted.", $0) }
     }
 
-    private func keep(_ new: [Trial]) {
+    /// What was done, and why it will not last if it was not saved.
+    private static func say(_ done: String, _ unsaved: String?) -> String {
+        unsaved.map { "\(done) But it was not saved, and lasts only until you press Done: \($0)" } ?? done
+    }
+
+    /// Why the results could not be saved; nil when they were.
+    private func keep(_ new: [Trial]) -> String? {
         trials = Array(new.suffix(TrialStore.limit))
-        guard writable, let store else { return }
-        do { try store.save(trials) } catch { note = "The results could not be saved: \(error.localizedDescription)" }
+        guard let store else { return "This run of PerfLimiter saves nothing." }
+        guard writable else { return "The saved results could not be read, and nothing is written over them." }
+        do { try store.save(trials); return nil } catch { return error.localizedDescription }
     }
 }
 
@@ -201,20 +214,23 @@ struct TrialPage: View {
 /// Opens the comparison from the History page.
 struct TrialButton: View {
     @EnvironmentObject var model: AppModel
-    @StateObject private var sheet = TrialSheetState()
+    var body: some View { TrialSheetButton(sheets: model.openSheets, textSize: model.textSize) }
+}
+
+private struct TrialSheetButton: View {
+    @ObservedObject var sheets: OpenSheets
+    let textSize: TextSize
     var body: some View {
         Button("Compare jobs…") {
-            sheet.book = TrialBook(store: HelperClient.readOnly ? nil : TrialStore(url: TrialBook.file))
+            sheets.jobs = TrialBook(store: HelperClient.readOnly ? nil : TrialStore(url: TrialBook.file))
         }
-        .sheet(isPresented: Binding(get: { sheet.book != nil }, set: { if !$0 { sheet.book = nil } })) {
-            if let book = sheet.book {
-                PageSheet(done: { sheet.book = nil }) { TrialPage(book: book) }.appAccessibility(model.textSize)
+        .sheet(isPresented: sheets.isOpen(\.jobs)) {
+            if let book = sheets.jobs {
+                PageSheet(done: { sheets.jobs = nil }) { TrialPage(book: book) }.appAccessibility(textSize)
             }
         }
     }
 }
-
-@MainActor private final class TrialSheetState: ObservableObject { @Published var book: TrialBook? }
 
 /// A scrolling page with a Done button under it.
 struct PageSheet<Content: View>: View {

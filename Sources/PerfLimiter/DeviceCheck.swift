@@ -238,19 +238,24 @@ final class DeviceCheck: ObservableObject {
         _ = await send { _ in }
     }
 
+    /// A step cut short by Stop did not fail, it was not finished.
+    static func judged(_ ok: Bool, stopped: Bool) -> Outcome { ok ? .works : stopped ? .partly : .fails }
+    private func judge(_ id: String, _ ok: Bool, _ detail: String) { set(id, Self.judged(ok, stopped: stopAsked), ok || !stopAsked ? detail : "Stopped.") }
+
     private func modes(_ m: AppModel, _ send: ((inout LimitConfig) -> Void) async -> HelperStatus?, _ field: (HelperStatus?, String) -> Bool) async {
         set("low", .running)
         var s = await send { $0.lowPowerModeAtOrBelow = 100 }
         await pause(1.5)
         // Asked from macOS itself, not from PerfLimiter's own record.
         let on = ProcessInfo.processInfo.isLowPowerModeEnabled
+        if stopAsked { judge("low", on, "macOS confirms that Low Power Mode is on."); return }
         set("low", on ? .works : s?.lowPowerMode == true ? .partly : .fails, on ? "macOS confirms that Low Power Mode is on." : s?.lowPowerMode == true ? "Set, but macOS does not report it as on." : "macOS did not switch it on.")
         guard m.helperStatus?.highPowerSupported == true else { set("high", .missing, "macOS offers no High Power Mode here. Sustained performance then only switches Low Power Mode off."); _ = await send { _ in }; return }
         set("high", .running)
         s = await send { $0.enabled = false; $0.overclock = true }
         await pause(1)
         let high = s?.highPowerMode == true && !ProcessInfo.processInfo.isLowPowerModeEnabled
-        set("high", high ? .works : .fails, high ? "macOS took High Power Mode." : "macOS did not take it.")
+        judge("high", high, high ? "macOS took High Power Mode." : "macOS did not take it.")
     }
 
     private func fansAndMemory(_ m: AppModel, _ own: Int?, _ send: ((inout LimitConfig) -> Void) async -> HelperStatus?) async {
@@ -262,7 +267,7 @@ final class DeviceCheck: ObservableObject {
         if let size {
             let got = await Self.newProgramGPUMemory()
             let ok = got.map { abs($0 - size) <= 64 } ?? false
-            set("memory", ok ? .works : .fails, ok ? "A new program got \(size) MB instead of \(own ?? 0)." : "Asked for \(size) MB, a new program got \(got.map(String.init) ?? "no answer").")
+            judge("memory", ok, ok ? "A new program got \(size) MB instead of \(own ?? 0)." : "Asked for \(size) MB, a new program got \(got.map(String.init) ?? "no answer").")
         }
         guard !speeds.isEmpty else { return }
         var now = [Double]()
@@ -273,7 +278,7 @@ final class DeviceCheck: ObservableObject {
         }
         let ok = !now.isEmpty && zip(now, speeds).allSatisfy { abs($0 - Double($1)) < Double($1) * 0.1 }
         let text = "Asked for \(speeds.map(String.init).joined(separator: " / ")), turning at \(now.map { String(Int($0)) }.joined(separator: " / ")) rpm."
-        set("fans", ok ? .works : .fails, ok || s?.lastEvent.isEmpty != false ? text : text + " " + (s?.lastEvent ?? ""))
+        judge("fans", ok, ok || s?.lastEvent.isEmpty != false ? text : text + " " + (s?.lastEvent ?? ""))
     }
 
     private func light(_ m: AppModel) async {
@@ -282,7 +287,7 @@ final class DeviceCheck: ObservableObject {
         m.extraBrightness.start(); await pause(4)
         let f = m.extraBrightness.factor, top = ExtraBrightness.tableTop ?? 1
         m.extraBrightness.stop()
-        set("light", f > 1.05 && top > 1.05 ? .works : .fails, f > 1.05 ? String.localizedStringWithFormat("macOS allowed %.0f %% of the normal signal.", f * 100) : (m.extraBrightness.note ?? "macOS allowed nothing extra."))
+        judge("light", f > 1.05 && top > 1.05, f > 1.05 ? String.localizedStringWithFormat("macOS allowed %.0f %% of the normal signal.", f * 100) : (m.extraBrightness.note ?? "macOS allowed nothing extra."))
     }
 
     // MARK: result
@@ -321,7 +326,7 @@ struct CheckTab: View {
                     if check.running { ProgressView().controlSize(.small); Button("Stop") { check.stop() } }
                     else { Button(check.finishedAt == nil ? "Check now" : "Check again") { check.copied = false; Task { await check.run(model) } }.buttonStyle(.borderedProminent) }
                 }
-                Text("About one minute. Every control is switched on for a moment and its effect is measured: the GPU and CPU work hard, the fans get louder and the screen gets brighter. Then everything goes back to how it was. Save your work and stop heavy jobs first; busy apps are slowed for a few seconds.")
+                Text("About one minute. The GPU and CPU limits, energy modes, fans, GPU memory and Extra brightness are switched on for a moment and their effect is measured: the GPU and CPU work hard, the fans get louder and the screen gets brighter. Then everything goes back to how it was. Save your work and stop heavy jobs first; busy apps are slowed for a few seconds.")
                     .scaledFont(.caption).foregroundStyle(Ink.muted)
                 if !check.message.isEmpty { Text(check.message).scaledFont(.callout).foregroundStyle(Ink.warning) }
             }

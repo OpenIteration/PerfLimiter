@@ -48,9 +48,16 @@ enum RefreshRate {
         let now = "\(Int(current.rounded())) Hz"
         return most > Int(current.rounded()) ? now + " now, up to \(most) Hz" : now
     }
+    /// What the screen `id` can do; 0 when it is not in the list.
+    static func most(of id: CGDirectDisplayID, in screens: [(id: CGDirectDisplayID?, most: Int)]) -> Int {
+        screens.first { $0.id == id }?.most ?? 0
+    }
+    /// Both values from the screen with the menu bar. `NSScreen.main` is the one with the active window, which can be another.
     @MainActor static var line: String {
         let main = CGMainDisplayID()
-        return text(current: CGDisplayCopyDisplayMode(main)?.refreshRate ?? 0, most: NSScreen.main?.maximumFramesPerSecond ?? 0)
+        let number = NSDeviceDescriptionKey("NSScreenNumber")
+        let screens = NSScreen.screens.map { s in (id: s.deviceDescription[number] as? CGDirectDisplayID, most: s.maximumFramesPerSecond) }
+        return text(current: CGDisplayCopyDisplayMode(main)?.refreshRate ?? 0, most: most(of: main, in: screens))
     }
 }
 

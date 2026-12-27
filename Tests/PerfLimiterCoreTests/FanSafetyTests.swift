@@ -407,4 +407,11 @@ struct FanSafetyTests {
         for n in [own, guess, desktop] { #expect(!n.names.contains { $0.contains("CPU") || $0.contains("GPU") }) }
     }
 
+
+    @Test("A speed outside the range is reported as the speed that is held")
+    func outOfRangeSpeed() {
+        let r = Rig()
+        #expect(r.group.apply(rpm: 9999, token: r.token) == .applied([5777, 5777]))
+        #expect(r.group.apply(speeds: [500, 3000], token: r.token) == .applied([1350, 3000]))
+    }
 }

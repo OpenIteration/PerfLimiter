@@ -11,8 +11,10 @@ All notable changes to this project are documented here. The format follows
 See what is active, stop exactly one thing, look back at what the Mac did, and set limits for the work in front of you. The menu-bar panel
 is still the whole app if that is all you want.
 
-**Read this first.** The checks for this version ran on a Mac, but with a pretend helper and pretend hardware. No limit, fan or memory
-change of 2.6.0 has been made on a real Mac yet. The helper changed, so the app asks for **Update Helper…** (one administrator password).
+**Read this first.** Nothing of 2.6.0 has been tried on a physical Mac yet. On GitHub's virtual Macs, installing, updating, going back and
+removing worked with the real helper. They have no fans, no battery and no GPU power control, so none of those limits was tried. A CPU
+limit of 40 % slowed busy test programs there, and they ran at full speed again after it was switched off. The other
+checks used a pretend helper and pretend hardware. The helper changed, so the app asks for **Update Helper…** (one administrator password).
 [How to update, and how to go back](https://github.com/OpenIteration/PerfLimiter/blob/main/docs/upgrade.md).
 
 ### Added
@@ -115,10 +117,11 @@ change of 2.6.0 has been made on a real Mac yet. The helper changed, so the app 
 - **Optimize** is now one choice of **Disabled**, **Preview** and **On**, and its levels can be edited. As before, it does not start by
   itself when the app opens. **Resume Optimize after a normal restart** is new, and off until you choose it.
 - **Extra brightness** starts only when the normal brightness is at its maximum.
-- `plctl set` ends Sustained performance together with its full fan speed and larger GPU memory. In 2.5.0 those two stayed. A script that
-  needs them has to ask for them again.
+- `plctl set` and `plctl fan` end Sustained performance together with its full fan speed and larger GPU memory. In 2.5.0 `plctl set` left
+  both and `plctl fan` left the GPU memory. A script that needs them has to ask for them again.
 - `plctl`: a value or option it cannot read is refused and changes nothing. A later command without `--minutes` keeps the longer time that
-  was left. `plctl performance off` ends only that, and it and `plctl fan auto` leave app budgets alone.
+  was left. `plctl performance off` and `plctl overclock off` end Sustained performance, a fixed fan speed and a GPU memory size equal to
+  the offered one; CPU and GPU limits stay. In 2.5.0 they gave everything back, which `plctl off` still does. They and `plctl fan auto` leave app budgets alone.
 - PerfLimiter reads less often when nothing is on screen, and starts no GPU measurement while the Mac is too hot.
 
 ### Fixed
@@ -141,7 +144,8 @@ change of 2.6.0 has been made on a real Mac yet. The helper changed, so the app 
 - Quitting gives your limits back even while another logged-in person has PerfLimiter open.
 
 **Fans**
-- A fan that refuses its speed, or takes only part of it, goes back to macOS. If another tool changes one fan, all of them go back.
+- A fan that refuses its speed, or takes only part of it, goes back to macOS. If another tool changes one fan, PerfLimiter
+  lets go of all of them. On an M5 that fan keeps the other tool's speed.
 - A fixed speed that sleep or heat ended does not come back until you choose it again. A fan choice made during Sustained performance
   stays.
 
@@ -170,14 +174,18 @@ change of 2.6.0 has been made on a real Mac yet. The helper changed, so the app 
   Macs with a lot of memory.
 
 ### Not tested
-- **On real hardware: nothing of 2.6.0.** Limits, goals, profiles, stopping and restoring were tested with a pretend helper, the helper's
+- **On a physical Mac: nothing of 2.6.0.** Limits, goals, profiles, stopping and restoring were tested with a pretend helper, the helper's
   rules with pretend devices. Earlier results in the documents come from earlier versions.
-- A real update from 2.5.0, going back to 2.5.0, a restart, sleep, a second screen, two people logged in, and a chip hot enough to end a
-  fixed fan speed.
+- What was tried with the real helper, on 26 December 2026 on GitHub's virtual Macs (macOS 15.8 and 26.7): a fresh install,
+  the update from 2.4.2 and 2.5.0, going back, and removing. All of it worked, the app stayed open for 20 seconds, and saved levels were
+  kept. Those Macs have no fans, no battery and no GPU power control, so no fan, battery or GPU limit was tried.
+- A CPU limit of 40 % for the whole Mac (`plctl set --cpu 40`) slowed our own busy test programs there from 93 to 97 % of the CPU to 7 to
+  17 %, and `plctl off` gave them their speed back. They got less than 40 % because the work of macOS itself counts too and is never paused.
+- A restart, sleep, a second screen, two people logged in, and a chip hot enough to end a fixed fan speed.
 - **Install Helper** worked from a copy marked as downloaded on two virtual Macs (macOS 15 and 26). The install script changed after that,
   and 2.5.0 did not fail there, so the repair of "Bootstrap failed: 5" is not proven on a Mac that had it.
 - The new windows with a real pointer and with VoiceOver speaking. They were checked off screen.
-- Any Mac other than a MacBook Pro M4 Max, in any version.
+- Any physical Mac other than a MacBook Pro M4 Max, in any version.
 
 The app is signed ad hoc and not notarized by Apple.
 

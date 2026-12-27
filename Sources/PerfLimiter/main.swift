@@ -43,7 +43,7 @@ struct PerfLimiterApp: App {
             CommandGroup(after: .appSettings) {
                 Button("Find a Page or a Control…") { model.openPalette() }.keyboardShortcut("k", modifiers: .command)
                 Button("Restore Everything") { model.restoreEverything() }.keyboardShortcut("r", modifiers: [.command, .shift])
-                Button("Limit Performance On or Off") { model.switchLimits(!model.config.enabled) }.keyboardShortcut("l", modifiers: [.command, .shift])
+                Button("Limit Performance On or Off") { model.switchLimitsFromMenu() }.keyboardShortcut("l", modifiers: [.command, .shift])
                 Button("Apps and Budgets") { model.apps.openWindow() }.keyboardShortcut("a", modifiers: [.command, .shift])
                 Button("Replay the Past") { model.openSettings(tab: "replay") }.keyboardShortcut("h", modifiers: [.command, .shift])
             }

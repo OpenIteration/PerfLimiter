@@ -141,6 +141,10 @@ public final class HoldKeeper {
             admitted[id]!.background = false
         }
         if background.isEmpty { freeHeirs(of: confined) }                           // confinement is over
+        else {
+            let still = confinedLocked()
+            if !confined.isSubset(of: still) { freeHeirs(of: confined.union(still), except: still) }
+        }
         return Set(admitted.keys)
     }
     private var recorded: [ProcessIdentity: HoldEntry] = [:]
@@ -197,6 +201,38 @@ public final class HoldKeeper {
             for id in heirs where actuator.look(id) != .gone { _ = actuator.setBackground(id.pid, false) }
         }
         heirs = []; others = []
+    }
+
+    /// Some are let go while others stay confined: only what the confined ones started keeps the priority.
+    /// The record on disk still names the freed ones until the next plan, which is harmless.
+    private func freeHeirs(of all: Set<ProcessIdentity>, except still: Set<ProcessIdentity>) {
+        for _ in 0..<2 {
+            findHeirs(of: all)
+            if heirs.isEmpty { return }
+            let stay = started(by: still, notThrough: all.subtracting(still))
+            for id in heirs where !stay.contains(id) {
+                if actuator.look(id) != .gone { _ = actuator.setBackground(id.pid, false) }
+                heirs.remove(id)
+            }
+        }
+    }
+
+    /// What `confined` started, leaving out what came from a process in `freed`, unless another
+    /// confined one lies between the two: the nearest of them above a process decides.
+    private func started(by confined: Set<ProcessIdentity>, notThrough freed: Set<ProcessIdentity>) -> Set<ProcessIdentity> {
+        func below(_ roots: Set<ProcessIdentity>) -> Set<ProcessIdentity> { Set(actuator.offspring(of: roots).map(\.id)) }
+        var out: Set<ProcessIdentity> = [], roots = confined, cut = freed
+        var reached = below(roots)
+        while !roots.isEmpty {
+            let underFreed = below(cut)
+            out.formUnion(reached.subtracting(underFreed))
+            let inner = roots.intersection(underFreed)              // confined, below a freed one: looked at again from there
+            let innerReached = below(inner)
+            let innerCut = cut.intersection(innerReached)
+            if inner == roots, innerCut == cut { break }            // process groups can point in a circle
+            roots = inner; cut = innerCut; reached = innerReached
+        }
+        return out
     }
 
     @discardableResult

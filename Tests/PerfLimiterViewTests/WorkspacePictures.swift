@@ -51,9 +51,11 @@ private let apart = env["PERFLIMITER_PICTURES"] != nil && env["CFFIXED_USER_HOME
                 let (v, s) = window(m); await shoot(v, "palette-\(name)-\(t)", s, dark: dark)
             }
         }
-        let silent = model(); silent.config.enabled = true; silent.helperReachable = false
-        silent.workspace.open(silent.paletteItems); silent.workspace.type("off")
-        let (o, area) = window(silent); await shoot(o, "palette-off-silent", area, dark: false); silent.config.enabled = false
+        for size in [TextSize.standard, .largest] {
+            let silent = model(size: size); silent.config.enabled = true; silent.helperReachable = false
+            silent.workspace.open(silent.paletteItems); silent.workspace.type("off")
+            let (o, area) = window(silent); await shoot(o, "palette-off-silent-\(size)", area, dark: size == .largest); silent.config.enabled = false
+        }
         let m = model(helper: false, size: .largest); m.workspace.open(m.paletteItems); m.workspace.type("limit")
         let (v, s) = window(m); await shoot(v, "palette-200", s, dark: true)
     }

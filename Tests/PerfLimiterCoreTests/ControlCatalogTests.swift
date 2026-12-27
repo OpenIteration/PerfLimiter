@@ -33,4 +33,25 @@ import Foundation
         #expect(ControlCatalog.values(gpu, fields: [held]) == ["Now: 20.0 W · before PerfLimiter: 0.0 W"])
         #expect(ControlCatalog.values(ControlCatalog.entries.first { $0.id == "ane" }!, fields: [held]) == nil)
     }
+    private func held(_ name: String, _ value: Double, was: ControlValue) -> FieldStatus {
+        FieldStatus(key: FieldKey(name), title: "", unit: "", capability: .direct, method: "", original: was,
+                    requested: .number(value), applied: .number(value), state: .applied, note: "")
+    }
+    private func entry(_ id: String) -> CatalogEntry { ControlCatalog.entries.first { $0.id == id }! }
+    @Test func valuesHaveTheirUnits() {
+        #expect(ControlCatalog.values(entry("gpuMemory"), fields: [held("gpu.memory", 40_960, was: .number(0))]) == ["Now: 40 GB · before PerfLimiter: managed by macOS"])
+        #expect(ControlCatalog.values(entry("fans"), fields: [held("fan.speed", 3000, was: .systemManaged)]) == ["Now: 3000 rpm · before PerfLimiter: managed by macOS"])
+        #expect(ControlCatalog.values(entry("brightness"), fields: [held("display.brightness", 50, was: .number(80))]) == ["Now: 50 % · before PerfLimiter: 80 %"])
+    }
+    @Test func whatTheHelperHasNotSaidIsNotKnown() {
+        #expect(ControlCatalog.values(entry("lowPower"), fields: [], known: false)?.first?.hasPrefix("Not known") == true)
+        #expect(ControlCatalog.values(entry("brightness"), fields: [], known: false)?.first?.contains("has not changed it") == true)   // the app's own
+        let gpu = held("gpu.cap", 20_000, was: .systemManaged)
+        #expect(ControlCatalog.values(entry("gpu"), fields: [gpu], known: false)?.first?.hasPrefix("Now: 20.0 W") == true)
+    }
+    @Test func theBrightnessCeilingNamesBothItsSwitches() {
+        let e = entry("brightness")
+        #expect(e.activation.contains("Dim the built-in display while limits are on") && e.activation.contains("Optimize"))
+        #expect(e.reset.contains("switch the dimming off"))
+    }
 }

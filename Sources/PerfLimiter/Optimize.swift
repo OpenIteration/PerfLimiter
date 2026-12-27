@@ -140,7 +140,7 @@ extension AppModel {
         let remembered = UserDefaults.standard.bool(forKey: Self.resumeMark)
         UserDefaults.standard.removeObject(forKey: Self.resumeMark)
         guard OptimizeResume.resume(remembered: remembered, optedIn: resumeOptimizeAfterRestart, disabled: optimizeSettings.activation == .disabled,
-                                    helperReady: helperAccess == .ready,
+                                    helperReady: helperAccess.controls,
                                     restorePending: !(helperStatus?.restorePending ?? []).isEmpty || userFields.contains { $0.state == .restorePending },
                                     manualLimitsOn: config.enabled && config.automatic != true) else { return }
         note("Resuming Optimize after the restart, as you chose.")
@@ -160,8 +160,10 @@ extension AppModel {
         PolicyInput(time: ProcessInfo.processInfo.systemUptime,
                     batteryPercent: battery.facts.hasBattery && !battery.isStale(now: Date()) ? battery.facts.chargePercent : nil,
                     onAC: battery.onAC || (battery.hasArrived && !battery.facts.hasBattery), thermal: thermal, gpuSustained: gpuBusySeconds >= 15,
-                    allowed: consent.allows(.gpuPower) ? allowed : allowed.subtracting([.gpuCap]))
+                    allowed: consent.allows(.gpuPower) && !gpuLimitHeldBack ? allowed : allowed.subtracting([.gpuCap]))
     }
+    /// macOS has changed since the check passed, so the helper sets no GPU limit.
+    var gpuLimitHeldBack: Bool { helperStatus?.undocumentedHeld == true }
 
     /// What Optimize would do right now with the ticked controls. Changes nothing.
     var optimizePreview: Decision {
@@ -193,6 +195,7 @@ extension AppModel {
         policyState = PolicyState(); pauseUntil = nil; pauseUntilUnplugged = false; optimizePause = nil
         note("Optimize started with: \(used.map(Self.name).sorted().joined(separator: ", ")).")
         if used != optimizeAllowed { note("The GPU limit waits until you have allowed it.") }
+        else if used.contains(.gpuCap), gpuLimitHeldBack { note("GPU limit: " + OSGate.reason) }
         // Start from "no limits": the manual sliders must not apply for even a moment.
         config.linked = false; config.cpuLevel = 100; config.gpuLevel = 100; config.lowPowerModeAtOrBelow = nil; config.automatic = true; config.ownLevels = nil
         if config.enabled { applyNow(); optimizeTick(force: true) } else { setEnabled(true) }

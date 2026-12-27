@@ -105,6 +105,13 @@ struct SettingsRemoval {
     var directory: URL
     var removePreferences: () -> Void
 
+    /// `days`: the history stays, so how long it is kept stays too. Without it the next start would go back
+    /// to 7 days and drop everything older.
+    static func clear(_ defaults: UserDefaults, domain: String, keepingHistoryFor days: Int?) {
+        defaults.removePersistentDomain(forName: domain)
+        if let days, days != 7 { defaults.set(days, forKey: "historyRetentionDays") }
+    }
+
     func run() {
         removePreferences()
         for name in Self.files { try? FileManager.default.removeItem(at: directory.appendingPathComponent(name)) }

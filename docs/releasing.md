@@ -55,20 +55,25 @@ to be changed by hand. The helper would still accept its clients by identifier o
 
 ### Stop offering it
 
-The download buttons on the website and the "latest release" links follow GitHub's newest stable release.
+The "latest release" links follow GitHub's newest stable release, and so do the download buttons on the website when GitHub answers. Without
+JavaScript, or without an answer, visitors get the files written in the pages and in `site/data/release.json`. Those go on offering the bad
+version until you do step 2.
 
 1. Mark the bad release as a pre-release: `gh release edit vX.Y.Z --prerelease`. "Latest" then means the stable release
-   before it. Open the website and one download to see that it does.
-2. Say at the top of its notes what is wrong and which version to use. PerfLimiter does not update itself, so people who
+   before it.
+2. Run `python3 web/release.py --record`, which writes that earlier release into the pages and the record. Remove page text that names the
+   withdrawn version, because `web/check.py` refuses it. Run `web/stage.sh` and `python3 web/check.py`, commit, and merge. Then open the
+   website and one download, once with JavaScript switched off.
+3. Say at the top of its notes what is wrong and which version to use. PerfLimiter does not update itself, so people who
    already installed it keep it until they act.
-3. Fix forward with a new patch version. Don't move a published tag or replace its files: somebody may have checked their
+4. Fix forward with a new patch version. Don't move a published tag or replace its files: somebody may have checked their
    checksums.
 
 To undo a website change, see "Publish and undo" in [web/README.md](../web/README.md).
 
 ### Go back to an earlier version on a Mac
 
-1. In the app, **Settings ▸ Helper ▸ Uninstall…**. It gives every setting back first; if one cannot be restored, nothing is
+1. In the app, **Settings ▸ Helper ▸ Uninstall Helper…** (called **Uninstall…** up to 2.5.0). It gives every setting back first; if one cannot be restored, nothing is
    removed.
 2. Quit PerfLimiter and delete `/Applications/PerfLimiter.app`.
 3. Install the earlier version from [Releases](../../../releases), check its `.sha256`, and open it.
@@ -77,5 +82,5 @@ To undo a website change, see "Publish and undo" in [web/README.md](../web/READM
    nothing on the Mac is limited; run the command and install again.
 5. Choose **Install Helper…**.
 
-[upgrade.md](upgrade.md) has this as a checklist, with a backup first. Going back a version has not been tested. Your preferences stay, and an earlier version may not read all of them. Don't go
+[upgrade.md](upgrade.md) has this as a checklist, with a backup first. Going back from 2.6.0 worked on GitHub's virtual Macs on 26 December 2026; it has not been tried on a physical Mac. Your preferences stay, and an earlier version may not read all of them. Don't go
 back before 2.0.0: the older helper keeps no journal of what it changed.

@@ -21,7 +21,7 @@ private let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().d
         window.contentView = host
         wait(0.2)
     }
-    func wait(_ s: Double) { host.layoutSubtreeIfNeeded(); RunLoop.current.run(until: Date().addingTimeInterval(s)); host.layoutSubtreeIfNeeded() }
+    func wait(_ s: Double) { pass(s, for: host) }
     var pixels: Data {
         guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { return Data() }
         host.cacheDisplay(in: host.bounds, to: rep)
@@ -144,7 +144,8 @@ private var words: some View { VStack(alignment: .leading) { Text("CPU").bold();
     }
 }
 
-@MainActor @Suite struct DepthTests {
+/// One after the other: the steps of a leaning plate are counted for all plates together.
+@MainActor @Suite(.serialized) struct DepthTests {
     private func card(_ level: FeelLevel) -> some View { Card(depth: true) { words }.environment(\.feelLook, true).environment(\.feelLevel, level) }
 
     @Test func onlyAnOpenGateAsksForThePointer() {
@@ -190,18 +191,21 @@ private var words: some View { VStack(alignment: .leading) { Text("CPU").bold();
         #expect(t.last == .away)
     }
     /// The pointer rests on a card: the plate comes to rest, and from then on nothing is worked out for it.
-    @Test func sleepsWhenThePointerRests() {
+    @Test func sleepsWhenThePointerRests() async throws {
         let stage = Stage(card(.full))
         guard let t = stage.sensors.first else { Issue.record("no sensor"); return }
         let middle = stage.pixels, before = PlateTilt.steps
-        t.take(PointerPlace(x: 1, y: -1, inside: true)); stage.wait(1.0)
-        let settled = PlateTilt.steps, leaning = stage.pixels
-        #expect(settled > before && leaning != middle, "it did lean")
+        t.take(PointerPlace(x: 1, y: -1, inside: true))
+        await comes(stage.host, "it did lean") { stage.pixels != middle }
+        let leaning = try await atRest(stage.host) { stage.pixels }, settled = PlateTilt.steps
+        #expect(settled > before && leaning != middle, "and it stays so")
         stage.wait(1.0)
         #expect(PlateTilt.steps == settled && stage.pixels == leaning)
-        t.take(.away); stage.wait(1.0)
+        t.take(.away)
+        await comes(stage.host, "it leaves") { stage.pixels != leaning }
+        let last = try await atRest(stage.host) { stage.pixels }
+        #expect(last == middle, "back in the middle, with nothing left over")
         let home = PlateTilt.steps
-        #expect(stage.pixels == middle, "back in the middle, with nothing left over")
         stage.wait(1.0)
         #expect(PlateTilt.steps == home)
         print("depth: \(settled - before) steps to lean, \(home - settled) back, 0 at rest")

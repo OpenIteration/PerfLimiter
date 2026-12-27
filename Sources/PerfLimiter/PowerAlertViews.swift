@@ -25,8 +25,11 @@ extension AppModel {
         guard b.facts.hasBattery, !b.isStale(now: Date()) else { return }
         let due = PowerAlerts.evaluate(percent: b.facts.chargePercent, onAC: b.onAC, isCharging: b.isCharging, fullyCharged: b.fullyCharged,
                                        time: Date().timeIntervalSince1970, config: powerAlerts, state: &powerAlertState)
+        if let said = powerAlertSaid, !said.stillHolds(percent: b.facts.chargePercent, onAC: b.onAC, isCharging: b.isCharging, fullyCharged: b.fullyCharged, config: powerAlerts) {
+            powerAlertText = nil; powerAlertSaid = nil
+        }
         for a in due {
-            powerAlertText = a.text
+            powerAlertText = a.text; powerAlertSaid = a.alert
             logEvent(.reminder, a.text)
             if !b.simulated { ReminderNotifier.shared.post(note: a.text, title: "Battery", id: a.alert.rawValue) }
         }

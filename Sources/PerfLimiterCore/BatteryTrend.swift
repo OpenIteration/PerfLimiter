@@ -25,28 +25,52 @@ public enum BatteryTrend {
         c.firstWeekday = 2; c.minimumDaysInFirstWeek = 4
         return c
     }
+    /// Days were saved the way the person's region writes them: maybe in other digits, and in its calendar.
+    /// Its years tell which one, because all readings are from 2026 or later.
     private static func date(_ day: String) -> Date? {
-        let p = day.split(separator: "-").compactMap { Int($0) }
+        let p = day.split(separator: "-").compactMap { number($0) }
         guard p.count == 3, (1...12).contains(p[1]), (1...31).contains(p[2]) else { return nil }
-        return calendar.date(from: DateComponents(year: p[0], month: p[1], day: p[2]))
+        var c = calendar, year = p[0]
+        switch year {
+        case 1400..<1440: c = Calendar(identifier: .persian)
+        case 1440..<1500: c = Calendar(identifier: .islamicUmmAlQura)
+        case 2500..<2700: year -= 543                      // Buddhist: the same months and days
+        default: break
+        }
+        c.timeZone = calendar.timeZone
+        return c.date(from: DateComponents(year: year, month: p[1], day: p[2]))
+    }
+    private static func number(_ s: Substring) -> Int? {
+        var n = 0
+        guard !s.isEmpty, s.count <= 4 else { return nil }
+        for c in s {
+            guard let d = c.wholeNumberValue, (0...9).contains(d) else { return nil }
+            n = n * 10 + d
+        }
+        return n
+    }
+    /// "2026-12-21"
+    private static func plain(_ d: Date) -> String {
+        let c = calendar.dateComponents([.year, .month, .day], from: d)
+        return String(format: "%04d-%02d-%02d", c.year ?? 0, c.month ?? 0, c.day ?? 0)
     }
 
     public static func points(_ days: [BatteryDay]) -> [Point] {
         let dated = days.compactMap { d in date(d.day).flatMap { at in d.maxCapacityPercent.map { (at, d, $0) } } }.sorted { $0.0 < $1.0 }
         guard let first = dated.first?.0 else { return [] }
-        return dated.map { Point(x: calendar.dateComponents([.day], from: first, to: $0.0).day ?? 0, day: $0.1.day, capacity: $0.2, segment: $0.1.segment, cycles: $0.1.cycles) }
+        return dated.map { Point(x: calendar.dateComponents([.day], from: first, to: $0.0).day ?? 0, day: plain($0.0), capacity: $0.2, segment: $0.1.segment, cycles: $0.1.cycles) }
     }
 
     /// Oldest first. Periods with too few readings are left out.
     public static func periods(_ days: [BatteryDay], by span: Span) -> [Period] {
         var order: [String] = [], groups: [String: (label: String, segment: Int, days: [BatteryDay])] = [:]
-        for d in days.sorted(by: { $0.day < $1.day }) {
-            guard d.maxCapacityPercent != nil, let at = date(d.day) else { continue }
+        let read = days.filter { $0.maxCapacityPercent != nil }
+        let dated: [(at: Date, day: BatteryDay)] = read.compactMap { d in date(d.day).map { (at: $0, day: d) } }
+        for (at, d) in dated.sorted(by: { $0.at < $1.at }) {
             let label: String
-            if span == .month { label = String(d.day.prefix(7)) } else {
+            if span == .month { label = String(plain(at).prefix(7)) } else {
                 guard let start = calendar.dateInterval(of: .weekOfYear, for: at)?.start else { continue }
-                let c = calendar.dateComponents([.year, .month, .day], from: start)
-                label = String(format: "Week of %04d-%02d-%02d", c.year!, c.month!, c.day!)
+                label = "Week of " + plain(start)
             }
             let key = "\(d.segment)|\(label)"
             if groups[key] == nil { order.append(key); groups[key] = (label, d.segment, []) }

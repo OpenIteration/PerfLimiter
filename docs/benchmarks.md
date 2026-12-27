@@ -60,9 +60,9 @@ from the SSD.
 
 These four settings are the example in **Settings → AI models → Compare runs…**: [compare-runs.md](compare-runs.md).
 
-## CPU limit: synthetic integer load
+## CPU limit: synthetic floating-point load
 
-`scripts/benchmark.sh cpu`: 16 threads of integer work (`plbench cpu 16`).
+`scripts/benchmark.sh cpu`: 16 threads of floating-point work (`plbench cpu 16`).
 
 | Setting | CPU busy | Throughput | CPU power | Whole Mac |
 |---|---:|---:|---:|---:|

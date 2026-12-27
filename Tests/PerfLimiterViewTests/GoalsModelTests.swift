@@ -17,6 +17,8 @@ import PerfLimiterCore
     var blocked: String?
     var ready = true, gone = false, switching = false, onAC = false
     var screen = ConsoleOwner.Screen.mine
+    /// Fans or GPU memory stay held without the limits.
+    var holdsMore = false
     var time = Date(timeIntervalSince1970: 1_800_000_000)
     var journal: [GoalRun?] = []
     var journalWorks = true
@@ -51,6 +53,7 @@ import PerfLimiterCore
             stayAwake: { [unowned self] m in awake = awakeRefused ? nil : time.addingTimeInterval(Double(m) * 60); return awake },
             endAwake: { [unowned self] in awake = nil }, awakeEnd: { [unowned self] in awakeEnd },
             ready: { [unowned self] in ready }, settled: { [unowned self] in settled }, gone: { [unowned self] in gone }, switching: { [unowned self] in switching }, screen: { [unowned self] in screen },
+            holdsMore: { [unowned self] in holdsMore },
             save: { [unowned self] in saved = $0 }, journal: { [unowned self] in if journalWorks || $0 == nil { journal.append($0) }; return journalWorks },
             deliver: { [unowned self] in delivered += 1 },
             watch: { [unowned self] f in changed = f; return AnyCancellable { [weak self] in self?.changed = nil } },
@@ -272,6 +275,44 @@ import PerfLimiterCore
         #expect(d.goals.ending == .otherPerson && d.asked.count == asked)
         d.screen = .mine; d.goals.tick()
         #expect(d.goals.run == nil && d.levels == own)
+    }
+    /// The login window may switch off, but not on. So what goes back with the limits off does not wait there.
+    @Test func atTheLoginWindowLimitsEndOnTimeAndNoneAreSwitchedOn() {
+        let d = GoalDesk()
+        d.start(.quiet)
+        d.screen = .nobody; d.time += 7200; d.goals.tick()
+        #expect(d.goals.run == nil && d.levels == own && d.journal.last! == nil)
+        d.screen = .mine; d.levels = Levels(on: true, cpu: 90, gpu: 80)
+        d.start(.quiet)
+        let asked = d.asked.count
+        d.screen = .nobody; d.time += 7200; d.goals.tick()
+        #expect(d.goals.ending == .timeUp && d.asked.count == asked && d.levels == on, "it was on before, so it waits")
+        d.screen = .mine; d.goals.tick()
+        #expect(d.goals.run == nil && d.levels == Levels(on: true, cpu: 90, gpu: 80))
+    }
+    /// With fans or GPU memory held, the request that ends the limits still holds something and would not be taken there.
+    @Test func atTheLoginWindowAGoalWaitsWhileSomethingElseStaysHeld() {
+        let d = GoalDesk()
+        d.holdsMore = true
+        d.start(.quiet)
+        let asked = d.asked.count, written = d.journal.count
+        d.screen = .nobody; d.time += 7200; d.goals.tick(); d.goals.tick()
+        #expect(d.goals.ending == .timeUp && d.goals.run != nil && d.asked.count == asked && d.levels == on)
+        #expect(d.journal.count == written && d.journal.last! != nil, "the record of the own setting stays")
+        d.screen = .mine; d.goals.tick()
+        #expect(d.goals.run == nil && d.levels == own && d.journal.last! == nil)
+    }
+    /// The limits are off already, and only the sliders go back: that request holds the fans too.
+    @Test func atTheLoginWindowSlidersWaitWhileSomethingElseStaysHeld() {
+        let d = GoalDesk()
+        d.holdsMore = true
+        d.start(.quiet)
+        d.screen = .nobody; d.levels.on = false
+        let asked = d.asked.count
+        d.goals.stop()
+        #expect(d.goals.run != nil && d.asked.count == asked && d.levels.cpu == 60)
+        d.holdsMore = false; d.goals.tick()
+        #expect(d.goals.run == nil && d.levels == own, "given back meanwhile, so nothing is in the way")
     }
     @Test func theAdapterEndsABatteryDeadline() {
         let d = GoalDesk()

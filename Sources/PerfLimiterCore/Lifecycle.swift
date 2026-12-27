@@ -87,13 +87,21 @@ public enum HelperLifecycle {
         do { _ = try store.load() } catch { lift() }
     }
 
+    /// Whether an app that left is dealt with by `appQuit`. `ends`: the limits end with it (AppSessions).
+    /// With the limits off nobody owns them, and an unfinished restore is tried again whoever quits:
+    /// that only gives settings back.
+    public static func quitMatters(ends: Bool, clean: Bool, mode: ControlCoordinator.Mode) -> Bool {
+        ends || (clean && mode == .recoveryPending)
+    }
+
     /// The last app connection ended. `release` gives everything back. nil = nothing was held.
+    /// With the limits off already, a quit tries once more what could not be given back then.
     /// `poweringOff` is the app's own notice (RestartResume.swift); the loginwindow notices
     /// recorded in the mark count as well.
     public static func appQuit(_ s: inout LifecycleState, core: ControlCoordinator, clean: Bool, automatic: Bool,
                                poweringOff: Bool = false, now: Date,
                                release: () -> RestoreReport) -> RestoreReport? {
-        guard core.mode == .managing else { return nil }
+        guard core.mode == .managing else { return core.mode == .recoveryPending ? core.retryPending() : nil }
         // Quitting by hand ends the limits for good. A quit that macOS asked for keeps them for a
         // helper start that follows soon (the app's notice also comes at a log out, so a restart
         // right after one counts): never after a crash, never Optimize's temporary levels, and

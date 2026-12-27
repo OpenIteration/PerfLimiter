@@ -98,7 +98,7 @@ private func words(_ p: GoalPlan) -> [String] { p.changes.map(\.words) }
     }
     @Test func appsAreAddedOnceAndNeverCostABudget() {
         let g = quiet { $0.neverPause = ["Music", "music", " Mail ", "Xcode"] }
-        let p = GoalPlanner.plan(g, mac { $0.neverPause = ["mail"]; $0.budgeted = ["Xcode"] })
+        let p = GoalPlanner.plan(g, mac { $0.neverPause = ["mail"]; $0.budgeted = [BudgetedApp("Xcode")] })
         #expect(p.addsNeverPause == ["Music"] && p.conflicts.contains { $0.hasPrefix("Xcode has a CPU budget") })
         #expect(GoalPlanner.plan(g, mac { $0.neverPause = (0..<AppRuleBook.maxExcluded).map(String.init) }).addsNeverPause.isEmpty)
     }

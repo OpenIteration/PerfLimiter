@@ -40,6 +40,13 @@ import PerfLimiterCore
     func dropWaiting() { waiting = nil; comparable = false; problem = nil }
     func couldNotOpen(_ why: String) { note = nil; problem = why + " Nothing was changed." }
 
+    /// What to do with the answer. Shares of a graphics card's limit are not positions of this Mac's slider.
+    static func next(_ kind: RunSet.TargetKind, staysAsIs: Bool) -> String {
+        if staysAsIs { return "Read only. Nothing was changed." }
+        return kind == .mac ? "Read only. To try this target, set the GPU slider yourself."
+            : "Read only. This target is a share of a graphics card’s power limit, not of this Mac’s GPU slider."
+    }
+
     func resetGoal() { goal = .start }
     func clear() { mine = nil; waiting = nil; comparable = false; problem = nil; showing = .nothing; goal = .start; note = "Cleared. Nothing was kept." }
     func copy(to board: NSPasteboard = .general) {
@@ -191,7 +198,7 @@ private struct Decision: View {
                     bar("Chip power", choice.chosen.powerRatio, RunWords.percent(choice.chosen.powerRatio), mark: nil, .secondary)
                 }
                 .accessibilityHidden(true)
-                Label(choice.staysAsIs ? "Read only. Nothing was changed." : "Read only. To try this target, set the GPU slider yourself.", systemImage: "eye").scaledFont(.caption).foregroundStyle(Ink.muted)
+                Label(RunDesk.next(set.targetKind, staysAsIs: choice.staysAsIs), systemImage: "eye").scaledFont(.caption).foregroundStyle(Ink.muted)
             }
             .frame(maxWidth: .infinity, alignment: .leading).padding(4)
         }
@@ -260,12 +267,12 @@ private struct RunTable: View {
 struct CompareRunsButton: View {
     /// The sheet needs the text size only; the page itself is given nothing of the app.
     let textSize: TextSize
-    @StateObject private var sheet = SheetState()
+    @ObservedObject var sheets: OpenSheets
     var body: some View {
-        Button("Compare runs…") { sheet.desk = RunDesk() }
-            .sheet(isPresented: Binding(get: { sheet.desk != nil }, set: { if !$0 { sheet.desk = nil } })) {
-                if let desk = sheet.desk {
-                    PageSheet(done: { sheet.desk = nil }) { CompareRunsPage(desk: desk, chooseFile: { choose(into: desk) }) }.appAccessibility(textSize)
+        Button("Compare runs…") { sheets.runs = RunDesk() }
+            .sheet(isPresented: sheets.isOpen(\.runs)) {
+                if let desk = sheets.runs {
+                    PageSheet(done: { sheets.runs = nil }) { CompareRunsPage(desk: desk, chooseFile: { choose(into: desk) }) }.appAccessibility(textSize)
                 }
             }
     }
@@ -281,5 +288,4 @@ struct CompareRunsButton: View {
         case .failure(let p): desk.couldNotOpen(p.text)
         }
     }
-    @MainActor private final class SheetState: ObservableObject { @Published var desk: RunDesk? }
 }

@@ -48,6 +48,8 @@ check "a combined figure with its range" 'echo "$out" | grep -Eq "^combined: [0-
 check "short-lived children are listed, not measured" 'echo "$out" | grep -Eq "^  sleep ×[0-9]+"'
 check "a pid that is not there is refused" '! scripts/measure-overhead.sh 3 none 999999 >/dev/null 2>&1'
 check "zero runs are refused" '! RUNS=0 WARMUP=0 SETTLE=0 scripts/measure-overhead.sh 3 none "$stand" >/dev/null 2>&1'
+refused() { RUNS=3 WARMUP=0 SETTLE=0 arguments "$@" >/dev/null 2>&1; [ $? = 2 ]; }
+check "bad arguments end with 2" 'refused && refused 3 none && refused 0 none 1 && refused x none 1'
 
 [ $failed = 0 ] && echo "All overhead-script checks passed." || echo "Some overhead-script checks failed."
 exit $failed

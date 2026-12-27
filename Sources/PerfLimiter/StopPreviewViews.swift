@@ -87,7 +87,8 @@ extension AppModel {
         stops.owed = nil
         // A newer choice, here or with plctl, is not undone by an older Off.
         guard !config.enabled, !overclockOn else { return false }
-        let mine = owed.session != nil && s.config.session == owed.session
+        // The helper started again in between and took the limits up by itself: a new number, and nobody's new choice.
+        let mine = s.resumed == true || owed.session != nil && s.config.session == owed.session
         guard mine || !s.config.wantsManaging else { return false }
         let budgets = owed.everything && (s.appBudgetCount ?? 0) > 0
         let holds = s.config.enabled || s.config.wantsOverclock || s.config.wantsManaging && !heldAlone
@@ -119,6 +120,8 @@ extension AppModel {
     /// The note of the last Restore everything follows what the helper finished by itself since.
     func followRestore(_ s: HelperStatus) {
         if stops.retryNote != nil, pendingNotice == nil { stops.retryNote = nil }
+        // "Switch limits off" got no answer then, and the helper says now that they are off.
+        if !s.config.enabled, restoreNote == OffWords.answer(stillOn: nil) { restoreNote = nil }
         guard restoreNote != nil, s.restorePending.isEmpty, !userFields.contains(where: { $0.state == .restorePending }) else { return }
         switch stops.result {
         case .pending, .helperSilent:
@@ -136,7 +139,7 @@ extension AppModel {
         let time = Date().formatted(date: .omitted, time: .shortened)
         if pendingNotice != nil {
             stops.retryNote = s == nil && helperInstalled ? "The helper did not answer at \(time)." : "Tried again at \(time), still not back."
-        } else if s != nil || !helperInstalled { restoreNote = "It is given back now, and a reading confirms it." }
+        } else if s != nil || !helperInstalled { restoreNote = "Nothing is waiting to be given back any more. A setting you changed yourself stays as you set it." }
         if let said = pendingNotice == nil ? restoreNote : stops.retryNote { AccessibilityNotification.Announcement(said).post() }
     }
 

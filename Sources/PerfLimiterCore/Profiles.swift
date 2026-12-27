@@ -12,14 +12,14 @@ public struct Levels: Codable, Equatable, Sendable {
 }
 
 public struct TimeWindow: Codable, Equatable, Sendable {
-    /// Minutes after midnight. A window whose end is not after its start runs over midnight.
+    /// Minutes after midnight. A window whose end is not after its start runs over midnight, so the same
+    /// start and end is a whole day.
     public var start: Int, end: Int
     /// 1 = Sunday … 7 = Saturday: the day the window starts on. Empty = every day.
     public var days: Set<Int>
     public init(start: Int, end: Int, days: Set<Int> = []) { self.start = start; self.end = end; self.days = days }
 
     public func contains(minute: Int, weekday: Int) -> Bool {
-        guard start != end else { return false }
         func on(_ day: Int) -> Bool { days.isEmpty || days.contains(day) }
         if start < end { return minute >= start && minute < end && on(weekday) }
         return (minute >= start && on(weekday)) || (minute < end && on(weekday == 1 ? 7 : weekday - 1))
@@ -110,6 +110,19 @@ public enum ProfileRules {
         func rank(_ p: Profile) -> Int { p.frontApp != nil ? 0 : p.window != nil ? 1 : 2 }
         guard let best = fitting.min(by: { (rank($0.element), $0.offset) < (rank($1.element), $1.offset) })?.element else { return nil }
         return Match(profile: best, conflicts: fitting.map(\.element).filter { $0.id != best.id && $0.levels != best.levels }.map(\.name))
+    }
+}
+
+/// The person's own setting while a profile is on, kept on disk: the helper stores the profile's sliders,
+/// and after a quit or a crash nothing else would know the person's.
+public struct ProfileReturn: Codable, Equatable, Sendable {
+    public var own: Levels, put: Levels
+    public init(own: Levels, put: Levels) { self.own = own; self.put = put }
+    /// The own sliders for the next start, which never switches anything on. nil when limits are on, or the
+    /// sliders are no longer the profile's: then they are somebody's choice.
+    public func sliders(from now: Levels) -> Levels? {
+        guard !now.on, now.cpu == put.cpu, now.gpu == put.gpu, now.linked == put.linked else { return nil }
+        return Levels(on: false, cpu: own.cpu, gpu: own.gpu, linked: own.linked)
     }
 }
 

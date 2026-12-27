@@ -17,7 +17,7 @@ private let game = Profile(id: "g", name: "G", cpu: 100, gpu: 100, frontApp: "a.
         #expect(w.contains(minute: 23 * 60, weekday: 6) && w.contains(minute: 6 * 60, weekday: 7))
         #expect(!w.contains(minute: 6 * 60, weekday: 6) && !w.contains(minute: 7 * 60, weekday: 7) && !w.contains(minute: 23 * 60, weekday: 7))
         #expect(TimeWindow(start: 60, end: 120).contains(minute: 60, weekday: 3))
-        #expect(!TimeWindow(start: 60, end: 60).contains(minute: 60, weekday: 3))
+        #expect(TimeWindow(start: 60, end: 60).contains(minute: 60, weekday: 3))            // a whole day
         #expect(w.words == "22:00 to 07:00, Fri")
     }
     @Test func appThenTimeThenPowerAndConflictsAreNamed() {

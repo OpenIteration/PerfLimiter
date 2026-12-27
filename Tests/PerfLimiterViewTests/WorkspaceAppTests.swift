@@ -11,20 +11,21 @@ private let isolated = HelperClient.pictures && HelperClient.isolated && Process
 
 @MainActor private final class Bench {
     let model: AppModel, window: NSWindow, host: NSHostingView<AnyView>
-    init(helper: Bool = true) {
+    init(helper: Bool = true, before: (AppModel) -> Void = { _ in }) {
         _ = NSApplication.shared
         model = AppModel(); model.stopMonitoring()
         model.helperInstalled = helper; model.helperReachable = helper; model.helperOutdated = false
         var s = HelperStatus(); s.overclockAvailable = true; s.gpuMemoryRange = GPUMemoryRange(totalMB: 49_152, defaultMB: 36_864); model.helperStatus = helper ? s : nil
         var t = TelemetrySample(); t.memTotalGB = 48; t.memUsedGB = 24; t.systemPowerW = 20; t.batteryPercent = 0.8; t.fanRPM = [1200]; model.sample = t
         var b = BatteryReading.notYet; b.takenAt = Date(); b.facts.hasBattery = true; b.facts.chargePercent = 80; b.onAC = true; model.battery = b
+        before(model)
         host = NSHostingView(rootView: AnyView(SettingsView().environmentObject(model)))
         host.frame = NSRect(x: 0, y: 0, width: 900, height: 560)
         window = NSWindow(contentRect: host.frame, styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false; window.contentView = host
         host.layoutSubtreeIfNeeded()
     }
-    static func made(helper: Bool = true) async -> Bench { let b = Bench(helper: helper); await b.turn(0.2); return b }
+    static func made(helper: Bool = true, before: (AppModel) -> Void = { _ in }) async -> Bench { let b = Bench(helper: helper, before: before); await b.turn(0.2); return b }
     /// Waits, so that the blocks on the main queue run as well.
     func turn(_ s: Double) async { host.layoutSubtreeIfNeeded(); try? await Task.sleep(nanoseconds: UInt64(s * 1e9)); host.layoutSubtreeIfNeeded() }
     func marked() async { for _ in 0..<60 where SpotMark.last == nil { await turn(0.02) } }
@@ -63,6 +64,7 @@ extension WholeApp { @MainActor @Suite(.serialized, .enabled(if: isolated)) stru
         b.model.go(to: "limits", .fans)
         await b.turn(1)
         let s = try #require(b.page)
+        await until(b.host) { s.contentView.bounds.minY > 200 }
         #expect(s.contentView.bounds.minY > 200, "\(s.contentView.bounds) of \(s.documentView?.frame ?? .zero)")
     }
     @Test func linkedThereIsOneSliderForBoth() async {
@@ -102,15 +104,15 @@ extension WholeApp { @MainActor @Suite(.serialized, .enabled(if: isolated)) stru
         b.model.config.enabled = true; #expect(b.model.paletteItems.contains { $0.id == "action.limitsOff" })
         b.model.config.enabled = false
     }
-    /// Nothing could be sent, so nothing is switched and the reason is on the row. The switch itself is shown.
-    @Test func withoutAnAnswerFromTheHelperLimitsOffOnlySaysWhy() async throws {
+    /// The Off is kept for when the helper answers. What is said then: WholeAppHardware.
+    @Test func withoutAnAnswerFromTheHelperLimitsOffIsKept() async throws {
         let b = await Bench.made(), m = b.model
         m.config.enabled = true; m.config.session = 5; m.helperReachable = false
         let off = try #require(m.paletteItems.first { $0.id == "action.limitsOff" })
-        #expect(off.limit(m.paletteFacts)?.text == "Needs the helper, which does not answer.")
-        SpotMark.last = nil; m.run(off); await b.marked()
-        #expect(m.config.enabled && m.config.session == 5 && m.settingsTab == "limits" && SpotMark.last == .limitSwitch)
-        m.config = LimitConfig()
+        #expect(off.limit(m.paletteFacts) == nil)
+        m.run(off)
+        #expect(!m.config.enabled && m.stops.owed?.session == 5)
+        m.config = LimitConfig(); m.stops.owed = nil; m.restoreNote = nil
     }
     @Test func theNamesOfTheProfilesLeadToProfiles() async {
         let b = await Bench.made(), i = PaletteIndex(b.model.paletteItems)
@@ -183,6 +185,32 @@ extension WholeApp { @MainActor @Suite(.serialized, .enabled(if: isolated)) stru
         b.model.arrangePanel { $0.hide(.fans, true) }; await b.turn(0.1)
         #expect(b.model.workspace.trail.changes.count == 1 && b.window.undoManager?.undoActionName == "Readings in the panel", "one change, and in the Edit menu too")
         b.window.undoManager?.undo(); await b.turn(0.1); #expect(b.model.panelChoice.shows(.fans) && b.model.workspace.trail.last == nil)
+    }
+    /// Changed before the Settings window was there: ⌘Z takes them back too, one at a time and the newest first.
+    @Test func theEditMenuKnowsWhatWasChangedBeforeTheWindow() async throws {
+        let b = await Bench.made { m in
+            m.arrangePanel { $0.hide(.fans, true) }
+            let old = OwnSettings.values(m); m.appearance = .light
+            m.noteSettings(from: old, to: OwnSettings.values(m), undo: nil)
+        }
+        let m = b.model, undo = try #require(b.window.undoManager)
+        #expect(m.workspace.trail.changes.count == 2 && undo.undoActionName == "Appearance", "\(undo.undoActionName)")
+        undo.undo(); await b.turn(0.1)
+        #expect(m.appearance == .system && !m.panelChoice.shows(.fans) && undo.undoActionName == "Readings in the panel")
+        undo.undo(); await b.turn(0.1)
+        #expect(m.panelChoice.shows(.fans) && !undo.canUndo && m.workspace.trail.last == nil)
+    }
+    /// A newer change in the panel, while the palette is open, is not what its row names.
+    @Test func theUndoRowTakesBackWhatItNames() async throws {
+        let b = await Bench.made(), m = b.model
+        m.appearance = .light; await b.turn(0.05)
+        m.togglePalette()
+        let row = try #require(m.workspace.hits.first { $0.id == "action.undo" })
+        #expect(row.title == "Undo: Appearance")
+        m.arrangePanel { $0.hide(.fans, true) }
+        m.run(row); await b.turn(0.1)
+        #expect(m.appearance == .system && !m.panelChoice.shows(.fans) && m.workspace.trail.last?.title == "Readings in the panel")
+        m.undoLastSetting(); await b.turn(0.05); #expect(m.panelChoice.shows(.fans))
     }
     /// In VoiceOver's list of buttons each reading has a name of its own, and what the short row leaves out is said.
     @Test func eachReadingHasASpokenName() async {

@@ -44,33 +44,80 @@ struct SeveralBudgetsButton: View {
     var body: some View {
         Button("Budget several apps…") { sheet.chosen = []; sheet.open = true }
             .controlSize(.small).disabled(!apps.helperCanBudget)
-            .sheet(isPresented: $sheet.open) { picker }
+            .sheet(isPresented: $sheet.open) { BudgetPicker(apps: apps, sheet: sheet) }
+    }
+}
+
+struct BudgetPicker: View {
+    @ObservedObject var apps: AppsModel
+    @ObservedObject var sheet: SeveralBudgetsButton.Sheet
+
+    /// Every app that could have one, whatever the list behind shows. By name, so that no row moves under the pointer.
+    static func offered(_ items: [AppListItem], hasBudget: (AppListItem) -> Bool) -> [AppListItem] {
+        items.filter { !$0.background && $0.lock == nil && !hasBudget($0) }.sorted { a, b in
+            let n = a.name.localizedStandardCompare(b.name)
+            return n == .orderedSame ? a.id.pid < b.id.pid : n == .orderedAscending
+        }
     }
 
-    private var picker: some View {
-        let items = apps.windowOrder.compactMap { apps.item($0) }.filter { $0.lock == nil && apps.managed[$0.id]?.rule == nil }
+    var body: some View {
+        let items = Self.offered(apps.items) { apps.managed[$0.id]?.rule != nil }
         let choices = items.map { apps.quickChoice($0) }
         let rows = QuickBudget.preview(choices, chosen: sheet.chosen, helperCanBudget: apps.helperCanBudget, budgetsInUse: apps.budgetCount)
-        return VStack(alignment: .leading, spacing: 8) {
-            Text("At most one core each, for a while").scaledFont(.headline)
-            List(choices, id: \.key) { c in
-                Toggle(c.name, isOn: Binding(get: { sheet.chosen.contains(c.key) }, set: { if $0 { sheet.chosen.insert(c.key) } else { sheet.chosen.remove(c.key) } }))
+        BudgetForm(choices: choices, rows: rows, chosen: $sheet.chosen, seconds: $sheet.seconds, cancel: { sheet.open = false }) {
+            let apply = Set(rows.filter(\.applies).map(\.key))
+            for i in items where apply.contains(i.id.description) { apps.quickBudget(i.id, seconds: sheet.seconds) }
+            sheet.open = false
+        }
+    }
+}
+
+/// What the sheet looks like. It knows no app model, so a test can draw it.
+struct BudgetForm: View {
+    let choices: [QuickBudget.Choice], rows: [QuickBudget.Row]
+    @Binding var chosen: Set<String>
+    @Binding var seconds: Double
+    let cancel: () -> Void, apply: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("At most one core each, for a while").scaledFont(.headline).fixedSize(horizontal: false, vertical: true)
+            if choices.isEmpty { nothing } else {
+                list
+                // Many ticked apps or large text scroll here; the buttons below stay in the sheet.
+                ViewThatFits(in: .vertical) { words; ScrollView { words }.scrollIndicators(.visible).frame(height: 160) }
             }
-            .frame(minHeight: 160)
-            ForEach(rows, id: \.key) { Text($0.text).scaledFont(.caption).fixedSize(horizontal: false, vertical: true) }
-            Picker("For", selection: $sheet.seconds) { ForEach(QuickBudget.lengths, id: \.seconds) { Text($0.title).tag($0.seconds) } }.fixedSize()
-            Text(QuickBudget.honest).scaledFont(.caption).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
+            Picker("For", selection: $seconds) { ForEach(QuickBudget.lengths, id: \.seconds) { Text($0.title).tag($0.seconds) } }.fixedSize()
             HStack {
                 Spacer()
-                Button("Cancel") { sheet.open = false }.keyboardShortcut(.cancelAction)
-                Button("Apply") {
-                    let apply = Set(rows.filter(\.applies).map(\.key))
-                    for i in items where apply.contains(i.id.description) { apps.quickBudget(i.id, seconds: sheet.seconds) }
-                    sheet.open = false
-                }
-                .disabled(!rows.contains(where: \.applies))
+                Button("Cancel", action: cancel).keyboardShortcut(.cancelAction)
+                Button("Apply", action: apply).disabled(!rows.contains(where: \.applies))
             }
         }
         .padding().frame(width: 420, height: 520)
+    }
+
+    @ViewBuilder private var nothing: some View {
+        Text("No running app can be given a budget now. Those that have one are under Managed.")
+            .scaledFont(.callout).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
+        Spacer(minLength: 0)
+    }
+    private var list: some View {
+        List(choices, id: \.key) { c in
+            Toggle(c.name, isOn: Binding(get: { chosen.contains(c.key) }, set: { if $0 { chosen.insert(c.key) } else { chosen.remove(c.key) } }))
+        }
+        .frame(minHeight: 160)
+    }
+    /// The warning and the apps left out come first: they are what must be seen when this scrolls.
+    private var words: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(QuickBudget.honest).scaledFont(.caption).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
+            lines(rows.filter { !$0.applies })
+            lines(rows.filter(\.applies))
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+    private func lines(_ some: [QuickBudget.Row]) -> some View {
+        ForEach(some, id: \.key) { Text($0.text).scaledFont(.caption).fixedSize(horizontal: false, vertical: true) }
     }
 }

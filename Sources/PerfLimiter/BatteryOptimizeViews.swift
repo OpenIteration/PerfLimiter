@@ -131,7 +131,8 @@ struct OptimizeTab: View {
                     .scaledFont(.caption).foregroundStyle(Ink.muted)
             } header: { Text("Optimize").spot(.optimize) }
 
-            if model.optimizeOn, let d = model.optimizeDecision {
+            // Paused, its changes are released.
+            if model.optimizeOn, model.optimizePause == nil, let d = model.optimizeDecision {
                 DecisionSection(decision: d, ends: model.optimizeEnds, undo: model.undoOptimizeDecision)
             }
 
@@ -146,6 +147,9 @@ struct OptimizeTab: View {
                         }
                         Text(model.optimizeDropped.contains(c) ? "You changed this yourself — Optimize has let go of it." : explain(c))
                             .scaledFont(.caption).foregroundStyle(Ink.muted)
+                        if c == .gpuCap, model.gpuLimitHeldBack {
+                            Text(OSGate.reason).scaledFont(.caption).foregroundStyle(Ink.warning).fixedSize(horizontal: false, vertical: true)
+                        }
                     }
                 }
             } header: { Text("What Optimize may change").spot(.optimizeControls) }
@@ -190,7 +194,7 @@ struct OptimizeTab: View {
         if model.battery.simulated { return "TEST MODE — simulated battery level. " + (model.optimizeDecision?.why ?? "") }
         if !model.optimizeOn {
             return model.optimizeSettings.activation == .disabled ? "Nothing is worked out and nothing is changed."
-                                                                  : "It starts only when you press Start, and never by itself unless you choose resuming below."
+                                                                  : "It starts only when you choose On or press Start Optimize, and never by itself unless you choose resuming below."
         }
         return model.optimizeDecision?.why ?? ""
     }

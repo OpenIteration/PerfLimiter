@@ -455,6 +455,7 @@ private final class PretendHelper: HelperClient {
         await a.settle()
         let later = UnsafeMutablePointer<Double>.allocate(capacity: 1); later.pointee = 0
         var hands = m.goalHands(GoalStore(path: "/nowhere/goals.json"))
+        #expect(hands.holdsMore(), "the fans and the GPU memory stay when the limits go off")
         let real = hands.situation
         hands.situation = { var s = real($0); s.now += later.pointee; return s }
         m.goals = GoalsModel(goals: Goal.examples, hands: hands)
@@ -548,6 +549,7 @@ private final class PretendHelper: HelperClient {
         m.config.cpuLevel = before.cpu; m.config.gpuLevel = before.gpu
         if before.on { m.setEnabled(true); await a.settle() }
         var hands = m.goalHands(GoalStore(path: "/nowhere/goals.json"))
+        #expect(!hands.holdsMore(), "limits alone are not in the way")
         hands.stayAwake = { [unowned m] minutes in m.keepAwakeEnds = Date().addingTimeInterval(Double(minutes) * 60); return m.keepAwakeEnds }
         hands.endAwake = { [unowned m] in m.keepAwakeEnds = nil }
         m.goals = GoalsModel(goals: Goal.examples, hands: hands)

@@ -22,6 +22,12 @@ extension AppModel {
         byHand()
         setEnabled(on)
     }
+    /// The menu command. It works from any window, and the question before the first use is drawn only in the panel
+    /// and on the Limits page: without the panel, that page is opened.
+    func switchLimitsFromMenu() {
+        switchLimits(!config.enabled)
+        if activationAsking, !panelVisible { go(to: "limits", .limitSwitch) }
+    }
     func acceptActivation() {
         guard activationAsking else { return }
         if !HelperClient.readOnly { firstActivation.accept() }

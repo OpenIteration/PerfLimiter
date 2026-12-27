@@ -19,7 +19,7 @@ struct DecisionSection: View {
     /// "brightness: not approved, left alone" in words.
     static func skippedLines(_ d: Decision) -> [String] {
         d.skipped.compactMap { line in
-            OptimizeControl(rawValue: String(line.prefix { $0 != ":" })).map { "Skipped: \(AppModel.name($0)), which is not switched on or which you took back." }
+            OptimizeControl(rawValue: String(line.prefix { $0 != ":" })).map { "Skipped: \(AppModel.name($0)), which is not switched on, is held back, or which you took back." }
         }
     }
 

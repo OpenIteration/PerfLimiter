@@ -51,16 +51,17 @@ public enum ControlStage: String, CaseIterable, Sendable {
     }
 }
 
-/// Why the helper stopped managing without anyone pressing Off.
+/// Why the helper stopped managing without anyone pressing Off. The words name the end only: what is not
+/// back yet, or still held, has its own row.
 public enum EndReason: String, Codable, Sendable, CaseIterable {
     case expired, appStopped, anotherPerson, heat, notResumed
 
     public var words: String {
         switch self {
-        case .expired: return "The authorization ran out: neither the app nor a command had checked in, so everything was given back."
-        case .appStopped: return "PerfLimiter stopped unexpectedly, so the helper gave everything back."
-        case .anotherPerson: return "Another person came to the screen, so everything was given back."
-        case .heat: return "macOS reported that the Mac was critically hot, so everything was given back."
+        case .expired: return "The authorization ran out: neither the app nor a command had checked in, so the limits were ended."
+        case .appStopped: return "PerfLimiter stopped unexpectedly, so the helper ended the limits."
+        case .anotherPerson: return "Another person came to the screen, so the limits were ended."
+        case .heat: return "macOS reported that the Mac was critically hot, so Sustained performance was ended."
         case .notResumed: return "The helper started again and did not switch the limits back on. Switch them on again when you want them."
         }
     }

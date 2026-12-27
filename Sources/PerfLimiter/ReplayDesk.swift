@@ -102,7 +102,17 @@ struct ReplaySource {
         if isUpToDate(now) { moment = newest() } else { load(to: now) }
     }
     private func isUpToDate(_ now: Date) -> Bool { now >= timeline.to && now.timeIntervalSince(timeline.to) < max(0.9, range.seconds / 900) }
-    private func newest() -> ReplayMoment { source.stretch(now.addingTimeInterval(-90), now).moment(at: now) }
+    private func newest() -> ReplayMoment {
+        var m = source.stretch(now.addingTimeInterval(-90), now).moment(at: now)
+        // What was not read in these 90 seconds may have been earlier in the stretch on screen.
+        let gone = HistoryMetric.allCases.filter { timeline.has($0) && m.readings[$0] == nil && m.nearest[$0] == nil }
+        guard !gone.isEmpty else { return m }
+        let whole = timeline.moment(at: now)
+        for metric in gone { m.nearest[metric] = whole.nearest[metric] ?? whole.readings[metric]?.away }
+        return m
+    }
+    /// A picture of the past does not follow the readings, so the time is looked at when a hand moves.
+    private func lookAtClock() { now = max(now, clock()) }
 
     // MARK: the stretch
 
@@ -134,6 +144,7 @@ struct ReplaySource {
     // MARK: the cursor
 
     func move(to t: Date) {
+        lookAtClock()
         cursor = min(t, now)
         if timeline.holds(instant) { moment = timeline.moment(at: instant); compare() } else { load(around: instant) }
     }
@@ -145,6 +156,7 @@ struct ReplaySource {
     func letGo() {
         guard moving else { return }
         moving = false
+        lookAtClock()
         if atNow { backToLive() } else { compare() }
     }
     /// The cursor was put on the right edge of a stretch that ends now. A note there is still a note.
@@ -154,6 +166,7 @@ struct ReplaySource {
     }
     /// Arrow keys and VoiceOver. `big` goes ten steps. Past the edge the stretch moves along.
     func step(_ by: Int, big: Bool = false) {
+        lookAtClock()
         let t = instant.addingTimeInterval(Double(by) * range.step * (big ? 10 : 1))
         if by > 0, isLive || t >= now { backToLive(); return }
         cursor = min(t, now)
@@ -167,6 +180,7 @@ struct ReplaySource {
     }
     func toEdge(start: Bool) { if start { move(to: timeline.from) } else { backToLive() } }
     func backToLive() {
+        lookAtClock()
         moving = false; cursor = nil
         // What is loaded still ends now: nothing to load again.
         if !timeline.isEmpty, abs(timeline.length - range.seconds) < 1, isUpToDate(now) { moment = newest(); compare() } else { load(to: now) }

@@ -11,6 +11,14 @@ public struct SystemMemoryRule: Codable, Equatable, Sendable {
     /// Keep the largest apps at each warning. Off until chosen.
     public var keepSpikes = false
     public init() {}
+    /// The highest number of GB to choose: memory in use never goes above what is installed.
+    public static func mostGigabytes(installed: UInt64) -> Double { max(2, (Double(installed) / 1_073_741_824).rounded() - 1) }
+    /// The rule with a number of GB that this Mac can go above.
+    public func fitted(installed: UInt64) -> SystemMemoryRule {
+        var r = self
+        if !inPercent { r.gigabytes = min(gigabytes, Self.mostGigabytes(installed: installed)) }
+        return r
+    }
     /// The same kind of threshold an app's memory alert uses. GB here are the GB the Mac is sold by.
     public var threshold: MemoryThreshold {
         inPercent ? .percentOfRAM(percent) : .bytes(UInt64(max(0, min(gigabytes, 100_000)) * 1_073_741_824))
@@ -54,6 +62,8 @@ public struct SystemMemoryWatch: Sendable {
     public private(set) var peakAt: Date?
     public private(set) var isWarning = false
     private var last: Double?, aboveSince: Double?, lowSince: Double?, warnedAt: Double?
+    /// The limit of the reading before.
+    private var limit: UInt64?
     public static let hold = 10.0, calm = 15.0, rearmAt = 0.9, cooldown = 60.0, longestGap = 90.0
     public init() {}
 
@@ -62,7 +72,10 @@ public struct SystemMemoryWatch: Sendable {
         if let l = last, now < l || now - l > Self.longestGap { aboveSince = nil; lowSince = nil }
         last = now
         if used > peakBytes { peakBytes = used; peakAt = date }
-        let limit = rule.threshold.bytes(installed: installed)
+        let limit = rule.threshold.bytes(installed: installed), before = self.limit ?? limit
+        self.limit = limit
+        // Raised above what is in use: the warning was for the old limit, and the new one gets its own.
+        if limit > before, used <= limit { isWarning = false; lowSince = nil }
         guard rule.enabled, limit > 0 else { isWarning = false; aboveSince = nil; lowSince = nil; return false }
         if used > limit {
             lowSince = nil

@@ -51,6 +51,17 @@ import PerfLimiterCore
         }
         #expect(render(ProfileMenu(profiles: d.profiles), width: 360, name: "goals-profilemenu-waiting").width == 360)
     }
+    /// A goal that set no limits does not end when one is moved, so the page does not say that it does.
+    @Test func theRunningGoalSaysWhatEndsIt() {
+        func said(_ t: GoalTask) -> Bool {
+            let d = GoalDesk()
+            preview(d, t); d.goals.start()
+            let all = spoken(GoalsPage(goals: d.goals).frame(height: 1500), width: 600, height: 1500)
+            #expect(all.contains { ($0.label + $0.value).contains("Stop puts back only what is listed here.") })
+            return all.contains { ($0.label + $0.value).contains("If you move a limit yourself") }
+        }
+        #expect(said(.quiet) && !said(.localAI))
+    }
     private func opened(_ d: GoalDesk, _ i: Int) -> some View {
         Form { Section { DisclosureGroup(isExpanded: .constant(true)) { GoalEditor(goals: d.goals, goal: d.goals.goals[i]) } label: { GoalEditor.title(d.goals.goals[i]) } } }.formStyle(.grouped)
     }

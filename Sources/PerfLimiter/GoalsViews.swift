@@ -76,7 +76,7 @@ struct GoalsPage: View {
                 if let p = goals.problem { Caution(p) }
                 if let e = goals.lastEnd {
                     Text(e).scaledFont(.callout).fixedSize(horizontal: false, vertical: true)
-                    if !goals.pending.isEmpty { Caution("Not confirmed by macOS yet: \(goals.pending.joined(separator: ", ")). Settings → Limits shows what to do.") }
+                    if !goals.pending.isEmpty { Caution("Not confirmed by macOS yet: \(goals.pending.joined(separator: ", ")). Settings → General → How to undo? shows what to do.") }
                 }
                 if goals.run == nil, let why = goals.blocked { Note(why) }
             } header: { Text("Goals") }
@@ -111,7 +111,7 @@ struct GoalsPage: View {
             } else {
                 Button("Stop this goal") { goals.stop(); AccessibilityNotification.Announcement("Goal stopped").post() }
                 if r.usesHelper, !goals.readBack.isEmpty { Note(goals.readBack) }
-                Note("Stop puts back only what is listed here. If you move a limit yourself, the goal ends and your change stays.")
+                Note("Stop puts back only what is listed here." + (goals.setsLevels ? " If you move a limit yourself, the goal ends and your change stays." : ""))
             }
         }
     }
@@ -204,7 +204,7 @@ private struct PlanView: View {
             }
             if let d = plan.deadline, d.problem == nil { DeadlineLines(deadline: d) }
             if !plan.conflicts.isEmpty { part("Left out", plan.conflicts) }
-            if plan.wantsGPUConsent, goals.outOfDate == nil { Button("Decide about the GPU limit…") { goals.askGPU() }.controlSize(.small).help("Shows what it does and what is known about it. Nothing is changed by allowing it.") }
+            if plan.wantsGPUConsent, goals.outOfDate == nil { Button("Decide about the GPU limit…") { goals.askGPU() }.controlSize(.small).help("Shows what it does and what is known about it. Allowing it changes nothing by itself, except that a profile in use then also sets its GPU limit.") }
             if !plan.tradeoffs.isEmpty { part("What it costs", plan.tradeoffs) }
             if !plan.changes.isEmpty {
                 if !plan.stays.isEmpty { part("Stays as it is", [plan.stays.joined(separator: ". ") + "."]) }

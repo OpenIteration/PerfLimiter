@@ -62,8 +62,8 @@ private let end = ReplayExample.end
         #expect(try ink(22...118, 58) > 0.98 && ink(242...338, 228) > 0.98)
         link.leave("GPU", "71 %", from: try #require(a.rect), to: "hardware"); wait(0.05)
         #expect(try ink(22...118, 58) < 0.5 && ink(242...338, 228) > 0.98)
-        link.land(at: try #require(b.rect)); wait(0.6)
-        #expect(try ink(22...118, 58) > 0.98)
+        link.land(at: try #require(b.rect))
+        try await comes(host, "the plate is still where it left") { try ink(22...118, 58) > 0.98 }
     }
     /// Pages come and go in either order.
     @Test func theReadingsStayWhileOneOfTheTwoPagesIsThere() {
@@ -146,39 +146,39 @@ private let end = ReplayExample.end
         _ = NSApplication.shared
         let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 740, height: 700), styleMask: [.titled], backing: .buffered, defer: false)
         w.isReleasedWhenClosed = false
-        let host = NSHostingView(rootView: Follows(replay: d, desk: desk)); w.contentView = host; host.layoutSubtreeIfNeeded(); wait(0.8)
+        let host = NSHostingView(rootView: Follows(replay: d, desk: desk)); w.contentView = host; pass(0.8, for: host)
         return (w, host)
     }
-    @Test func movingTheCursorDrawsAtMostOneFrameEach() {
+    @Test func movingTheCursorDrawsAtMostOneFrameEach() async throws {
         let d = ReplayExample.desk(), desk = ExplorerDesk(asTable: false, keep: { _ in })
         d.move(to: end.addingTimeInterval(-500)); desk.choose("gpu-1")
         let (w, host) = shown(d, desk), canvas = find(host, MachineCanvas.self)!
-        wait(0.8)
-        let first = canvas.frames.value, stage = canvas.stage
+        await until(host) { canvas.frames.value > 0 }
+        let first = try await framesAtRest(canvas), stage = canvas.stage
         #expect(first > 0 && stage != nil)
         for i in 0..<40 { d.drag(to: 0.4 + Double(i) * 0.012); wait(0.02) }
-        d.letGo(); wait(0.5)
+        d.letGo(); pass(0.5, for: host)
         let more = canvas.frames.value - first
         print("FRAMES for 40 moves of the cursor: \(more)")
         #expect(more <= 40 && canvas.stage === stage)
         w.contentView = NSView()
     }
-    @Test func hiddenItBuildsNothingForAMovedCursor() {
+    @Test func hiddenItBuildsNothingForAMovedCursor() async throws {
         let d = ReplayExample.desk(), desk = ExplorerDesk(asTable: false, keep: { _ in })
         d.move(to: end.addingTimeInterval(-500))
         let (w, host) = shown(d, desk), canvas = find(host, MachineCanvas.self)!
         canvas.isHidden = true
-        let n = canvas.frames.value
+        let n = try await framesAtRest(canvas)
         for i in 0..<10 { d.drag(to: 0.3 + Double(i) * 0.02); wait(0.02) }
-        desk.choose("cpu"); wait(0.3)
+        desk.choose("cpu"); pass(0.5, for: host)
         #expect(canvas.stage == nil && canvas.scene == nil && canvas.frames.value == n)
         w.contentView = NSView()
     }
-    @Test func aPartIsLeftHalfWayForAnotherOne() {
+    @Test func aPartIsLeftHalfWayForAnotherOne() async {
         let desk = ExplorerDesk(asTable: false, keep: { _ in }), d = ReplayExample.desk(); d.move(to: end.addingTimeInterval(-500))
         let (w, host) = shown(d, desk), canvas = find(host, MachineCanvas.self)!
-        desk.arrive("gpu-1", .init(reading: .gpuUse, origin: .panel, id: 1)); wait(0.2)
-        desk.choose("cpu"); wait(1)
+        desk.arrive("gpu-1", .init(reading: .gpuUse, origin: .panel, id: 1)); pass(0.2, for: host)
+        desk.choose("cpu"); await until(host) { canvas.stage?.chosen == .cpu && (canvas.stage?.height(of: .gpu, shown: true) ?? 1) < 0.001 }
         #expect(desk.came == nil && canvas.stage?.chosen == .cpu && canvas.stage!.height(of: .gpu, shown: true)! < 0.001)
         w.contentView = NSView()
     }

@@ -113,6 +113,22 @@ import PerfLimiterShared
         _ = core.apply(gpu.descriptor.key, .number(40), token: core.beginSession()!)
         #expect(gpu.hardware == .number(90))
     }
+    /// A low profile, a change by hand, a higher profile that does not need the control, the low one again.
+    @Test func whatThePersonTookBackStaysTheirsWhenAProfileComesAgain() {
+        for byItself in [true, false] {
+            let mode = FakeAdapter("power.mode", scope: "ac", hardware: .number(0)), key = mode.descriptor.key
+            let (core, _) = rig([mode]), t = core.beginSession()!
+            _ = core.apply(key, .number(1), token: t)
+            mode.hardware = .number(0)
+            #expect(core.observe().count == 1)
+            core.releaseField(key, keepingChoice: byItself)
+            _ = core.apply(key, .number(1), token: t)
+            #expect(mode.hardware == .number(byItself ? 0 : 1))
+            core.resume(key)                                            // a request by hand
+            _ = core.apply(key, .number(1), token: t)
+            #expect(mode.hardware == .number(1))
+        }
+    }
 }
 
 @Suite struct ControlsGivenBackToOptimize {

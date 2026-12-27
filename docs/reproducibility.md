@@ -18,13 +18,17 @@ makes the releases.
 
 Why they differ:
 
-- **Folder path.** The programs hold the full path of the folder they were built in, in their debug symbol entries. So a
-  build made on your own Mac also carries your folder names; releases are built on GitHub.
-- With the debug symbols removed (`strip -S`, a test only, the release does not do it), `plctl` and the app differed only
+- **Folder path.** The programs of 2.5.0 held the full path of the folder they were built in, in their debug symbol entries.
+- With the debug symbols removed (`strip -S`, at that time only a test), `plctl` and the app differed only
   in the 16-byte identifier the linker writes (`LC_UUID`). The helper also differed in a few constants that hold the length of a
   source file's path.
+- After 2.5.0 `scripts/build-app.sh` removes the symbols from the three programs and keeps the full ones in `build/symbols`.
+  The comparison above has not been repeated with it.
 - **Dates.** A zip records when each file was written: zipping the same bundle twice gave the same zip, zipping an identical
   rebuild did not. Two disk images made from the very same bundle differed.
+
+Since 2.6.0 `scripts/build-app.sh` removes debug and local symbols (`strip -rSTx`) before signing. The comparison has not been
+repeated for such builds.
 
 A newer Swift or Xcode on the runner can change the programs too. The release workflow does not pin a version.
 

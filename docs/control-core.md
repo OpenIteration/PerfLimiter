@@ -94,6 +94,7 @@ scripts/test.sh
 ```
 
 ```bash
+swift build -c release --product plctl
 .build/release/plctl selftest
 ```
 
@@ -135,7 +136,7 @@ history file is ignored.
 
 The Mac-wide limits, a fixed fan speed and a custom GPU memory size belong to whoever was at the screen when they were
 switched on. When a different person takes the screen the helper hands everything back and says why; switching back
-does not turn anything on again. A login window alone changes nothing. App budgets have the same rule of their own.
+does not turn anything on again. A login window alone does not change these. App budgets are stricter: they also end at the login window.
 The helper also refuses to switch anything on for an app whose user is not at the screen (`plctl` is not held to this),
 and that app's automatic profiles go off if limits were on when the other person arrived.
 The rule (`ConsoleOwner`) is tested with made-up users; the test with two accounts on a real Mac has not been done, and

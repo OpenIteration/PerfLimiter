@@ -1,4 +1,4 @@
-// What docs/overhead.md found to be expensive must not come back unseen.
+// What measuring found to be expensive must not come back unseen.
 import Testing
 import SwiftUI
 import PerfLimiterCore

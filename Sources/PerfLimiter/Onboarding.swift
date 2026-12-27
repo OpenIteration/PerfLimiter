@@ -29,6 +29,12 @@ extension AppModel {
         if !askAboutLogin { onboarding = .controls }
     }
     func advanceOnboarding() { onboarding = onboarding?.next }
+    /// The preview is drawn only on the Optimize page, so that page is opened.
+    func showOptimizePreview() {
+        setOptimizeActivation(.preview)
+        advanceOnboarding()
+        go(to: "optimize", .optimize)
+    }
     func endOnboarding() {
         if onboarding == .login { skipLoginChoice() }
         onboarding = nil
@@ -46,7 +52,7 @@ struct OnboardingCard: View {
                     ControlsStepCard(hasGPUCap: model.chip.hasGPUPowerCap, fans: model.chip.fanCount, helperInstalled: model.helperInstalled,
                                      install: { model.installHelper(); model.advanceOnboarding() }, skip: model.advanceOnboarding)
                 case .optimize:
-                    OptimizeStepCard(keepPreview: { model.setOptimizeActivation(.preview); model.advanceOnboarding() },
+                    OptimizeStepCard(keepPreview: model.showOptimizePreview,
                                      disable: { model.setOptimizeActivation(.disabled); model.advanceOnboarding() }, skip: model.advanceOnboarding)
                 }
                 HStack {

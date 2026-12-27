@@ -120,3 +120,39 @@ final class SimulatedHelper {
         #expect(!HelperLifecycle.restartNotifications.contains { $0.lowercased().contains("logout") })
     }
 }
+
+@Suite struct QuitWithAnUnfinishedRestore {
+    @Test func quittingTriesItAgain() {
+        let h = SimulatedHelper(resume: false)
+        h.limitsOn()
+        h.ac.failRelease = true
+        h.core.turnOff(reason: "test")
+        for _ in 0..<20 { h.core.retryPending(automatic: true) }         // its own tries are used up
+        #expect(h.core.mode == .recoveryPending && h.ac.hardware == .number(1))
+        #expect(h.appQuit()?.clean == false)                             // still refused: said, and kept on record
+        h.ac.failRelease = false
+        #expect(h.appQuit()?.clean == true)
+        #expect(h.untouched && h.core.mode == .monitoring)
+        #expect(h.appQuit() == nil)                                      // nothing left to do
+    }
+    /// The way Engine.appDisconnected asks, with a second person's app open and no owner any more.
+    @Test func itIsTriedAgainWhileAnotherPersonsAppIsOpen() {
+        let h = SimulatedHelper(resume: false)
+        var apps = AppSessions()
+        apps.connected(501); apps.connected(502)
+        h.limitsOn()
+        h.ac.failRelease = true
+        h.core.turnOff(reason: "test")
+        h.ac.failRelease = false
+        let ends = apps.disconnected(501, owner: nil)
+        #expect(!ends && h.core.mode == .recoveryPending)
+        #expect(!HelperLifecycle.quitMatters(ends: ends, clean: false, mode: h.core.mode))
+        #expect(HelperLifecycle.quitMatters(ends: ends, clean: true, mode: h.core.mode))
+        #expect(h.appQuit()?.clean == true && h.untouched)
+    }
+    @Test func anotherPersonsQuitStillLeavesRunningLimitsAlone() {
+        #expect(!HelperLifecycle.quitMatters(ends: false, clean: true, mode: .managing))
+        #expect(!HelperLifecycle.quitMatters(ends: false, clean: true, mode: .monitoring))
+        #expect(HelperLifecycle.quitMatters(ends: true, clean: false, mode: .managing))
+    }
+}

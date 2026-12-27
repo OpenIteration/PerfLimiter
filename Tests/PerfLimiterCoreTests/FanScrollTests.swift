@@ -39,9 +39,15 @@ private let range = 1350.0...5777.0
     @Test func theSpeedStaysInsideWhatTheFanCanDo() {
         var s = FanScroll()
         let r10 = s.speed(from: 5750, delta: 3, precise: false, range: range)
-        #expect(r10 == nil)     // 5750 is the last step below 5777
+        #expect(r10 == 5777)     // the real end of the range, as with dragging
         let r11 = s.speed(from: 5700, delta: 3, precise: false, range: range)
-        #expect(r11 == 5750)
+        #expect(r11 == 5777)
+        let full = s.speed(from: 5777, delta: 1, precise: false, range: range)
+        #expect(full == nil, "faster must never slow the fans")
+        let down = s.speed(from: 5777, delta: -1, precise: false, range: range)
+        #expect(down == 5750)
+        let lowest = s.speed(from: 1337, delta: -1, precise: false, range: 1337...5777)
+        #expect(lowest == nil, "slower must never speed them up")
         let r12 = s.speed(from: 1350, delta: -1, precise: false, range: range)
         #expect(r12 == nil)
         let r13 = s.speed(from: 0, delta: 1, precise: false, range: range)

@@ -57,7 +57,7 @@ public struct FanSafety: Sendable {
 
 public final class FanGroup {
     public enum Outcome: Equatable, Sendable {
-        /// The speed asked for each fan, in fan order.
+        /// The speed each fan is held at, in fan order: the one asked for, inside the fan's own range.
         case applied([Int])
         case released(pending: Int)
         /// Not attempted (temperature rules, no fans, a fan the person took back).
@@ -107,9 +107,10 @@ public final class FanGroup {
             return Outcome.refused("This Mac has \(adapters.count) fan\(adapters.count == 1 ? "" : "s"), but \(speeds.count) speed\(speeds.count == 1 ? " was" : "s were") given. The fans stay with macOS.")
                 .withPending(p)
         }
+        let targets: [Int] = zip(adapters, speeds).map { a, rpm in inRange(rpm, a.index) }
         if !isHolding, let why = safety.engageRefusal(sensors()) { return .refused(why) }
         let wasHolding = isHolding
-        for (a, rpm) in zip(adapters, speeds) {
+        for (a, rpm) in zip(adapters, targets) {
             switch core.apply(a.descriptor.key, .number(Double(rpm)), token: token) {
             case .applied: continue
             case .stale:
@@ -132,8 +133,15 @@ public final class FanGroup {
         }
         // A request while the fans are already held must not start the heat and sensor checks over.
         if !wasHolding { hot = 0; blind = 0 }
-        heldAtMaximum = zip(adapters, speeds).allSatisfy { a, rpm in driver.info(a.index).map { Double(rpm) >= $0.maxRPM - 1 } ?? false }
-        return .applied(speeds)
+        heldAtMaximum = zip(adapters, targets).allSatisfy { a, rpm in driver.info(a.index).map { Double(rpm) >= $0.maxRPM - 1 } ?? false }
+        return .applied(targets)
+    }
+
+    /// The speed the driver will really hold. A limit that is not a whole number does not count as another speed.
+    private func inRange(_ rpm: Int, _ fan: Int) -> Int {
+        guard let f = driver.info(fan) else { return rpm }
+        let held: Double = FanDriver.clamp(Double(rpm), f)
+        return abs(held - Double(rpm)) < 1 ? rpm : Int(held)
     }
 
     /// Hands every fan back. Returns how many hand-backs could not be confirmed yet.

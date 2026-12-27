@@ -29,6 +29,22 @@ def plctl(*args):
     subprocess.run([CTL, *args], check=True, stdout=subprocess.DEVNULL)
 
 
+def figure(text):
+    """One figure of `plctl watch`: "-" was not read (None, not 0), "~" stands before an estimate."""
+    return None if text == "-" else float(text.lstrip("~"))
+
+
+def cap(text):
+    """The GPU cap: None when there is none, "unknown" when plctl could not tell ("?")."""
+    return None if text == "none" else "unknown" if text == "?" else figure(text)
+
+
+def mean(samples, key, digits):
+    """The average of the readings that are there, or None without any."""
+    values = [s[key] for s in samples if s[key] is not None]
+    return round(sum(values) / len(values), digits) if values else None
+
+
 class Watch:
     """Runs `plctl watch` for as long as the request runs and keeps one sample per second."""
     def __init__(self):
@@ -42,7 +58,7 @@ class Watch:
             f = line.split()
             if len(f) >= 13 and f[0].endswith("s"):
                 try:
-                    self.rows.append(dict(at=time.monotonic(), cap_w=None if f[6] == "none" else float(f[6]), gpu_w=float(f[5]), soc_c=float(f[10]), chip_w=float(f[11]), mac_w=float(f[12])))
+                    self.rows.append(dict(at=time.monotonic(), cap_w=cap(f[6]), gpu_w=figure(f[5]), soc_c=figure(f[10]), chip_w=figure(f[11]), mac_w=figure(f[12])))
                 except ValueError:
                     pass
 
@@ -100,11 +116,12 @@ def decode_power(samples, window):
     """Chip power between the first and the last token only. A reading covers the second before it, so
     the first one inside the window still holds some of the prompt and is left out."""
     inside = [s for s in samples if window[0] <= s["at"] <= window[1]][1:]
-    if not inside:
+    read = sum(s["chip_w"] is not None for s in inside)      # only these count as power readings
+    if not read:
         return dict(decode_samples=0)
     caps = {s["cap_w"] for s in inside}
-    return dict(decode_samples=len(inside), decode_chip_w=round(sum(s["chip_w"] for s in inside) / len(inside), 3),
-                decode_cap_w=caps.pop() if len(caps) == 1 else "changed")
+    return dict(decode_samples=read, decode_chip_w=mean(inside, "chip_w", 3),
+                decode_cap_w="unknown" if "unknown" in caps else caps.pop() if len(caps) == 1 else "changed")
 
 
 def power_source():
@@ -158,8 +175,8 @@ def main():
                 window = res.pop("window")
                 res.update(pre)
                 res.update(decode_power(samples, window), power_source=source if source == power_source() else "changed")
-                n = len(samples) or 1
-                avg = {k: round(sum(s[k] for s in samples) / n, 2) for k in ("gpu_w", "soc_c", "chip_w", "mac_w")} if samples else {}
+                avg = {k: mean(samples, k, 2) for k in ("gpu_w", "soc_c", "chip_w", "mac_w")}
+                avg = {k: v for k, v in avg.items() if v is not None}      # a figure nobody read is left out
                 row = dict(kind="llm", record="perflimiter.run.v1", session=session, runs_planned=a.runs, level=level, run=run, model=a.model, **res, **avg)
                 if avg.get("chip_w"):
                     row["tok_per_joule_chip"] = round(res["tok_per_s"] / avg["chip_w"], 3)

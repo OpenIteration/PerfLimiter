@@ -22,6 +22,11 @@ import Foundation
         #expect(r.items.map(\.title) == ["Keep awake"] && r.items[0].state == .held && r.headline == "1 change is active")
     }
 
+    @Test func optimizeNamesItsRealButton() {
+        var f = RecoveryFacts(); f.optimizeOn = true
+        #expect(Recovery.plan(f).items[0].undo.contains("“Turn off & restore”"))
+    }
+
     @Test func nothingHeld() {
         let r = Recovery.plan(facts([field("gpu.cap", .managedByMacOS)]))
         #expect(r.items.isEmpty && r.headline == "PerfLimiter holds nothing" && r.notes.isEmpty)

@@ -50,10 +50,12 @@ public struct PaletteItem: Equatable, Sendable, Identifiable {
 public struct PaletteFacts: Equatable, Sendable {
     public var helper: HelperAccess, gpuCap: Bool, fan: Bool, battery: Bool, xdr: Bool, gpuMemory: Bool, sustained: Bool
     public var allowed: Set<ExperimentalControl>, checking: Bool, pausing: Bool
+    /// macOS was updated since the last check, so the helper sets no control that Apple does not document (OSGate).
+    public var heldBack: Bool
     public init(helper: HelperAccess = .ready, gpuCap: Bool = true, fan: Bool = true, battery: Bool = true, xdr: Bool = true, gpuMemory: Bool = true, sustained: Bool = true,
-                allowed: Set<ExperimentalControl> = Set(ExperimentalControl.allCases), checking: Bool = false, pausing: Bool = true) {
+                allowed: Set<ExperimentalControl> = Set(ExperimentalControl.allCases), checking: Bool = false, pausing: Bool = true, heldBack: Bool = false) {
         self.helper = helper; self.gpuCap = gpuCap; self.fan = fan; self.battery = battery; self.xdr = xdr; self.gpuMemory = gpuMemory; self.sustained = sustained
-        self.allowed = allowed; self.checking = checking; self.pausing = pausing
+        self.allowed = allowed; self.checking = checking; self.pausing = pausing; self.heldBack = heldBack
     }
 }
 
@@ -87,7 +89,10 @@ extension PaletteItem {
         }
         if needs.contains(.gpuMemory), !f.gpuMemory { return PaletteLimit(kind: .notHere, text: "This helper or this macOS does not offer it.") }
         if needs.contains(.sustained), !f.sustained { return PaletteLimit(kind: .notHere, text: "The installed helper does not offer it.") }
-        if needs.contains(.idle), f.checking { return PaletteLimit(kind: .busy, text: "Waits until the check of this Mac has ended.") }
+        if f.checking, needs.contains(.idle) || page.map(PaletteItems.waitForCheck.contains) == true { return PaletteLimit(kind: .busy, text: "Waits until the check of this Mac has ended.") }
+        // The controls that ask once are the ones Apple does not document.
+        let asksOnce = needs.contains { if case .allowed = $0 { return true } else { return false } }
+        if f.heldBack, asksOnce { return PaletteLimit(kind: .busy, text: OSGate.reason) }
         if needs.contains(.pausing), !f.pausing { return PaletteLimit(kind: .off, text: "Needs “Pause and resume heavy apps”, the switch above it.") }
         for case .allowed(let c) in needs where !f.allowed.contains(c) { return PaletteLimit(kind: .asks, text: "Experimental: PerfLimiter asks once before it is used.") }
         return nil
