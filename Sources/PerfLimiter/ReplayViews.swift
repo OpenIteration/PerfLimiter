@@ -278,10 +278,11 @@ struct ReplayTable: View {
     /// Tab-separated, for the clipboard: times and figures, and which of them were estimated. Notes stay out.
     static func text(_ rows: [ReplayTimeline.Row]) -> String {
         let metrics = HistoryMetric.replayOrder, iso = ISO8601DateFormatter()
-        let head = ["from", "to"] + metrics.map { "\($0.title) (\($0.isLevel ? "1 normal, 2 warning, 4 critical" : $0.unit))" } + ["estimated"]
-        return ([head] + rows.map { r in
-            [iso.string(from: r.start), iso.string(from: r.end)] + metrics.map { m in r.means[m].map { String(format: "%.2f", $0) } ?? "" }
-                + [metrics.filter(r.estimated.contains).map(\.title).joined(separator: ", ")]
+        let head: [String] = ["from", "to"] + metrics.map { "\($0.title) (\($0.isLevel ? "1 normal, 2 warning, 4 critical" : $0.unit))" } + ["estimated"]
+        return ([head] + rows.map { r -> [String] in
+            let figures: [String] = metrics.map { m in r.means[m].map { String(format: "%.2f", $0) } ?? "" }
+            let estimated: String = metrics.filter(r.estimated.contains).map(\.title).joined(separator: ", ")
+            return [iso.string(from: r.start), iso.string(from: r.end)] + figures + [estimated]
         }).map { $0.joined(separator: "\t") }.joined(separator: "\n")
     }
     /// The names of the lanes, short enough for a column; the unit stands under them.
