@@ -1,5 +1,6 @@
-import { $, $$, el, day, inline, latestRelease, megabytes, readNotes, share } from './lib.js';
+import { $, $$, el, day, inline, latestRelease, recordedRelease, megabytes, readNotes, share, offline, feel, CANCELLED, RELEASES } from './lib.js';
 import { initDemo } from './demo.js';
+import { initKeep } from './keep.js';
 import { initApps } from './apps.js';
 import { initSupport } from './support.js';
 import { reel, watch } from './reel.js';
@@ -16,16 +17,23 @@ function follow() {
 addEventListener('hashchange', follow);
 
 /* ---- downloads ---- */
+/* The page is written with the recorded release: its version and files (web/check.py). GitHub's newest stable release
+   takes their place when it answers with a DMG. When it doesn't, data/release.json is what the buttons offer. */
 async function initRelease() {
   const r = await latestRelease();
-  if (!r) return;                           // the plain "latest release" links keep working
-  if (r.dmg) {
-    $$('[data-download]').forEach((a) => { a.href = r.dmg.url; });
-    $('#release-meta').textContent = ` · Version ${r.version}${r.dmg.size ? `, ${megabytes(r.dmg.size)}` : ''}`;
+  const files = r?.dmg ? r : await recordedRelease();
+  if (files?.dmg) {
+    $$('[data-download]').forEach((a) => { a.href = files.dmg.url; });
+    $('#release-meta').textContent = ` · Version ${files.version}${files.dmg.size ? `, ${megabytes(files.dmg.size)}` : ''}`;
     $$('[data-download]').forEach((a) => a.addEventListener('click', () => { $('#after-download').hidden = false; }));
+    // Never a ZIP or checksum of another version beside this DMG: a missing one is looked for on the releases page.
+    for (const kind of ['zip', 'sha']) $(`[data-asset="${kind}"]`).href = files[kind]?.url ?? `${RELEASES}/latest`;
+    $('#sum-cmd').textContent = `shasum -a 256 -c ${files.sha?.name ?? `PerfLimiter-${files.version}.dmg.sha256`}`;
   }
-  for (const kind of ['zip', 'sha']) if (r[kind]) $(`[data-asset="${kind}"]`).href = r[kind].url;
-  if (r.sha) $('#sum-cmd').textContent = `shasum -a 256 -c ${r.sha.name}`;
+  if (!r) {
+    if (offline()) $('#release-notes').replaceChildren(el('p', { text: 'You’re offline, so the latest version couldn’t be checked. The download links open GitHub once you’re connected.' }));
+    return;
+  }
 
   // A short update: the introduction and the first headlines, as plain text nodes.
   const notes = readNotes(r.notes), items = notes.filter((n) => n.type === 'li').slice(0, 3);
@@ -79,10 +87,12 @@ viewer.addEventListener('click', (e) => { if (e.target === viewer || e.target.cl
 
 $('#share-app').addEventListener('click', async () => {
   const url = 'https://openiteration.github.io/PerfLimiter/';
-  const res = await share({ title: 'PerfLimiter', text: 'A free, open-source app that sets a GPU power target on Apple Silicon Macs.', url });
-  $('#share-app-status').textContent = { shared: 'Thank you.', cancelled: 'Send it to someone with a Mac.', copied: 'Link copied. Thank you.', checked: 'Link copied. Thank you.' }[res] ?? `Couldn’t copy. The address is ${url}`;
+  const res = await share({ title: 'PerfLimiter', text: 'A free, open-source app for Apple Silicon Macs with an experimental GPU power target.', url });
+  $('#share-app-status').textContent = { shared: 'Thank you.', cancelled: CANCELLED, copied: 'Link copied. Thank you.', checked: 'Link copied. Thank you.' }[res] ?? `Couldn’t copy. The address is ${url}`;
 });
 
+feel();
+initKeep();
 initApps();
 initSupport();
 initRelease();

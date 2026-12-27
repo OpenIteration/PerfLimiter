@@ -1,6 +1,6 @@
 <!doctype html><meta charset="utf-8"><style>body{margin:0;background:#0d0e0e}canvas{display:block}</style><canvas id="c"></canvas><script type="module">
 import { createWorld } from '/PerfLimiter/assets/js/scene.js'; import * as tl from '/PerfLimiter/assets/js/timeline.js';
-const w = await createWorld(document.querySelector('#c'), { base: '/PerfLimiter/assets/scene/', menu: { src: '/PerfLimiter/assets/img/panel-overclock.webp', ...tl.SHEET } }); window.w = w; window.tl = tl;
+const w = await createWorld(document.querySelector('#c'), { base: '/PerfLimiter/assets/scene/', menu: { src: '/PerfLimiter/assets/img/panel-hero.webp', ...tl.SHEET } }); window.w = w; window.tl = tl;
 const ratio = { 100: [1, 1], 80: [53.2/67.1, 2240/2382], 50: [33.4/67.1, 1883/2382], 30: [20.1/67.1, 1474/2382] };
 await w.pictures(['gpu', 'cpu', 'fans', 'local-ai', 'hand-back'].map((n) => `/PerfLimiter/assets/shots/plate-${n}.webp`));
 /* q is a place in the tour, or a word: c2 the collection with plate 2 in front, c2g.5 that plate half way to the lens, c2o.5 the collection half open, x.62 the comparison with the divider at .62, s3g.5 a plate crossing the lens on a long jump to chapter 3 (add @.2 for the place it leaves). */

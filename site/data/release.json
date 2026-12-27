@@ -1,0 +1,57 @@
+{
+  "schema": 1,
+  "product": "PerfLimiter for Mac",
+  "version": "2.6.0",
+  "tag": "v2.6.0",
+  "commit": "71472088386ff29bf34860400ef12acb6d9127da",
+  "published_at": "2026-12-27T11:55:02Z",
+  "build_run": {
+    "id": 52096921391,
+    "url": "https://github.com/OpenIteration/PerfLimiter/actions/runs/52096921391",
+    "workflow": ".github/workflows/build.yml",
+    "conclusion": "success",
+    "commit": "71472088386ff29bf34860400ef12acb6d9127da",
+    "covers": "this commit"
+  },
+  "files": [
+    {
+      "name": "PerfLimiter-2.6.0-symbols.zip",
+      "size": 9270987,
+      "sha256": "3e14c2aabe3032967ad254e9b80cd73d9fbc32f09a547306902b91d58ac5b4c9",
+      "url": "https://github.com/OpenIteration/PerfLimiter/releases/download/v2.6.0/PerfLimiter-2.6.0-symbols.zip"
+    },
+    {
+      "name": "PerfLimiter-2.6.0.dmg",
+      "size": 13073221,
+      "sha256": "332d3d7427193e94cf4b462cbb0ceab94ea5c608b2f512e009a94e981b29ec7a",
+      "url": "https://github.com/OpenIteration/PerfLimiter/releases/download/v2.6.0/PerfLimiter-2.6.0.dmg"
+    },
+    {
+      "name": "PerfLimiter-2.6.0.dmg.sha256",
+      "size": 88,
+      "sha256": "0643be7a8ea2b6a3b441b3e5d3fa0a3a37c87b71c82f9f3ce115addb240c9cee",
+      "url": "https://github.com/OpenIteration/PerfLimiter/releases/download/v2.6.0/PerfLimiter-2.6.0.dmg.sha256"
+    },
+    {
+      "name": "PerfLimiter-2.6.0.zip",
+      "size": 11896080,
+      "sha256": "2d307498f811a008ed8a5c43ebcc062c448b1489c9f8dd1269774c445aa53b34",
+      "url": "https://github.com/OpenIteration/PerfLimiter/releases/download/v2.6.0/PerfLimiter-2.6.0.zip"
+    },
+    {
+      "name": "PerfLimiter-2.6.0.zip.sha256",
+      "size": 88,
+      "sha256": "2568bd55fd6e0bf7278b61343825a92adde173fa879dc5c068178daef6476955",
+      "url": "https://github.com/OpenIteration/PerfLimiter/releases/download/v2.6.0/PerfLimiter-2.6.0.zip.sha256"
+    }
+  ],
+  "digests_from": "downloaded files",
+  "requires": {
+    "macos": "14.0",
+    "chip": "Apple Silicon"
+  },
+  "signing": {
+    "signature": "ad-hoc",
+    "notarized": false
+  }
+}

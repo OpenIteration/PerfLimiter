@@ -3,7 +3,7 @@
   "os": "macOS 27.3",
   "app_version": "1.1.0",
   "date": "2026-12-20",
-  "method": "scripts/benchmark.sh: synthetic loads from plbench (Metal matrix multiply for GPU, 16-thread integer loop for CPU). Each setting runs 22 s; after 8 s to settle, 10 s are averaged from PerfLimiter's helper telemetry (powermetrics GPU/CPU power, SMC chip and whole-Mac power, SoC temperature) and plbench throughput. 2 runs per setting, 15 s rest between runs, on AC power. '100 %' rows are limits off.",
+  "method": "scripts/benchmark.sh: synthetic loads from plbench (Metal matrix multiply for GPU, 16-thread floating-point loop for CPU). Each setting runs 22 s; after 8 s to settle, 10 s are averaged from PerfLimiter's helper telemetry (powermetrics GPU/CPU power, SMC chip and whole-Mac power, SoC temperature) and plbench throughput. 2 runs per setting, 15 s rest between runs, on AC power. '100 %' rows are limits off.",
   "measured": true,
   "gpu": [
     {

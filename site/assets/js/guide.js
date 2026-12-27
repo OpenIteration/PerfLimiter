@@ -1,10 +1,11 @@
-import { $, $$, el, day, inline, latestRelease, megabytes, readNotes, recentReleases } from './lib.js';
+import { $, $$, el, day, inline, latestRelease, megabytes, readNotes, recentReleases, offline, feel } from './lib.js';
 import { reel } from './reel.js';
 
 // The tip box lives on the home page. Old links to it are sent there.
 if (['#donate', '#tip-start', '#no-crypto'].includes(location.hash)) location.replace(`./${location.hash}`);
 
 reel($('#oc-film'));
+feel();
 
 const menu = $('.menu');
 menu.addEventListener('click', (e) => { if (e.target.closest('a')) menu.open = false; });
@@ -16,8 +17,8 @@ latestRelease().then((r) => {
   if (r.dmg) {
     $$('[data-download]').forEach((a) => { a.href = r.dmg.url; });
     $('#release-meta').textContent = ` Latest version: ${r.version}${r.dmg.size ? `, ${megabytes(r.dmg.size)}` : ''}.`;
+    $('#sum-cmd').textContent = `shasum -a 256 -c ${r.sha?.name ?? `PerfLimiter-${r.version}.dmg.sha256`}`;
   }
-  if (r.sha) $('#sum-cmd').textContent = `shasum -a 256 -c ${r.sha.name}`;
 });
 
 function article(r, open) {
@@ -28,7 +29,10 @@ function article(r, open) {
     list = null;
     body.append(inline(el(n.type === 'h' ? 'h3' : 'p'), n.text));
   }
-  body.append(el('p', {}, el('a', { href: r.url, text: `Version ${r.version} on GitHub` })));
+  body.append(el('p', { class: 'solo' }, el('a', { href: r.url, text: `Version ${r.version} on GitHub` })));
   return el('details', { open }, el('summary', {}, el('span', {}, el('strong', { text: `Version ${r.version}` }), r.date ? ` · ${day(r.date)}` : '')), body);
 }
-recentReleases().then((list) => { if (list.length) $('#release-list').replaceChildren(...list.map((r, i) => article(r, i === 0))); });
+recentReleases().then((list) => {
+  if (list.length) $('#release-list').replaceChildren(...list.map((r, i) => article(r, i === 0)));
+  else if (offline()) $('#release-list').prepend(el('p', { class: 'muted', text: 'You’re offline, so the releases couldn’t be listed here.' }));
+});

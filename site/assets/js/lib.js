@@ -7,6 +7,23 @@ export const $ = (sel, root = document) => root.querySelector(sel);
 export const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 export const num = (n, digits = 0) => Number(n).toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits });
 export const megabytes = (bytes) => `${num(bytes / 1e6, 1)} MB`;
+/* True only when the browser is sure that there is no network. */
+export const offline = () => navigator.onLine === false;
+export const CANCELLED = 'Sharing cancelled. Nothing was sent.';
+
+/* A page without movement: Reduce Motion, or the simple view chosen on the home page. */
+export const quiet = () => {
+  if (window.perflimiterView) return window.perflimiterView.quiet();
+  try { if (localStorage.getItem('pl:view') === 'simple') return true; } catch { /* not remembered */ }
+  return matchMedia('(prefers-reduced-motion: reduce)').matches;
+};
+/* look.js, with feel.js, comes after everything else, and not at all for a still page or a visitor who saves data. */
+export function feel() {
+  let asked = false;
+  const ask = () => { if (asked || quiet() || navigator.connection?.saveData) return; asked = true; import('./look.js').catch(() => { /* the page works without it */ }); };
+  if (document.readyState === 'complete') ask(); else addEventListener('load', ask, { once: true });
+  addEventListener('viewchange', ask);
+}
 
 export function el(tag, attrs = {}, ...kids) {
   const node = document.createElement(tag);
@@ -58,6 +75,13 @@ export function readRelease(r) {
     dmg: file(`${base}.dmg`), zip: file(`${base}.zip`), sha: file(`${base}.dmg.sha256`),
   };
 }
+
+/* data/release.json, the release web/release.py verified. It passes the same test as GitHub's own answer. */
+export function readRecord(rec) {
+  if (!rec || rec.schema !== 1 || !Array.isArray(rec.files)) return null;
+  return readRelease({ tag_name: rec.tag, draft: false, prerelease: false, published_at: rec.published_at, assets: rec.files.map((f) => f && { name: f.name, size: f.size, browser_download_url: f.url }) });
+}
+export const recordedRelease = () => getJSON('./data/release.json').then(readRecord).catch(() => null);
 
 let latest;
 export const latestRelease = () => (latest ??= getJSON(`${API}/latest`, { minutes: 10 }).then(readRelease).catch(() => null));
