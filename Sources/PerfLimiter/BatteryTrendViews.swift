@@ -19,11 +19,7 @@ struct BatteryTrendRows: View {
         if points.count >= 2 {
             let line = hover.flatMap { points.indices.contains($0) ? points[$0] : nil } ?? points.last!
             let words = "\(line.day): \(Int(line.capacity.rounded())) % of design capacity" + (line.cycles.map { ", \($0) cycles" } ?? "")
-            BatteryHealthChart(points: points, hover: $hover)
-                .frame(height: 80)
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel("Battery health, \(points.count) daily readings from \(points[0].day)")
-                .accessibilityValue(words)
+            chart(points, words)
             Text(words).scaledFont(.caption.monospacedDigit())
             if Set(points.map(\.segment)).count > 1 {
                 Text("The line breaks where the battery appears to have been replaced.").scaledFont(.caption).foregroundStyle(Ink.muted)
@@ -45,6 +41,23 @@ struct BatteryTrendRows: View {
                 }
             }
         }
+    }
+
+    /// Arrow keys and VoiceOver go from day to day. With none chosen the newest is shown, so they start there.
+    private func chart(_ points: [BatteryTrend.Point], _ words: String) -> some View {
+        func step(_ by: Int) { hover = HistoryChart.step(hover ?? points.count - 1, by: by, count: points.count) }
+        return BatteryHealthChart(points: points, hover: $hover)
+            .frame(height: 80)
+            .focusable()
+            .onMoveCommand { direction in
+                if direction == .left { step(-1) }
+                if direction == .right { step(1) }
+            }
+            .onExitCommand { hover = nil }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Battery health, \(points.count) daily readings from \(points[0].day)")
+            .accessibilityValue(words)
+            .accessibilityAdjustableAction { direction in step(direction == .decrement ? -1 : 1) }
     }
 }
 

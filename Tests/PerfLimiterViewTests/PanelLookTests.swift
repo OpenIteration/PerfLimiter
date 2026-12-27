@@ -14,7 +14,7 @@ import AppKit
     host.frame = NSRect(origin: .zero, size: host.fittingSize)
     let w = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
     w.isReleasedWhenClosed = false; w.contentView = host
-    host.layoutSubtreeIfNeeded(); RunLoop.current.run(until: Date().addingTimeInterval(0.1)); host.layoutSubtreeIfNeeded()
+    pass(0.1, for: host)
     return (w, host)
 }
 @MainActor private func all<T: NSView>(_ v: NSView, _ kind: T.Type) -> [T] { ((v as? T).map { [$0] } ?? []) + v.subviews.flatMap { all($0, kind) } }
@@ -76,7 +76,8 @@ import AppKit
     /// A sign at a corner of its bubble, with the pointer in that corner of the row, stays inside the bubble.
     @Test func everySignKeepsAMarginInItsBubble() {
         for page in SettingsPage.allCases {
-            let s = PageSign.drawn(page.symbol, points: PageSign.points(page.symbol))
+            // Measured ten times as large: macOS rounds the size of a sign to whole dots, on a screen of scale 1 to a whole point.
+            let large = PageSign.drawn(page.symbol, points: PageSign.points(page.symbol) * 10), s = CGSize(width: large.width / 10, height: large.height / 10)
             #expect(s.width > 5 && s.width <= PageSign.box.width + 0.6 && s.height <= PageSign.box.height + 0.6, "\(page): \(s)")
         }
         let apart = (PageSign.bubbleTravel + PageSign.signTravel) * 2.0.squareRoot()

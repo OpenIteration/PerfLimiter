@@ -5,8 +5,8 @@ stops is in [capabilities.md](capabilities.md); if the two differ, that page is 
 
 ## How to read the tables
 
-**Works on.** *All* means Apple Silicon with macOS 14 or later. Anything else is named. All of it was only ever run on one
-kind of Mac: a MacBook Pro M4 Max (Mac16,5) with macOS 27.3. Other Macs are supported by design and not tried.
+**Works on.** *All* means Apple Silicon with macOS 14 or later. Anything else is named. The only physical Mac
+any of it was run on is a MacBook Pro M4 Max (Mac16,5) with macOS 27.3. Other Macs are supported by design and not tried.
 
 **Kept in** names a file, a preference (`com.perflimiter.app`) or a protocol. "–" means nothing is kept. The files are
 listed [below](#where-things-are-kept).
@@ -134,12 +134,12 @@ The page **Now** was called Monitor up to 2.5.0. **All readings** in the panel o
 
 | What it does | Where | Code | Works on | Kept in | Checked by | State |
 |---|---|---|---|---|---|---|
-| Tries every control on this Mac and puts it back; result to copy | **Check** | `DeviceCheck.swift` | All | `state.json`: the macOS build that passed | `CheckPassTests` for the pass rule only. The check itself: M4 Max | changed |
+| Tries the GPU and CPU limits, energy modes, fans, GPU memory and Extra brightness on this Mac and puts them back; result to copy | **Check** | `DeviceCheck.swift` | All | `state.json`: the macOS build that passed | `CheckPassTests` for the pass rule only. The check itself: M4 Max | changed |
 | Shares that result: opens a new GitHub issue in the browser with it filled in; you decide whether to send it | **Check → Share it on GitHub…** | `DeviceCheck.swift` | All | – | **no test** | 2.5.0 |
-| Installs, updates and removes the helper | **Helper**; panel | `HelperClient.swift`, `Resources/install-helper.sh`, `Resources/uninstall.sh` | All; asks for an administrator | [Below](#where-things-are-kept) | `InstallScriptTests`, `UpdateUninstallTests`, `HelperAccessTests` · simulated; installing: M4 Max, VM (note 1) | changed |
-| Puts off a helper update until the next build of the helper | **Not now** in the panel or **Helper** | `HelperClient.swift`, `AppModel.swift` | All | `helperUpdateLater` | `HelperAccessTests` for when it is offered · unit. That it stays away: **no test** | changed |
+| Installs, updates and removes the helper | **Helper**; panel | `HelperClient.swift`, `Resources/install-helper.sh`, `Resources/uninstall.sh` | All; asks for an administrator | [Below](#where-things-are-kept) | `InstallScriptTests`, `UpdateUninstallTests`, `HelperAccessTests` · simulated; installing: M4 Max, VM; updating, going back and removing: VM (note 1) | changed |
+| Puts off a helper update until the next build of the helper | **Not now** in the panel, on **General** or on **Limits** | `HelperClient.swift`, `AppModel.swift` | All | `helperUpdateLater` | `HelperAccessTests` for when it is offered · unit. That it stays away: **no test** | changed |
 | Shows one sample of Apple's `powermetrics` | **Helper → Diagnostics** | `SettingsView.swift`, `main.swift` (helper) | All, with the helper | – | **no test** | 2.5.0 |
-| Disable, or uninstall with or without your settings and history | **General** | `RemovalFlow.swift`, `LifecycleViews.swift` | All | – | `RemovalTests` · simulated. With a real helper: untested since the change | changed |
+| Disable, or uninstall with or without your settings and history | **General** | `RemovalFlow.swift`, `LifecycleViews.swift` | All | – | `RemovalTests` · simulated. Removing the helper itself: VM (note 1). These steps in the app with a real helper: no record of a run | changed |
 | Every change that is active, what it was, and how to undo it | **General → How to undo?** | `RecoveryView.swift`, `RestoreHelp.swift` | All | `journal.json` | `RecoveryPlanTests`, `RecoveryViewTests`, `RestoreHelpTests` · unit | new |
 | Opens at login, only if you say so | **General**; first run | `LoginItem.swift` | All | macOS login items | `LoginItemTests`, `LoginChoiceTests` · simulated. The real approval: untested | changed |
 | Resumes limits after a normal restart | **General** | `RestartResume.swift`, `Engine.swift` | All | `state.json` | `LifecycleTests`, `RestartResumeTests`, `AuthorityTests` · simulated. A real restart: untested | changed |
@@ -157,6 +157,10 @@ The page **Now** was called Monitor up to 2.5.0. **All readings** in the panel o
 Note 1: on 25 December 2026 a fresh install of the helper from an app marked as downloaded worked on two GitHub virtual machines
 (macOS 15.8.3 and 26.7.3), and `plctl status` answered. They have no GPU power target and no fans, and the script has been
 changed since. The released 2.5.0 installed there too, so the failure it had elsewhere ("Bootstrap failed: 5") was not reproduced.
+On 26 December 2026, on GitHub's virtual Macs (macOS 15.8 and 26.7) and with the real helper, a fresh install, the update from
+2.4.2 and 2.5.0 to 2.6.0, going back, and removing worked. The app stayed open for 20 seconds and saved levels were kept. Those Macs have no
+fans, no battery and no GPU power control, so no fan, battery or GPU limit was tried. A CPU limit of 40 % slowed
+busy test programs there, and they ran at full speed again after it was switched off.
 
 ## Safety nets
 
@@ -183,7 +187,7 @@ Nothing to click; you notice them when something goes wrong.
 | `watch [seconds] [--helper]` | One line of readings a second | **no test**; used on the M4 Max for the figures in [benchmarks.md](benchmarks.md) | 2.5.0 |
 | `set --cpu --gpu …`, `off`, `retry` | Limits on, off, and restoring again | `CtlArgumentsTests`, `RequestReplayTests` · unit, simulated; M4 Max | changed |
 | `fan`, `gpu-memory`, `performance` (older name `overclock`) | The three controls of their own | `CtlArgumentsTests` · unit; M4 Max | changed |
-| `prefs`, `pm`, `restart`, `shutdown` | Stored choices, energy mode, the helper itself | **no test**, and no record of a run | 2.5.0 |
+| `prefs`, `pm`, `restart`, `shutdown` | Stored choices, one `powermetrics` sample, the helper itself | **no test**, and no record of a run | 2.5.0 |
 | `selftest`, `fan-probe` | Checks the restore rules on a pretend control; lists the fan controller's keys. Both change nothing | **no test**; `fan-probe`: M4 Max | 2.5.0 |
 | `burn`, `brightness-check`, `fan-lab` | For testing on hardware. **They put load on the Mac, dim the display or move the fans** | **no test**; `fan-lab`: M4 Max | 2.5.0 |
 
@@ -210,7 +214,8 @@ for a result) and `plwallets` (checks the donation files).
 
 ## The largest gaps
 
-- **Nothing new or changed in 2.6.0 has run on real hardware**, the changed helper included.
+- **Nothing new or changed in 2.6.0 has run on a physical Mac**, the changed helper included. On virtual Macs installing, updating, going back
+  and removing worked; a CPU limit was switched on, but not against anything it may slow (note 1).
 - Never tried on any Mac: sleep with limits on, a restart that resumes limits, giving the fans back on a truly hot chip, a
   second display, an external GPU, two people logged in, and any Mac other than the M4 Max.
 - No automatic test: who may give the helper orders, the Hardware page's list, the list of AI apps opened too early, a saved

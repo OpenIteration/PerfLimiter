@@ -113,6 +113,19 @@ struct OtherMacsTests {
         #expect(ModelFit.needGB(weightsGB: ModelFit.weightsGB(billions: Double(big), bits: 4), billions: Double(big), tokens: 8192) <= 40)
         #expect(ModelFit.largestBillions(limitGB: 1, bits: 4, tokens: 8192) == 0)
     }
+    @Test("The suggested size likely fits with the same chats and memory, and one more does not", arguments: [(1, 2.0), (4, 2.0), (8, 2.0), (1, 0.5), (4, 1.0)])
+    func suggestionAgreesWithTheVerdict(chats: Int, bytes: Double) {
+        func answer(_ billions: Int) -> ModelFit.Answer {
+            ModelFit.assess(weightsGB: nil, billions: Double(billions), bits: 4, shape: nil, tokens: 32_768, limitGB: 36, bytes: bytes, chats: chats).answer
+        }
+        let most = ModelFit.largestBillions(limitGB: 36, bits: 4, tokens: 32_768, bytes: bytes, chats: chats)
+        #expect(most > 0 && answer(most) == .likely && answer(most + 1) != .likely)
+        #expect(ModelFit.smallerModel(limitGB: 36, bits: 4, tokens: 32_768, bytes: bytes, chats: chats) == " At this precision about \(most) billion would fit.")
+    }
+    @Test("No size is suggested when none fits")
+    func noSuggestion() {
+        #expect(ModelFit.smallerModel(limitGB: 12, bits: 4, tokens: 131_072, bytes: 2, chats: 1).isEmpty)
+    }
     @Test("Conversation memory from the model's own numbers: 1 GiB at 8k tokens, 4 at 32k")
     func exactContext() {
         #expect(ModelFit.contextGB(layers: 32, kvHeads: 8, headWidth: 128, tokens: 8192) == 1)

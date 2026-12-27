@@ -4,6 +4,18 @@
 // was made for, it is out of date and a new one is needed. Pure.
 import Foundation
 
+/// An app with a CPU budget of its own, and what a "Never pause" entry can know it by.
+public struct BudgetedApp: Equatable, Sendable {
+    public var name: String, path: String
+    /// What the app folders it lies in call themselves, by their path.
+    public var shownNames: [String: [String]]
+    public init(_ name: String, path: String = "", shownNames: [String: [String]] = [:]) { self.name = name; self.path = path; self.shownNames = shownNames }
+    /// The helper's own rule: an entry also covers what lies inside the app of that name, and ends its budget.
+    func isCovered(by entry: String) -> Bool {
+        NeverSlow.lists(name: name, path: path, entries: NeverSlow.entries([entry]), shownNames: { shownNames[$0] ?? [] })
+    }
+}
+
 /// The Mac as it is when a plan is made.
 public struct GoalSituation: Equatable, Sendable {
     /// This Mac and its macOS, and whose settings these are. Compared only, never shown or saved.
@@ -16,7 +28,7 @@ public struct GoalSituation: Equatable, Sendable {
     /// The person's own "Never pause" list.
     public var neverPause: [String] = []
     /// Apps with a CPU budget of their own.
-    public var budgeted: [String] = []
+    public var budgeted: [BudgetedApp] = []
     /// Controls that are held and that no goal touches, in words.
     public var held: [String] = []
     public var profile: String?
@@ -117,6 +129,7 @@ public struct GoalPlan: Equatable, Sendable {
         if b.battery.onAC != basis.battery.onAC || b.battery.hasBattery != basis.battery.hasBattery { return "The power source changed." }
         if b != basis { return "A setting changed." }
         if !s.calendar.isDate(s.now, inSameDayAs: madeAt) { return "It is a new day." }       // "tomorrow" is wrong now
+        if let e = endsAt, s.now >= e { return "The end time of this goal has passed." }
         if s.now >= expiresAt || s.now < madeAt { return "The preview is more than five minutes old." }
         return nil
     }
@@ -170,7 +183,7 @@ extension GoalPlanner {
         if after.on != before.on { out.append(GoalChange("Limit performance", before.on ? "on" : "off", after.on ? "on" : "off")) }
         if then.cpu != now.cpu { out.append(GoalChange("CPU limit", words(now.cpu), words(then.cpu))) }
         if then.gpu != now.gpu { out.append(GoalChange("GPU limit", words(now.gpu), words(then.gpu))) }
-        if before.linked, before.on, !after.linked { out.append(GoalChange("Link CPU and GPU", "on", "off")) }
+        if before.linked, !after.linked { out.append(GoalChange("Link CPU and GPU", "on", "off")) }
         let asked = s.asksForLowPower(before), asks = s.asksForLowPower(after)
         if asked != asks { out.append(GoalChange("Low Power Mode", asked ? "asked for" : "not asked for", asks ? "asked for, by your setting for low CPU levels" : "no longer asked for")) }
         if after.on, !before.on, s.brightnessCeiling {
@@ -225,11 +238,13 @@ extension GoalPlanner {
         }
 
         // Who is not paused.
-        let own = Set(s.neverPause.map { $0.lowercased() }), budgets = Set(s.budgeted.map { $0.lowercased() })
+        let own = Set(s.neverPause.map { $0.lowercased() })
         var adds: [String] = []
         if goal.allowed.contains(.neverPause) {
             for a in goal.neverPause where !own.contains(a.lowercased()) {
-                if budgets.contains(a.lowercased()) { conflicts.append("\(a) has a CPU budget of its own. That stays, so it is not added to Never pause.") } else { adds.append(a) }
+                guard let b = s.budgeted.first(where: { $0.isCovered(by: a) }) else { adds.append(a); continue }
+                let which = b.name.lowercased() == a.lowercased() ? "\(a) has" : "\(a) also stands for \(b.name), which has"
+                conflicts.append("\(which) a CPU budget of its own. That stays, so \(a) is not added to Never pause.")
             }
         }
         if s.neverPause.count + adds.count > AppRuleBook.maxExcluded { adds = []; conflicts.append("Your Never pause list is full, so no app is added.") }
@@ -275,7 +290,7 @@ extension GoalPlanner {
         if goal.task == .quiet { evidence.append("macOS decides how fast the fans turn. Less work usually means less heat, but how quiet it gets is not known beforehand.") }
 
         var stops = [endsAt.map { "at \(s.clock($0))" } ?? "only when you stop it", "when you press Stop, Restore everything or quit PerfLimiter"]
-        if levels != s.levels { stops.append("when you move a limit yourself, switch limits off, choose a profile, or start Optimize or Sustained performance, and what you chose stays") }
+        if levels != s.levels { stops.append("when you move a limit yourself, switch limits off, choose a profile, or start Sustained performance, and what you chose stays") }
         if usesHelper { stops.append("when the helper stops answering. The rest then goes back as soon as it answers again") }
         if goal.task == .batteryDeadline { stops.append("when the power adapter is connected") }
 

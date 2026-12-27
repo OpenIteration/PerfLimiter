@@ -21,7 +21,7 @@ if [ -x "$HELPER" ]; then
     launchctl bootstrap system "/Library/LaunchDaemons/$LABEL.plist" 2>/dev/null || true
     case "$rc" in
       3) echo "A setting could not be restored yet. Nothing was removed. Open PerfLimiter and press Retry (or run: plctl retry), then uninstall again." >&2 ;;
-      4) echo "Nothing was removed: PerfLimiter's record of its changes cannot be read, so a setting may still be changed. Check the energy mode in System Settings > Battery (on a desktop Mac: Energy). Then move the damaged file (journal.json or throttled.json) out of $STATE and uninstall again." >&2 ;;
+      4) echo "Nothing was removed: PerfLimiter's record of its changes cannot be read, so a setting may still be changed. Check the energy mode in System Settings > Battery (on a desktop Mac: Energy). A changed GPU memory limit may also still be set: it ends when you restart the Mac, or at once with: sudo sysctl iogpu.wired_limit_mb=0. Then move the damaged file (journal.json or throttled.json) out of $STATE and uninstall again." >&2 ;;
       *) echo "Nothing was removed: the restore stopped before it finished (status $rc). Uninstall again. If this repeats, install the helper again in PerfLimiter first." >&2 ;;
     esac
     exit "$rc"

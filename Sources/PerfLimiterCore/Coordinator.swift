@@ -328,10 +328,12 @@ public final class ControlCoordinator {
     }
 
     /// One control's own switch turned off, or its Reset button.
+    /// `keepingChoice` is for a release nobody asked for just now (an automatic request that does not
+    /// need this control): a control the person took back stays theirs.
     @discardableResult
-    public func releaseField(_ key: FieldKey) -> RestoreItem {
+    public func releaseField(_ key: FieldKey, keepingChoice: Bool = false) -> RestoreItem {
         writer.lock(); defer { writer.unlock() }
-        stateLock.lock(); suspended[key] = nil; stateLock.unlock()
+        if !keepingChoice { stateLock.lock(); suspended[key] = nil; stateLock.unlock() }
         guard let rec = record(key) else { return RestoreItem(key: key, outcome: .nothingOwned) }
         return restoreLocked(rec)
     }

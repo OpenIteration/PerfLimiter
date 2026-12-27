@@ -28,6 +28,17 @@ import Foundation
     }
 }
 
+@Suite struct SearchReturn {
+    @Test func returnOpensThePageOfThatNameOrTheFirstRow() {
+        #expect(SidebarRow.best("Battery") == .page(.battery))
+        #expect(SidebarRow.best(" ai ") == .page(.ai))
+        #expect(SidebarRow.best("apps") == .apps && SidebarRow.best("app") == .apps)
+        for s in ["memory", "gpu", "what changed", "uninstall", "power"] { #expect(SidebarRow.best(s) == SidebarRow.shown(s).first, "\(s)") }
+        #expect(SidebarRow.best("zzzz") == nil && SidebarRow.best("  ") == nil)
+        for p in SettingsPage.allCases { #expect(SidebarRow.best(p.title) == .page(p), "\(p.title)") }
+    }
+}
+
 /// A new reading changes the model every second. The list of pages has nothing to do with it.
 @MainActor @Suite(.enabled(if: HelperClient.isolated && ProcessInfo.processInfo.environment["CFFIXED_USER_HOME"] != nil)) struct SidebarStandsStill {
     @Test func onlyThePageAndTheSearchDrawItAgain() {

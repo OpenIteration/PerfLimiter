@@ -29,7 +29,9 @@ public extension HistoryStore {
 
     /// Lowest, mean and peak of the period before this one, from what is still kept.
     func previousPeriodText(_ metric: HistoryMetric, _ range: HistoryRange, now: Date) -> String {
-        let v = view(metric, range, now: now.addingTimeInterval(-range.seconds))
+        // Single readings go back 15 minutes only; what was before that is kept as minutes.
+        // The minute in which this period began is left to this period.
+        let v = view(metric, range, now: now.addingTimeInterval(-range.seconds), single: range == .minute, endedOnly: true)
         let head = "The \(range.rawValue) before"
         guard let lo = v.min, let mean = v.mean, let peak = v.peak else { return head + ": no readings kept." }
         let share = v.observedSeconds / range.seconds

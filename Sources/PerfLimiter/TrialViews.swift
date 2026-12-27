@@ -65,6 +65,8 @@ extension Levels {
         var asPerson: () -> Void = {}
         /// Controls the person has taken back, by title.
         var takenBack: () -> Set<String> = { [] }
+        /// Whether a limit set now would stay. While something else holds the limits it would not.
+        var canKeep: () -> Bool = { true }
         /// The app is quitting: hand the restored setting to the helper before returning.
         var deliver: () -> Void = {}
         var now: () -> Double
@@ -142,7 +144,7 @@ extension Levels {
         hands.takeBack()
     }
     /// Only after the trial: the limit stays on because the person asked for it.
-    func keep() { guard !underWay, trial != nil else { return }; hands.asPerson(); hands.set(true); trial = nil }
+    func keep() { guard !underWay, trial != nil, hands.canKeep() else { return }; hands.asPerson(); hands.set(true); trial = nil }
     func close() { if underWay { stop() }; trial = nil }
     /// The app is quitting: never leave a half-finished trial's limit behind. Called before the
     /// goodbye, after which the helper takes nothing more from this app.
@@ -184,6 +186,7 @@ extension Levels {
     var untouched: Bool { !optimizing() && (left == nil || left == levels()) }
     func set(_ with: Bool) {
         guard with, let t = control() else { restore(); return }
+        guard !optimizing() else { byPerson = false; return }
         apply(levels().trying(gpu: t.gpu, level: t.level), automatic: !byPerson, own: false)
         byPerson = false
     }
@@ -197,14 +200,41 @@ extension Levels {
     private func apply(_ l: Levels, automatic: Bool, own: Bool) { sliders(l); mark(automatic, own); enable(l.on); left = levels() }
 }
 
+/// What stands in the way of a comparison, and of keeping its limit afterwards.
+enum TrialObstacle: CaseIterable {
+    case helper, optimize, goal, profiles, measuring, sustained
+
+    /// Before a comparison.
+    var toCompare: String {
+        switch self {
+        case .helper: return "Comparing needs the helper: Settings → Helper."
+        case .optimize, .goal, .profiles: return "\(action), so that only one thing changes between runs."
+        case .measuring, .sustained: return "\(action)."
+        }
+    }
+    /// After it, when there are no runs left to speak of.
+    func toKeep(_ setting: String) -> String { "\(setting) cannot be kept now. \(action)." }
+
+    private var action: String {
+        switch self {
+        case .helper: return "Limits need the helper: Settings → Helper"
+        case .optimize: return "Turn Optimize off first"
+        case .goal: return "Stop the goal first"
+        case .profiles: return "Turn automatic profiles off first"
+        case .measuring: return "A measurement is running"
+        case .sustained: return "Turn Sustained performance off first"
+        }
+    }
+}
+
 extension AppModel {
-    var trialUnavailable: String? {
-        if !helperReachable { return "Comparing needs the helper: Settings → Helper." }
-        if optimizeOn { return "Turn Optimize off first, so that only one thing changes between runs." }
-        if goals.run != nil { return "Stop the goal first, so that only one thing changes between runs." }
-        if profiles.settings.automatic { return "Turn automatic profiles off first, so that only one thing changes between runs." }
-        if checking || calibrating { return "A measurement is running." }
-        if overclockOn { return "Turn Sustained performance off first." }
+    var trialUnavailable: TrialObstacle? {
+        if !helperReachable { return .helper }
+        if optimizeOn { return .optimize }
+        if goals.run != nil { return .goal }
+        if profiles.settings.automatic { return .profiles }
+        if checking || calibrating { return .measuring }
+        if overclockOn { return .sustained }
         return nil
     }
 
@@ -246,6 +276,7 @@ extension AppModel {
             takenBack: { [weak self] in
                 Set((self?.helperStatus?.fields ?? []).filter { ["gpu.cap", "power.mode"].contains($0.key.field) && $0.state == .userOverride }.map(\.title))
             },
+            canKeep: { [weak self] in self?.trialUnavailable == nil },
             deliver: { [weak self] in
                 guard let self, self.helperReachable else { return }
                 self.applyWork?.cancel(); self.applyWork = nil
@@ -264,7 +295,7 @@ extension AppModel {
 
 struct TrialSection: View {
     @ObservedObject var trials: TrialModel
-    var unavailable: String?
+    var unavailable: TrialObstacle?
     /// Why the chosen limit cannot be tried.
     var unfit: (TrialControl) -> String? = { _ in nil }
     var begin: (TrialControl) -> Void
@@ -277,7 +308,7 @@ struct TrialSection: View {
                 Text("Run one task of your own three times with your setting as it is and three times with one limit changed, in turns, and see whether it helped. Nothing is compared until you ask.")
                     .scaledFont(.caption).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
                 if let why = unavailable {
-                    Text(why).scaledFont(.caption).foregroundStyle(Ink.muted)
+                    Text(why.toCompare).scaledFont(.caption).foregroundStyle(Ink.muted)
                 } else {
                     Picker("Compare your setting with", selection: $trials.choice) {
                         ForEach(TrialControl.choices, id: \.self) { Text($0.title).tag($0) }
@@ -325,9 +356,14 @@ struct TrialSection: View {
     @ViewBuilder private func outcome(_ t: TaskTrial) -> some View {
         ForEach(t.answer, id: \.self) { Text($0).fixedSize(horizontal: false, vertical: true) }
         if let pair = TrialTraces.lastPair(t.runs) { TrialTraces(without: pair.without, with: pair.with) }
-        if t.phase == .finished { Text("Your own setting is back.").scaledFont(.caption).foregroundStyle(Ink.muted) }
+        if t.phase == .finished {
+            Text("Your own setting is back.").scaledFont(.caption).foregroundStyle(Ink.muted)
+            if let why = unavailable {
+                Text(why.toKeep(t.setting)).scaledFont(.caption).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
+            }
+        }
         HStack {
-            if t.phase == .finished { Button("Keep \(t.setting)") { trials.keep() } }
+            if t.phase == .finished, unavailable == nil { Button("Keep \(t.setting)") { trials.keep() } }
             Button("Copy report") { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(t.report, forType: .string) }
             Button("Done") { trials.close() }
         }

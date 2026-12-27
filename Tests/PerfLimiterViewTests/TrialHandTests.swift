@@ -2,6 +2,7 @@
 // hand and a limit that is not in force do to it. No app, no helper.
 import Testing
 import Foundation
+import SwiftUI
 import PerfLimiterShared
 import PerfLimiterCore
 @testable import PerfLimiter
@@ -9,6 +10,7 @@ import PerfLimiterCore
 @MainActor private final class Mac {
     var levels = Levels(on: false, cpu: 50, gpu: 100)          // limits off, a slider kept from earlier
     var optimizing = false
+    var canKeep = true
     var original: Levels?
     var control: TrialControl?
     var missing: String?
@@ -28,6 +30,7 @@ import PerfLimiterCore
         takeBack: { [unowned self] in limits.restore() },
         slidersBack: { [unowned self] in limits.slidersBack() },
         inForce: { [unowned self] in missing },
+        canKeep: { [unowned self] in canKeep },
         deliver: { [unowned self] in log.append("deliver") },
         now: { [unowned self] in time },
         date: { [unowned self] in Date(timeIntervalSince1970: time) },
@@ -75,6 +78,32 @@ import PerfLimiterCore
         m.levels = Levels(on: true, cpu: 100, gpu: 90)
         m.model.stop()
         #expect(m.levels == Levels(on: true, cpu: 100, gpu: 90) && !m.model.underWay)
+    }
+    @Test func aLimitThatWouldNotStayIsNotKeptAndTheAnswerStays() {
+        let m = Mac()
+        m.startInAWithRun()
+        for _ in 0..<5 { m.run(20) }
+        #expect(m.model.trial?.phase == .finished)
+        m.optimizing = true; m.canKeep = false
+        m.levels = Levels(on: true, cpu: 100, gpu: 90)
+        m.model.keep()
+        #expect(m.model.trial != nil && m.levels == Levels(on: true, cpu: 100, gpu: 90))
+        m.limits.set(true)                                        // the second guard, by itself
+        #expect(m.levels == Levels(on: true, cpu: 100, gpu: 90))
+        let section = TrialSection(trials: m.model, unavailable: .optimize) { _ in }
+        _ = render(Form { section }.formStyle(.grouped), width: 560, name: "trial-cannot-keep", dark: false)
+        m.optimizing = false; m.canKeep = true
+        m.model.keep()
+        #expect(m.model.trial == nil && m.levels.gpu == 60 && m.levels.on)
+    }
+    @Test func whyALimitCannotBeKeptSpeaksOfNoRuns() {
+        #expect(TrialObstacle.optimize.toCompare == "Turn Optimize off first, so that only one thing changes between runs.")
+        #expect(TrialObstacle.optimize.toKeep("GPU limit 60 %") == "GPU limit 60 % cannot be kept now. Turn Optimize off first.")
+        #expect(TrialObstacle.helper.toKeep("GPU limit 60 %") == "GPU limit 60 % cannot be kept now. Limits need the helper: Settings → Helper.")
+        for o in TrialObstacle.allCases {
+            let words = o.toKeep("GPU limit 60 %")
+            #expect(!words.contains("between runs") && !words.contains("Comparing"))
+        }
     }
     @Test func quittingPutsTheSettingBackAndThenHandsItOver() {
         let m = Mac(), own = m.levels

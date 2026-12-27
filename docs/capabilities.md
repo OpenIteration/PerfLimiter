@@ -23,7 +23,7 @@ Where each feature is, which code does it and which test checks it: [features.md
 | Control | Status | What it really does | How PerfLimiter knows it worked | Checked on | Limits you should know |
 |---|---|---|---|---|---|
 | **GPU power** | Verified on hardware | Sets the GPU driver's own power target in watts. The GPU lowers its clock to stay under it. | Reads the target back from the driver after every write. | Mac16,5 (M4 Max), macOS 27.3 | An undocumented driver property; a macOS update can remove it. On a Mac whose driver refuses it, the GPU slider is hidden and the GPU is shown read-only. The percentage is a share of a calibrated full-load power, not of speed. |
-| **CPU %** | Verified on hardware | **Approximate.** A CPU-time budget: apps over their share are paused and resumed many times a second. There is no CPU clock or power cap a third-party app can set on Apple Silicon. | Measures total CPU use; it follows the slider. | Mac16,5, macOS 27.3 | Throttled apps stutter instead of running slower. At 10–20 % the whole Mac feels very slow. System processes, apps on the exclusion list and commands running in a terminal window are never paused. |
+| **CPU %** | Verified on hardware | **Approximate.** A CPU-time budget: apps over their share are paused and resumed many times a second. There is no CPU clock or power cap a third-party app can set on Apple Silicon. | Measures total CPU use; it follows the slider. | Mac16,5, macOS 27.3 | Throttled apps stutter instead of running slower. At 10–20 % the whole Mac feels very slow. System processes, programs in macOS's own folders (such as `/usr/bin/yes`), apps on the exclusion list and commands running in a terminal window are never paused. |
 | **Background priority** | Verified on hardware | **Approximate.** Gives busy apps macOS's background priority, which favours the efficiency cores. Only at low CPU levels, only for those apps. | Not read back per app. | Mac16,5, macOS 27.3 | It is a scheduling hint to macOS, not a hard rule. Cores cannot be switched off (the kernel refuses). |
 | **Low Power Mode** | Verified on hardware | Switches the macOS energy mode (`pmset powermode`) for the current power source. One step, system-wide. | Reads the mode back. | Mac16,5, macOS 27.3 | If you change the mode yourself while PerfLimiter is on, PerfLimiter keeps your choice and does not put its own back. |
 | **Fan speed** | Verified on hardware. Heat and sleep hand-backs: in tests | **Auto (macOS) until you choose Custom.** Custom holds every fan at a fixed speed inside the range the Mac reports: one speed for all, or one per fan. It is its own control and works with or without the CPU and GPU limits. Fans are always held together, never one alone. | Reads each fan's mode and target back; watches temperature every few seconds while holding. | Mac16,5, macOS 27.3 (2 fans, 1350–5777 RPM), on the real fans: one speed, per-fan speeds, speed changes, range clamping, Auto, Off, expired authorization, helper restart, app quit and app crash. The temperature hand-backs and sleep/wake are tested with a simulated controller only. | Uses undocumented controller keys. Taking the fans takes about 10 s; a new speed is reached in 2–3 s. Handed back to macOS on Auto, Quit, crash, sleep, a hot chip, macOS thermal pressure, or when the temperature cannot be read; afterwards the fans stay on Auto until you choose Custom again. With every fan at the top of its range there is no faster speed to hand back to: then only critical thermal pressure or a missing temperature hands them back. A low fixed speed makes the Mac run hotter. No temperature number is safe for every Mac. Which fan is left and which is right is not reported by this Mac. |
@@ -53,10 +53,15 @@ The feasibility study, the measurements and what is untested are in
 | Word | Meaning |
 |---|---|
 | **Requested** | The value you (or Optimize) asked for. |
-| **Applied and verified** | The value PerfLimiter wrote **and then read back** from the Mac. A value that could not be read back is not shown as applied. |
+| **Applied** | The value PerfLimiter wrote **and then read back** from the Mac. A value that could not be read back is not shown as applied. |
 | **Original** | What the Mac had before PerfLimiter touched it. This is what Off puts back. |
 | **Managed by macOS** | PerfLimiter is not changing this control. |
-| **You changed it — left alone** | You, or another app, changed the setting while PerfLimiter was on. PerfLimiter keeps your value and no longer manages that control. |
+| **Asked for, not set** | You asked for it, and nothing shows that the Mac has it. |
+| **Active, checked** | PerfLimiter read the value back within the last 30 seconds, and it is still in force. |
+| **Set, not checked lately** | It was read back once, but not within the last 30 seconds. |
+| **Changed outside PerfLimiter** | You, or another app, changed the setting while PerfLimiter was on. PerfLimiter keeps your value and no longer manages that control. |
+| **Ended by itself** | It ended without anyone pressing Off, for example because its time was up, the Mac was critically hot or another person took the screen. |
+| **Not known now** | The helper that holds it does not answer. |
 | **Restore pending** | Putting the original back failed or could not be confirmed. The app shows Retry and "Leave it as it is"; the helper also retries by itself, up to 12 times, and keeps the record. Retry, Off and the next launch try again, and a held fan is still asked once a minute. |
 | **≈** in front of a number | An estimate, not a measurement (CPU power on Macs where macOS does not report it; Neural Engine activity). |
 | **—** | The Mac does not report this value. |
@@ -80,8 +85,9 @@ The feasibility study, the measurements and what is untested are in
 
 | Mac | Status |
 |---|---|
-| MacBook Pro M4 Max (Mac16,5), macOS 27.3 | Every control above was run on this Mac, with versions up to 2.5.0. Nothing of 2.6.0 has changed a setting on real hardware yet. |
-| Other Apple Silicon Macs (M1–M5), macOS 14 or later | **Not tested.** The app adapts to what the Mac reports and hides controls the hardware refuses, but no result has been measured on them. Names and controllers that differ on Ultra, M5 and M5 Pro/Max are handled from what other open-source monitors document, and tested with simulated Macs only. **Settings → Check** tests every control on your Mac in about a minute. |
+| MacBook Pro M4 Max (Mac16,5), macOS 27.3 | Every control above was run on this Mac, with versions up to 2.5.0. Nothing of 2.6.0 has been tried on it yet. |
+| GitHub's virtual Macs, macOS 15.8 and 26.7 | Installing, updating from 2.4.2 and 2.5.0 to 2.6.0, going back and removing worked. A CPU limit of 40 % slowed busy test programs there, and they ran at full speed again after it was switched off. These Macs have no fans, no battery and no GPU power control, so no fan, battery or GPU limit was tried. |
+| Other Apple Silicon Macs (M1–M5), macOS 14 or later | **Not tested.** The app adapts to what the Mac reports and hides controls the hardware refuses, but no result has been measured on them. Names and controllers that differ on Ultra, M5 and M5 Pro/Max are handled from what other open-source monitors document, and tested with simulated Macs only. **Settings → Check** tests the GPU and CPU limits, energy modes, fans, GPU memory and Extra brightness on your Mac in about a minute. |
 | Intel Macs | Not supported. |
 
 ## Not tested at all, on any Mac
@@ -92,7 +98,7 @@ logged in at once · app budgets across sleep or on real apps.
 
 ## What PerfLimiter itself costs
 
-See `scripts/measure-overhead.sh` and the measurements in the changelog. CPU-power readings come
+See [overhead.md](overhead.md) for the app, and `scripts/measure-overhead.sh` for the installed app with its helper. CPU-power readings come
 from Apple's `powermetrics`, which the helper runs while the menu-bar panel or Settings is open, or
 a check or calibration runs; its cost is counted separately there.
 

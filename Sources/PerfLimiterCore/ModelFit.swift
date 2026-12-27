@@ -22,13 +22,21 @@ public enum ModelFit {
 
     /// Weights, conversation and 1 GB of working space.
     public static func needGB(weightsGB: Double, billions: Double, tokens: Int) -> Double { weightsGB + contextGB(billions: billions, tokens: tokens) + 1 }
-    public static func largestBillions(limitGB: Double, bits: Int, tokens: Int) -> Int {
+    /// `bytes` for each number of the conversation memory and `chats` at once, as in the verdict; 0 when nothing fits.
+    public static func largestBillions(limitGB: Double, bits: Int, tokens: Int, bytes: Double = 2, chats: Int = 1) -> Int {
+        let scale: Double = bytes / 2 * Double(max(chats, 1))
         var best = 0
         for b in 1...2000 {
-            let n = span(weightsGB: weightsGB(billions: Double(b), bits: bits), measured: false, contextGB: contextGB(billions: Double(b), tokens: tokens), exactContext: false)
+            let context: Double = contextGB(billions: Double(b), tokens: tokens) * scale
+            let n = span(weightsGB: weightsGB(billions: Double(b), bits: bits), measured: false, contextGB: context, exactContext: false)
             if verdict(n, limitGB: limitGB) == .likely { best = b }          // what is suggested must not turn out to be tight
         }
         return best
+    }
+    /// The sentence for it, or nothing when no size fits.
+    public static func smallerModel(limitGB: Double, bits: Int, tokens: Int, bytes: Double, chats: Int) -> String {
+        let most = largestBillions(limitGB: limitGB, bits: bits, tokens: tokens, bytes: bytes, chats: chats)
+        return most > 0 ? " At this precision about \(most) billion would fit." : ""
     }
 
     /// Lengths of conversation that can be asked about.

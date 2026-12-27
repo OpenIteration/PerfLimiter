@@ -9,6 +9,10 @@ import Testing
     @Test func worksOrNotOnThisMac() {
         #expect(passed(.works) && passed(.works, fans: .missing))
     }
+    @Test func aStepCutShortByStopDidNotFail() {
+        #expect(DeviceCheck.judged(false, stopped: true) == .partly && DeviceCheck.judged(true, stopped: true) == .works)
+        #expect(DeviceCheck.judged(false, stopped: false) == .fails && DeviceCheck.judged(true, stopped: false) == .works)
+    }
     @Test func anythingElseDoesNot() {
         #expect(!passed(.fails) && !passed(.partly) && !passed(.waiting) && !passed(.works, back: .fails))
         #expect(!passed(.works, stopped: true) && !passed(.works, started: false))

@@ -33,6 +33,8 @@ import PerfLimiterShared
         /// PerfLimiter itself is moving the limits (a comparison, a measurement).
         var switching: () -> Bool = { false }
         var screen: () -> ConsoleOwner.Screen = { .mine }
+        /// Something else stays held once the limits are off: the fans, the GPU memory, Sustained performance.
+        var holdsMore: () -> Bool = { false }
         var save: ([Goal]) -> Void = { _ in }
         /// Writes down what is about to change, or (nil) that nothing is left. False = it could not be written.
         var journal: (GoalRun?) -> Bool = { _ in true }
@@ -184,7 +186,21 @@ import PerfLimiterShared
     }
 
     /// Something of the goal is with the helper, and it cannot be told now.
-    private var waits: Bool { hands.switching() || hands.screen() != .mine || (run?.usesHelper == true && !hands.ready()) }
+    private var waits: Bool {
+        if hands.switching() || (run?.usesHelper == true && !hands.ready()) { return true }
+        switch hands.screen() {
+        case .mine: return false
+        case .another: return true
+        // At the login window the helper lets nothing be switched on, but it does let everything be switched off.
+        // A request that still holds something counts as switching on, so it waits for the person.
+        case .nobody:
+            if run?.usesHelper == true, hands.holdsMore() { return true }
+            return run.map { goesBack($0, from: hands.levels()).on } ?? true
+        }
+    }
+    private func goesBack(_ r: GoalRun, from now: Levels) -> Levels {
+        r.changedLevels && seenOff && now.on ? now : r.handingBack(from: now)
+    }
 
     private func finish(_ why: GoalEnding) {
         guard run != nil else { return }
@@ -200,7 +216,7 @@ import PerfLimiterShared
         let list = hands.neverPause(), names = r.neverPause(from: list)
         if names != list { hands.setNeverPause(names) }
         let now = hands.levels()
-        var back = r.changedLevels && seenOff && now.on ? now : r.handingBack(from: now)
+        var back = goesBack(r, from: now)
         if !switching { back.on = now.on }
         // Said again also when only the list changed, so that the request counts as what it is.
         if r.usesHelper, back != now || names != list { hands.apply(back, !why.byPerson, true) }
@@ -352,6 +368,11 @@ extension AppModel {
             gone: { [weak self] in self?.helperInstalled == false },
             switching: { [weak self] in self.map { $0.trials.underWay || $0.checking || $0.calibrating || $0.restoringCalibration } ?? false },
             screen: { getuid() < 501 ? .mine : ConsoleOwner.screen(of: getuid(), console: consoleUser()) },
+            holdsMore: { [weak self] in
+                guard var c = self?.config else { return false }
+                c.enabled = false
+                return c.wantsManaging
+            },
             save: { [weak self] goals in
                 if HelperClient.readOnly || self?.settingsRemoved == true { return }
                 do { try store.save(goals, keepingDamaged: damaged); damaged = false }
@@ -380,6 +401,18 @@ extension AppModel {
             handTookOver: { [weak self] in self?.profiles.handTookOver() })
     }
 
+    private static let bundleNames = BundleNames()
+    private func budgetedApps() -> [BudgetedApp] {
+        let held = apps.managed.values.filter(\.hasBudget)
+        let out = held.map { (a: ManagedApp) -> BudgetedApp in
+            let program = ProcessTable.path(a.target.main.pid), path = program.isEmpty ? a.path + "/" : program
+            var shown: [String: [String]] = [:]
+            for b in NeverSlow.bundles(of: path) { shown[b] = Self.bundleNames.of(b) }
+            return BudgetedApp(a.name, path: path, shownNames: shown)
+        }
+        return out.sorted { ($0.name, $0.path) < ($1.name, $1.path) }
+    }
+
     /// The Mac as it is now, for a plan. Everything here was read already, apart from the history for `readings`.
     func goalSituation(readings: Bool) -> GoalSituation {
         let now = Date(), b = battery, known = b.hasArrived && !b.isStale(now: now) && !b.simulated
@@ -397,7 +430,7 @@ extension AppModel {
         s.helperReady = helperRead
         s.timeBudgetOn = config.dutyCycleEnabled; s.lowPowerAtOrBelow = config.lowPowerModeAtOrBelow; s.backgroundAtOrBelow = config.efficiencyCoresAtOrBelow
         s.neverPause = config.excludedApps
-        s.budgeted = apps.managed.values.filter(\.hasBudget).map(\.name).sorted()
+        s.budgeted = budgetedApps()
         if fanCustom { s.held.append("Your fan speed") }
         if gpuMemoryCustom { s.held.append("Your GPU memory size") }
         if !s.budgeted.isEmpty { s.held.append(s.budgeted.count == 1 ? "1 app budget" : "\(s.budgeted.count) app budgets") }

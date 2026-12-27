@@ -232,6 +232,8 @@ public struct HelperStatus: Codable, Sendable, Equatable {
     /// a reason an older app does not know breaks nothing. "none" after the next start or Off, nil from older helpers.
     public var endedBecause: String? = nil
     public var endedAt: Date? = nil
+    /// True while the session is one the helper took up by itself at its start (nil otherwise, and from older helpers).
+    public var resumed: Bool? = nil
     public init() {}
     public var restorePending: [FieldStatus] { (fields ?? []).filter { $0.state == .restorePending } }
 }

@@ -2,6 +2,7 @@
 import Foundation
 import AppKit
 import UserNotifications
+import PerfLimiterCore
 import PerfLimiterShared
 
 extension AppModel {
@@ -13,14 +14,15 @@ extension AppModel {
 
     func loadHistory() {
         history.retentionDays = historyRetentionDays
-        historyFiles.load(into: history, now: Date())
-        lastEventSeen = Date()
+        if historyFiles.load(into: history, now: Date()) { historyClock.doubt() }
+        eventsSeen = EventsSeen()
     }
     /// Appends what is new. About once an hour what is older than "Keep history for" leaves the memory, and once a
     /// day the file, if it really begins with something that old: that writes all of it anew.
-    func flushHistory(now: Date = Date(), quitting: Bool = false) {
+    /// Not while the date has just made a jump: everything would look old (ClockTrust).
+    func flushHistory(now: Date = Date(), steady: Double = ClockTrust.steadyNow(), quitting: Bool = false) {
         if historyDeleted { return }          // deleted on the way out: write none again
-        if !quitting, now.timeIntervalSince(historyPrunedAt) >= 3600 {
+        if historyClock.trusts(now, steady: steady), !quitting, now.timeIntervalSince(historyPrunedAt) >= 3600 {
             historyPrunedAt = now
             history.prune(now: now)
             if Self.historyWritable, now.timeIntervalSince(historyTrimmedAt) >= 86400, historyFiles.beginsBefore(now.addingTimeInterval(-Double(historyRetentionDays) * 86400)) { trimHistory(now: now); return }
@@ -75,8 +77,7 @@ extension AppModel {
             }
             lastOnAC = b.onAC
             if officialHealth != nil {
-                let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd"
-                if let note = history.recordBatteryDay(day: f.string(from: Date()), cycles: b.facts.cycleCount, maxCapacityPercent: b.facts.maxCapacityPercent) {
+                if let note = history.recordBatteryDay(day: BatteryDay.key(for: Date()), cycles: b.facts.cycleCount, maxCapacityPercent: b.facts.maxCapacityPercent) {
                     batteryNote = note; logEvent(.note, note)
                 }
             }
@@ -87,10 +88,9 @@ extension AppModel {
         }
         lastThermal = th
         // What the writers reported since last time (applied, restored, "you changed …").
-        let fresh = ((helperStatus?.events ?? []) + userCoreEvents).filter { $0.time > lastEventSeen }.sorted { $0.time < $1.time }
+        let fresh = eventsSeen.fresh(in: (helperStatus?.events ?? []) + userCoreEvents, now: Date())
         // "Off (…)" from the writers repeats what the app or the helper already noted in plain words.
         for e in fresh where !e.text.hasPrefix("Off (") { logEvent(e.text.hasPrefix("You changed") ? .userOverride : .change, e.text, at: e.time) }
-        if let last = fresh.last { lastEventSeen = last.time }
         evaluateReminder()
         evaluatePowerAlerts()
     }
@@ -103,11 +103,13 @@ extension AppModel {
         historyFiles.whenDone { [weak self] in self?.historyRevision += 1 }
         historyRevision += 1
         replay.forget()                                     // also while its page is not on screen
+        frozenHistory = nil
     }
     func purgeHistory() {
         if Self.historyWritable { historyFiles.purge(history) } else { history.purge() }
         historyRevision += 1
         replay.forget()
+        frozenHistory = nil                                 // a copy of what was deleted
     }
     func exportHistory() { export("PerfLimiter-history.csv") { [history] in Data(history.exportCSV().utf8) } }
     func exportHistoryJSON() { export("PerfLimiter-history.json") { [history] in history.exportJSON() } }
@@ -135,7 +137,7 @@ extension AppModel {
         if HelperClient.pictures { refreshFansNow(); then?(); return }
         let started = fanProbe.run({ Self.fanReader.all }) { [weak self] r in
             MainActor.assumeIsolated {
-                if case .value(let f) = r, let self { self.fansReadAt = Date(); if f != self.fans { self.fans = f } }
+                if case .value(let f) = r, let self { self.fansReadAt = Date(); if f != self.fans { self.fans = f }; self.lookForForeignFans() }
                 then?()
             }
         }
@@ -241,6 +243,7 @@ extension AppModel {
     private func commitFans(one: Int?, each: [Int]?) {
         guard one != config.fanRPM || each != config.fanRPMs else { return }
         let wasCustom = fanCustom
+        calibrationGivesWay()
         byHand()
         config.fanRPM = one; config.fanRPMs = each
         // The newest choice made by hand is the one that stays after Sustained performance.
@@ -312,25 +315,45 @@ extension AppModel {
     }
     /// The speed just chosen crossed with the fans going back to macOS, so the helper left it out.
     private var fanChoiceLeftOut: Bool { !fanCustom && !applying && helperReachable && helperStatus?.rejected == LimitConfig.staleFans }
-    /// One sentence on what the fans are doing right now. Never "held" unless the helper read it back.
-    var fanStateLine: String {
-        if fanChoiceLeftOut { return LimitConfig.staleFans }
-        // Auto was just chosen: the hand-back takes two or three seconds and is not claimed early.
-        guard fanCustom else { return applying && fans.contains(where: \.isManual) ? "Handing the fans back to macOS…" : "macOS manages the fans." }
-        if !config.enabled, !fansAloneAvailable { return "Saved, but not applied: with this helper version the fans are held only while \"Limit performance\" is on. Update the helper to use the fans by themselves." }
-        let fields = (helperStatus?.fields ?? []).filter { $0.key.field == "fan.speed" }
-        if fields.contains(where: { $0.state == .userOverride }) { return "Something else changed the fans, so PerfLimiter let go of them." }
-        if fields.contains(where: { $0.state == .restorePending }) { return "The fans have not been handed back yet — see \"What's being applied\" to retry." }
-        if !fields.isEmpty, fields.allSatisfy({ $0.state == .applied }) { return helperReachable ? "Fixed speed is being held." : "A fixed speed was held when the helper last answered." }
-        if applying || fans.contains(where: \.isManual) { return "Applying… (macOS needs about 10 seconds to let go of the fans)" }
-        return "Not held right now: the fixed speed was not accepted (chip too warm, or the fan controller refused). macOS manages the fans."
+    /// Called with every reading of the fans. Two readings, 3 seconds apart, so that a hand-back that has only just
+    /// ended is not taken for another program.
+    func lookForForeignFans() {
+        let ours = fanCustom || applying || checking || !helperReachable || helperStatus?.config.wantsFixedFans != false || !fanFields.isEmpty
+        let n = !ours && fans.contains(where: \.isManual) ? min(foreignFanReads + 1, 2) : 0
+        if n != foreignFanReads { foreignFanReads = n }
     }
-    var fanStateNeedsAttention: Bool {
-        if fanChoiceLeftOut { return true }
-        guard fanCustom else { return false }
-        if !config.enabled, !fansAloneAvailable { return true }
+    /// What the helper holds, or still has to give back.
+    private var fanFields: [FieldStatus] { (helperStatus?.fields ?? []).filter { $0.key.field == "fan.speed" && ($0.state == .applied || $0.state == .restorePending) } }
+
+    /// One sentence on what the fans are doing right now. Never "held" unless the helper read it back.
+    var fanStateLine: String { fanState.text }
+    var fanStateNeedsAttention: Bool { fanState.warn }
+    private var fanState: (text: String, warn: Bool) {
+        if fanChoiceLeftOut { return (LimitConfig.staleFans, true) }
+        // Auto was just chosen: the hand-back takes two or three seconds and is not claimed early.
+        if !fanCustom, applying, fans.contains(where: \.isManual) { return ("Handing the fans back to macOS…", false) }
+        // Also with Auto chosen: the helper ends the request at once and still owes the hand-back.
+        let pending = fanFields.contains { $0.state == .restorePending }
+        if pending, !fanCustom { return (Self.fansOwed, true) }
+        return fanCustom ? customFanState(pending: pending) : autoFanState
+    }
+    private static let fansOwed = "The fans have not been handed back yet — see \"What's being applied\" to retry."
+    private var autoFanState: (text: String, warn: Bool) {
+        if foreignFanReads > 1 { return ("The fans are held at a fixed speed, and not by PerfLimiter.", true) }
+        let line = "macOS manages the fans."
+        // The helper ends a request it holds back, so the choice is on Auto again when this is read.
+        guard let why = helperStatus?.heldBack else { return (line, false) }
+        return (line + " A fixed speed is not possible now. " + why, helperStatus?.rejected == why)
+    }
+    private func customFanState(pending: Bool) -> (text: String, warn: Bool) {
+        if !config.enabled, !fansAloneAvailable { return ("Saved, but not applied: with this helper version the fans are held only while \"Limit performance\" is on. Update the helper to use the fans by themselves.", true) }
         let fields = (helperStatus?.fields ?? []).filter { $0.key.field == "fan.speed" }
-        return fields.isEmpty || !fields.allSatisfy { $0.state == .applied }
+        if fields.contains(where: { $0.state == .userOverride }) { return ("Something else changed the fans, so PerfLimiter let go of them.", true) }
+        if pending { return (Self.fansOwed, true) }
+        if !fields.isEmpty, fields.allSatisfy({ $0.state == .applied }) { return (helperReachable ? "Fixed speed is being held." : "A fixed speed was held when the helper last answered.", false) }
+        if let why = helperStatus?.heldBack { return (why, true) }
+        if applying || fans.contains(where: \.isManual) { return ("Applying… (macOS needs about 10 seconds to let go of the fans)", true) }
+        return ("Not held right now: the fixed speed was not accepted (chip too warm, or the fan controller refused). macOS manages the fans.", true)
     }
 
     // MARK: charge reminder

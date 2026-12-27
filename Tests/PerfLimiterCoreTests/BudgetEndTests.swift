@@ -3,7 +3,7 @@ import Testing
 
 @Suite struct TimedBudgetEnd {
     @Test func thePreviewNamesTheEnd() {
-        #expect(BudgetEnd.preview(app: "Exporter", endsAt: "14:35") == "It ends by itself at about 14:35.")
+        #expect(BudgetEnd.preview(app: "Exporter", endsAt: "14:35") == "It ends by itself at about 14:35, later if the Mac sleeps.")
         #expect(BudgetEnd.preview(app: "Exporter", endsAt: nil) == "It stays until Exporter quits or you release it.")
     }
     @Test func theNoteListsWhatWasReleasedAndWhatWasNot() {

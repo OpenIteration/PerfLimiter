@@ -11,7 +11,7 @@ public struct FanScroll: Equatable, Sendable {
     public init() {}
 
     /// - delta: positive = faster. In points when `precise` (trackpad), else in wheel notches.
-    /// - Returns: the new speed, kept inside `range` and on a step of 50; nil while nothing changes.
+    /// - Returns: the new speed, on a step of 50 or at an end of `range`; nil while nothing changes. Never against the movement.
     public mutating func speed(from current: Int, delta: Double, precise: Bool, range: ClosedRange<Double>) -> Int? {
         guard delta.isFinite, delta != 0 else { return nil }
         if carried * delta < 0 { carried = 0 }                    // turned round: start again
@@ -21,9 +21,9 @@ public struct FanScroll: Equatable, Sendable {
         guard whole != 0 else { return nil }
         carried -= carried.rounded(.towardZero)
         let wanted = (Double(current) / Self.step).rounded() * Self.step + whole * Self.step
-        let lo = (range.lowerBound / Self.step).rounded(.up) * Self.step, hi = (range.upperBound / Self.step).rounded(.down) * Self.step
+        let lo = range.lowerBound.rounded(.up), hi = range.upperBound.rounded(.down)
         let speed = Int(min(max(wanted, lo), max(lo, hi)))
-        return speed == current ? nil : speed
+        return (whole > 0 ? speed > current : speed < current) ? speed : nil
     }
 }
 

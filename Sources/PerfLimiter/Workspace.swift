@@ -14,13 +14,17 @@ import PerfLimiterShared
     @Published var pick = PalettePick()
     private var index = PaletteIndex([])
 
+    /// The change that the undo row of the open palette names. A newer one may come before the row is chosen.
+    private(set) var undoRow: Int?
+
     /// `items` as they are now; they stay the same while the palette is open.
     func open(_ items: [PaletteItem]) {
+        undoRow = trail.last?.id
         index = PaletteIndex(items)
         shown = true
         type("")
     }
-    func close() { if shown { shown = false; query = ""; hits = []; index = PaletteIndex([]); pick.reset() } }
+    func close() { if shown { shown = false; query = ""; hits = []; undoRow = nil; index = PaletteIndex([]); pick.reset() } }
     func type(_ text: String) {
         query = text
         let blank = text.allSatisfy(\.isWhitespace)
@@ -61,7 +65,7 @@ extension AppModel {
 
     var paletteFacts: PaletteFacts {
         PaletteFacts(helper: helperAccess, gpuCap: chip.hasGPUPowerCap, fan: chip.fanCount > 0, battery: !battery.hasArrived || battery.facts.hasBattery, xdr: ExtraBrightness.supported,
-                     gpuMemory: gpuMemoryRange != nil, sustained: overclockAvailable || overclockOn, allowed: consent.allowed, checking: checking, pausing: config.dutyCycleEnabled)
+                     gpuMemory: gpuMemoryRange != nil, sustained: overclockAvailable || overclockOn, allowed: consent.allowed, checking: checking, pausing: config.dutyCycleEnabled, heldBack: helperStatus?.heldBack != nil)
     }
     var paletteItems: [PaletteItem] {
         var out = SettingsPage.allCases.map {
@@ -75,7 +79,7 @@ extension AppModel {
             out.append(i)
         }
         if let c = workspace.trail.last { out.append(PaletteItems.undo("Undo: " + c.title, OwnSettings.back(c))) }
-        if config.enabled { out.append(PaletteItems.limitsOff) }
+        if config.enabled { out.append(helperReachable ? PaletteItems.limitsOff : PaletteItems.limitsOffUnanswered) }
         out.append(PaletteItems.restore)
         out += apps.items.filter { !$0.background }.map {
             PaletteItem(id: "app.\($0.id)", title: $0.name, symbol: "app", kind: .app, target: .app($0.id), place: "Its budget and memory alert, in Apps", words: [])
@@ -107,6 +111,7 @@ extension AppModel {
     private func shownSpot(_ s: PaletteSpot) -> PaletteSpot { s == .gpuLevel && config.linked ? .cpuLevel : s }
 
     func run(_ item: PaletteItem) {
+        let named = workspace.undoRow
         workspace.close()
         switch item.target {
         case .page(let page, let spot):
@@ -119,7 +124,7 @@ extension AppModel {
         case .action(.limitsOff):
             // Without the helper's answer nothing would be sent: the switch and the reason are shown instead.
             if let why = item.limit(paletteFacts) { go(to: "limits", .limitSwitch); say(why.text) } else { limitsOffAndTell() }
-        case .action(.undo): undoLastSetting()
+        case .action(.undo): if let named { undoSetting(named) } else { undoLastSetting() }
         }
     }
 

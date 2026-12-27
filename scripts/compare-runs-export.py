@@ -61,6 +61,8 @@ def check(n, row):
     if not isinstance(samples, int) or samples < FEWEST_SAMPLES:
         raise Refused(f"{where}: fewer than {FEWEST_SAMPLES} power readings while generating. Use a larger --max-tokens.")
     cap = row.get("decode_cap_w")
+    if cap == "unknown":
+        raise Refused(f"{where}: the GPU cap could not be read for the whole answer.")
     capped = level not in ("default", "100")
     if (cap is not None) != capped or capped and (isinstance(cap, bool) or not isinstance(cap, (int, float)) or not cap > 0):
         asked = "changed during the answer" if capped and cap is not None else "was missing" if capped else "was there with limits off"

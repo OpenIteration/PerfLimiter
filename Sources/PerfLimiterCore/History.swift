@@ -159,6 +159,8 @@ public struct HistoryView: Sendable {
     public var events: [HistoryEvent]
     /// Some or all of what is drawn was estimated.
     public var estimated = false
+    /// When the last point ends: the moment this view was made for.
+    public var end: Date? { points.last?.start.addingTimeInterval(range.step) }
 
     public var coverageText: String {
         func words(_ s: Double) -> String {
@@ -229,8 +231,9 @@ public final class HistoryStore: @unchecked Sendable {
     private func finishLocked(_ b: HistoryBucket) {
         if let l = buckets.last, l.t >= b.t { inOrder = false }
         buckets.append(b); unsaved.append(b)
-        let cutoff = b.t - retentionDays * 86400
-        if let first = buckets.first, first.t < cutoff { buckets.removeAll { $0.t < cutoff } }
+        // Bounded by number and not by age: a date set ahead for a moment must not empty it. `prune` looks at the age.
+        let most = retentionDays * 1440
+        if buckets.count > most { buckets.removeFirst(buckets.count - most) }
     }
 
     /// Under memory pressure: the second-by-second readings older than `seconds` go. The saved
@@ -280,19 +283,37 @@ public final class HistoryStore: @unchecked Sendable {
     // MARK: reading
 
     public func view(_ metric: HistoryMetric, _ range: HistoryRange, now: Date) -> HistoryView {
+        view(metric, range, now: now, single: range == .minute || range == .quarter)
+    }
+
+    /// Adds up values by the seconds they stand for: readings come every second or every half minute.
+    private struct Weighted {
+        var stat: Stat, sum: Double, seconds: Double
+        init(_ s: Stat, _ w: Double) { let w = Swift.max(w, 0.001); stat = s; sum = s.mean * w; seconds = w }
+        mutating func add(_ o: Weighted) { stat.merge(o.stat); sum += o.sum; seconds += o.seconds }
+        var mean: Double { sum / seconds }
+        /// Lowest, highest and how many as they were, with the mean over time.
+        var overTime: Stat { var s = stat; s.sum = mean * Double(s.n); return s }
+    }
+
+    /// `single`: from the single readings of the last 15 minutes. Otherwise from the minutes.
+    /// `endedOnly`: without the minute that was not over at `now`; it holds readings from after it.
+    func view(_ metric: HistoryMetric, _ range: HistoryRange, now: Date, single: Bool, endedOnly: Bool = false) -> HistoryView {
         lock.lock(); defer { lock.unlock() }
         let from = now.addingTimeInterval(-range.seconds)
         let step = range.step
         let count = Int(range.seconds / step)
-        var slots = [Stat?](repeating: nil, count: count)
+        var slots = [Weighted?](repeating: nil, count: count), total: Weighted?
         var observed = 0.0
         var joules = 0.0
         var estimated = false
+        func put(_ x: Weighted, _ i: Int) { if slots[i] == nil { slots[i] = x } else { slots[i]!.add(x) } }
+        func sumUp(_ x: Weighted) { if total == nil { total = x } else { total!.add(x) } }
         func slot(_ t: TimeInterval) -> Int? {
             let i = Int((t - from.timeIntervalSince1970) / step)
             return i >= 0 && i < count ? i : nil
         }
-        if range == .minute || range == .quarter {
+        if single {
             var prev: HistorySample?
             for s in raw where s.time <= now {
                 let d = prev.map { s.time.timeIntervalSince($0.time) } ?? 1
@@ -304,9 +325,9 @@ public final class HistoryStore: @unchecked Sendable {
                 if metric.isPower { joules += v * w }
                 // A reading taken after a longer wait stands for all of it, so it fills those points too.
                 let first = Swift.max(0, i - Swift.max(0, Int(w / step) - 1))
-                for k in first...i {
-                    if var st = slots[k] { st.add(v); slots[k] = st } else { slots[k] = Stat(v) }
-                }
+                let share = w / Double(i - first + 1)
+                for k in first...i { put(Weighted(Stat(v), share), k) }
+                sumUp(Weighted(Stat(v), w))
             }
         } else {
             let lo = Int(from.timeIntervalSince1970)
@@ -316,18 +337,20 @@ public final class HistoryStore: @unchecked Sendable {
                 observed += b.seconds
                 if b.estimated?.contains(metric.rawValue) == true { estimated = true }
                 joules += b.joules[metric.rawValue] ?? 0
-                if var cur = slots[i] { cur.merge(st); slots[i] = cur } else { slots[i] = st }
+                // A metric read in only part of the minute counts for that part.
+                let most = b.stats.values.reduce(1) { Swift.max($0, $1.n) }
+                let x = Weighted(st, b.seconds * Double(st.n) / Double(most))
+                put(x, i); sumUp(x)
             }
             // Looked at in place: a page that is open asks with every reading, and up to 43,200 minutes are kept.
-            func inside(_ t: Int) -> Bool { t + 60 > lo && Double(t) <= now.timeIntervalSince1970 }
+            let last = now.timeIntervalSince1970 - (endedOnly ? 60 : 0)
+            func inside(_ t: Int) -> Bool { t + 60 > lo && Double(t) <= last }
             for i in buckets.indices where inside(buckets[i].t) { add(buckets[i]) }
             if let o = open, inside(o.t) { add(o) }
         }
-        var total: Stat?
-        for case let st? in slots { if var t = total { t.merge(st); total = t } else { total = st } }
-        let points = slots.enumerated().map { HistoryPoint(start: from.addingTimeInterval(Double($0.offset) * step), stat: $0.element) }
+        let points = slots.enumerated().map { HistoryPoint(start: from.addingTimeInterval(Double($0.offset) * step), stat: $0.element?.overTime) }
         return HistoryView(metric: metric, range: range, points: points, observedSeconds: Swift.min(observed, range.seconds),
-                           min: total?.min, mean: total?.mean, peak: total?.max,
+                           min: total?.stat.min, mean: total?.mean, peak: total?.stat.max,
                            wattHours: metric.isPower && observed > 0 ? joules / 3600 : nil,
                            events: events.filter { $0.time > from && $0.time <= now }, estimated: estimated)
     }
@@ -396,6 +419,15 @@ public final class HistoryStore: @unchecked Sendable {
         return out
     }
 
+    /// Up to 2.5.0 a CPU power that was not known was saved as 0 W. Those minutes can be told by the memory pressure they lack.
+    private static func withoutFalseZero(_ b: HistoryBucket) -> HistoryBucket {
+        let cpu = HistoryMetric.cpuPower.rawValue
+        guard b.stats[HistoryMetric.memoryPressure.rawValue] == nil, let s = b.stats[cpu], s.max <= 0 else { return b }
+        var b = b
+        b.stats[cpu] = nil; b.joules[cpu] = nil
+        return b
+    }
+
     /// Loads saved lines, dropping anything older than the retention period and any line that
     /// cannot be read. Returns true when lines were dropped (the caller then rewrites the file).
     @discardableResult
@@ -407,7 +439,7 @@ public final class HistoryStore: @unchecked Sendable {
         var bs: [HistoryBucket] = [], es: [HistoryEvent] = []
         for l in lines where !l.isEmpty {
             guard let d = l.data(using: .utf8), let line = try? dec.decode(Line.self, from: d) else { dropped = true; continue }
-            if let b = line.b { if Double(b.t) >= cutoff { bs.append(b) } else { dropped = true } }
+            if let b = line.b { if Double(b.t) >= cutoff { bs.append(Self.withoutFalseZero(b)) } else { dropped = true } }
             if let e = line.e { if e.time.timeIntervalSince1970 >= cutoff { es.append(e) } else { dropped = true } }
         }
         // Two lines for the same minute (two copies of the app ran): keep the fuller one.
@@ -451,7 +483,7 @@ public final class HistoryStore: @unchecked Sendable {
     }
     public func loadBatteryDays(_ d: Data) {
         lock.lock(); defer { lock.unlock() }
-        if let v = try? JSONDecoder().decode([BatteryDay].self, from: d) { batteryDays = v }
+        if let v = try? JSONDecoder().decode([BatteryDay].self, from: d) { batteryDays = BatteryDay.repaired(v) }
     }
 
     // MARK: export (only when the person asks)
@@ -512,13 +544,22 @@ public struct HistoryFiles {
     var log: String { directory + "/history.jsonl" }
     var days: String { directory + "/battery-days.json" }
 
-    public func load(into store: HistoryStore, now: Date) {
+    /// True when every saved line was too old. Then nothing is dropped yet, because the date may be the wrong one.
+    @discardableResult
+    public func load(into store: HistoryStore, now: Date) -> Bool {
+        var allOld = false
         // Byte by byte: one torn line must not hide the rest, which the next rewrite would then drop.
         if let data = FileManager.default.contents(atPath: log) {
             let text = String(decoding: data, as: UTF8.self)
-            if store.load(lines: text.split(separator: "\n").map(String.init), now: now) { rewrite(from: store) }
+            let lines = text.split(separator: "\n").map(String.init)
+            if store.load(lines: lines, now: now) {
+                // The newest line is at the end, because lines are only added there.
+                let newest = store.storedMinutes == 0 && store.events.isEmpty ? lines.reversed().lazy.compactMap { HistoryStore.time(ofLine: Data($0.utf8)) }.first : nil
+                if let newest { store.load(lines: lines, now: Date(timeIntervalSince1970: newest)); allOld = true } else { rewrite(from: store) }
+            }
         }
         if let d = FileManager.default.contents(atPath: days) { store.loadBatteryDays(d) }
+        return allOld
     }
     public func flush(_ store: HistoryStore) {
         let lines = store.takeUnsavedLines()

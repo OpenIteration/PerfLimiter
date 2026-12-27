@@ -37,6 +37,10 @@ import PerfLimiterShared
         var endGoal: () -> Void = {}
         /// The profile under the goal was dropped: the goal goes on over these levels.
         var goalOver: (Levels) -> Void = { _ in }
+        /// Writes down the person's own setting while a profile is on; nil when none is.
+        var keep: (ProfileReturn?) -> Void = { _ in }
+        /// The helper's setting was read, and is the one shown.
+        var ready: () -> Bool = { true }
     }
     @Published private(set) var settings: ProfileSettings
     @Published private(set) var session = ProfileSession()
@@ -47,11 +51,20 @@ import PerfLimiterShared
     @Published var problem: String?
     private let hands: Hands
     /// What was put on last; anything else in force means the person changed it.
-    private var applied: Levels?
+    private var applied: Levels? {
+        didSet {
+            guard applied != oldValue else { return }
+            hands.keep(applied.flatMap { put in session.baseline.map { ProfileReturn(own: $0, put: put) } })
+        }
+    }
+    /// Kept by a run that ended with a profile on.
+    private var left: ProfileReturn?
+    /// What a pause went back to. While that is still in force nobody chose anything since.
+    private var pausedAt: Levels?
     /// Another person has the screen. What is in force is judged once, as they arrive: later it may be theirs.
     private var another = false
 
-    init(settings: ProfileSettings, hands: Hands, problem: String? = nil) { self.settings = settings; self.hands = hands; self.problem = problem }
+    init(settings: ProfileSettings, left: ProfileReturn? = nil, hands: Hands, problem: String? = nil) { self.settings = settings; self.left = left; self.hands = hands; self.problem = problem }
 
     var current: Profile? { settings.profiles.first { $0.id == session.current } }
     /// The profile whose levels are really in force, and what leaving it goes back to.
@@ -65,13 +78,25 @@ import PerfLimiterShared
     var readBack: String { hands.readBack() }
     /// What putting `p` on would change, Low Power Mode included.
     func changes(_ p: Profile) -> [String] {
-        let now = covered ? hands.underGoal() ?? levelsNow : levelsNow
+        let now = beneath
         return (now.on ? [] : ["switches Limit performance on"]) + p.changes(from: now, lowPowerAtOrBelow: hands.lowPowerAtOrBelow())
     }
 
     var underGoal: Bool { hands.underGoal() != nil }
     /// The profile in use waits: a goal's limits are in force instead.
     var covered: Bool { hands.covered() }
+    /// The setting without the goal's own limits.
+    private var beneath: Levels { covered ? hands.underGoal() ?? levelsNow : levelsNow }
+
+    /// The helper's setting was read. After a run that ended with a profile on, its sliders are the person's own again.
+    func helperBack() {
+        guard let l = left, hands.ready(), !underGoal, !hands.switching(), hands.screen() == .mine else { return }
+        left = nil
+        if session.current == nil {
+            if let own = l.sliders(from: hands.levels()) { hands.byItself(false); hands.own(true); hands.apply(own) }
+            hands.keep(nil)
+        }
+    }
 
     private var match: ProfileRules.Match? { ProfileRules.match(settings.profiles, in: hands.context()) }
     private func put(_ wanted: Levels, byItself: Bool = false) {
@@ -94,12 +119,15 @@ import PerfLimiterShared
     private func endGoal() { if covered { hands.endGoal() } }
     func choose(_ p: Profile) {
         guard hands.blocked() == nil else { return }
+        helperBack()
+        pausedAt = nil
         endGoal()
         noticeHandChange()
         put(session.choose(p, now: hands.levels(), matching: match))
     }
     /// Back to the person's own setting.
     func leave() {
+        pausedAt = nil
         if session.current != nil { endGoal() }
         noticeHandChange()
         if let l = session.leave(matching: match) { put(l) }
@@ -112,13 +140,19 @@ import PerfLimiterShared
     }
     /// The limits were changed by hand while a goal was on.
     func handTookOver() {
+        pausedAt = nil
         if session.current != nil { noticeHandChange() } else { session.handTookOver(matching: match) }
     }
-    func pause(minutes: Double) { stepAside(); pausedUntil = hands.now() + minutes * 60 }
+    func pause(minutes: Double) {
+        noticeHandChange()
+        // Without a profile in use there is nothing to put back, and a choice made by hand goes on holding.
+        if session.current != nil { stepAside(); pausedAt = beneath }
+        pausedUntil = hands.now() + minutes * 60
+    }
     func resume() { pausedUntil = nil; tick() }
     /// Restore everything: nothing is put back and nothing chooses itself again.
     func abandon() {
-        session.handTookOver(); applied = nil
+        session.handTookOver(); applied = nil; pausedAt = nil
         if settings.automatic { settings.automatic = false; hands.save(settings) }
     }
     func setAutomatic(_ on: Bool) {
@@ -160,10 +194,16 @@ import PerfLimiterShared
         case .nobody: return
         case .mine: another = false
         }
+        helperBack()
         if covered { return }
         noticeHandChange()
         if let id = session.current { let r = hands.readBack(); if evidence[id] != r { evidence[id] = r } }
         if pausedUntil != nil, !paused { pausedUntil = nil }
+        if !paused, let l = pausedAt, !hands.switching() {
+            // The pause is over, and it was no choice against the profile: what fits is chosen again.
+            pausedAt = nil
+            if session.current == nil, hands.levels() == l { session = ProfileSession() }
+        }
         guard settings.automatic, !paused, !underGoal, hands.blocked() == nil else { return }
         let m = match
         conflicts = m?.conflicts ?? []
@@ -179,7 +219,7 @@ extension AppModel {
     func makeProfiles() -> ProfilesModel {
         let loaded = Self.profilesStore.load()
         var byItself = false, own = false
-        return ProfilesModel(settings: loaded.settings, hands: .init(
+        return ProfilesModel(settings: loaded.settings, left: ProfileMemory().saved, hands: .init(
             levels: { [weak self] in
                 guard let c = self?.config else { return Levels(on: false, cpu: 100, gpu: 100) }
                 return Levels(on: c.enabled, cpu: c.cpuLevel, gpu: c.gpuLevel, linked: c.linked)
@@ -236,7 +276,20 @@ extension AppModel {
             underGoal: { [weak self] in self?.goals.beneath },
             covered: { [weak self] in self?.goals.setsLevels ?? false },
             endGoal: { [weak self] in self?.goals.giveWay() },
-            goalOver: { [weak self] in self?.goals.lie(over: $0) }), problem: loaded.problem)
+            goalOver: { [weak self] in self?.goals.lie(over: $0) },
+            keep: { [weak self] in if !HelperClient.readOnly, self?.settingsRemoved != true { ProfileMemory().keep($0) } },
+            ready: { [weak self] in self?.helperRead ?? false }), problem: loaded.problem)
+    }
+}
+
+/// Kept in the preferences, like the sliders from before Optimize (SliderMemory).
+struct ProfileMemory {
+    static let key = "slidersBeforeProfile"
+    var defaults: UserDefaults = .standard
+
+    var saved: ProfileReturn? { defaults.data(forKey: Self.key).flatMap { try? JSONDecoder().decode(ProfileReturn.self, from: $0) } }
+    func keep(_ r: ProfileReturn?) {
+        if let r, let d = try? JSONEncoder().encode(r) { defaults.set(d, forKey: Self.key) } else { defaults.removeObject(forKey: Self.key) }
     }
 }
 

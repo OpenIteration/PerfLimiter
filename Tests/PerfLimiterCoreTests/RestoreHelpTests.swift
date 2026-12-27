@@ -15,6 +15,9 @@ import PerfLimiterShared
         #expect(RestoreHelp.manualStep(FieldKey("power.mode", scope: "ac")).contains("On power adapter"))
         #expect(RestoreHelp.manualStep(FieldKey("power.mode", scope: "battery")).contains("On battery"))
     }
+    @Test func theEnergyModeStepNamesThePageOfADesktopMac() {
+        #expect(RestoreHelp.manualStep(FieldKey("power.mode", scope: "ac")).contains("(on a desktop Mac: Energy)"))
+    }
     @Test func nothingUntriedIsPromised() {
         for key in [FieldKey("gpu.cap"), FieldKey("fan.speed", scope: "1")] {
             #expect(RestoreHelp.manualStep(key).contains("not been tested"))

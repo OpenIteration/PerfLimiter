@@ -3,6 +3,9 @@
 import Foundation
 
 public enum PaletteItems {
+    /// The pages that are switched off as a whole while the check of this Mac runs (SettingsView).
+    static let waitForCheck: Set<String> = ["general", "limits", "profiles", "goals", "ai", "optimize"]
+
     /// Each control of ControlCatalog, by its id there, and where it is.
     public static let controls: [(catalog: String, item: PaletteItem)] = [
         ("budget", control("cpu", "CPU limit", "cpu", "limits", .cpuLevel, ["processor", "cpu slider", "cpu level", "slow down", "throttle", "cpu budget", "quiet", "cooler"], [.helper, .idle])),
@@ -61,8 +64,15 @@ public enum PaletteItems {
                                              words: ["app budgets", "running apps", "processes", "limit one app", "memory alert", "activity"])
     public static let restore = PaletteItem(id: "action.restore", title: "Restore everything", symbol: "arrow.uturn.backward", kind: .action, target: .action(.restore),
                                             place: "Gives the Mac back to macOS; alerts and settings stay", words: ["release everything", "reset", "undo all", "give back"])
+    /// Works without the helper's answer too: the Off is kept and sent again when it answers.
     public static let limitsOff = PaletteItem(id: "action.limitsOff", title: "Switch limits off", symbol: "power", kind: .action, target: .action(.limitsOff),
-                                              place: "Fans, GPU memory and app budgets stay as they are", words: ["off", "stop", "limits off", "stop limits", "turn off", "switch off", "disable limits", "unlimit", "full speed"], needs: [.helper, .idle])
+                                              place: "Fans, GPU memory and app budgets stay as they are", words: ["off", "stop", "limits off", "stop limits", "turn off", "switch off", "disable limits", "unlimit", "full speed"], needs: [.idle])
+    /// While the helper does not answer, all of a session is given back, as StopPreview says too.
+    public static let limitsOffUnanswered: PaletteItem = {
+        var i = limitsOff
+        i.place = "The helper does not answer; fans and GPU memory go back too"
+        return i
+    }()
     /// `title` says which setting goes back to what.
     public static func undo(_ title: String, _ detail: String) -> PaletteItem {
         PaletteItem(id: "action.undo", title: title, symbol: "arrow.uturn.left", kind: .action, target: .action(.undo), place: detail, words: ["undo", "take back", "revert"])

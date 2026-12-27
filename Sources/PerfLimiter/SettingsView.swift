@@ -135,8 +135,8 @@ struct GeneralTab: View {
             Section {
                 Toggle("Dim the built-in display while limits are on", isOn: $model.brightnessCeilingOn).spot(.brightnessCeiling)
                 if model.brightnessCeilingOn {
-                    CeilingRow(title: "On the adapter", value: $model.brightnessCeilingAdapter)
-                    CeilingRow(title: "On battery", value: $model.brightnessCeiling)
+                    CeilingRow(title: "On the adapter", onAC: true, value: $model.brightnessCeilingAdapter)
+                    CeilingRow(title: "On battery", onAC: false, value: $model.brightnessCeiling)
                 }
                 if model.ceilingPreview.value != nil {
                     HStack {
@@ -226,14 +226,16 @@ struct ChangesSection: View {
 /// One power source's ceiling, with a short preview of it.
 private struct CeilingRow: View {
     @EnvironmentObject var model: AppModel
-    let title: String
+    let title: String, onAC: Bool
     @Binding var value: Double
     var body: some View {
+        let inUse = model.battery.onAC == onAC
         LabeledContent("\(title): at most \(Int(value)) %") {
             HStack {
                 Slider(value: $value, in: 10...100, step: 5).frame(width: 150)
                     .accessibilityLabel("Brightness ceiling \(title.lowercased())").accessibilityValue("\(Int(value)) percent")
-                Button("Preview") { model.previewCeiling(value) }.controlSize(.small).disabled(!model.config.enabled || model.optimizeOn)
+                Button("Preview") { model.previewCeiling(value) }.controlSize(.small).disabled(!model.mayPreviewCeiling(onAC: onAC))
+                    .help(inUse ? "This ceiling is in use now, so the slider shows it at once." : "Shows this ceiling for a few seconds.")
             }
         }
     }
@@ -330,7 +332,7 @@ struct MonitorTab: View {
                 chart(s.cpuPowerEstimated ? "CPU power (≈ chip − GPU − Neural Engine)" : "CPU power", Palette.cpu, model.cpuPowerHistory.values, nil, power(.cpu), quality: s.quality(of: .cpu, now: Date()), estimated: s.cpuPowerEstimated, inside: .cpuPower)
                 chart("GPU power", Palette.gpu, model.gpuPowerHistory.values, nil, power(.gpu), guide: s.gpuCapW, quality: s.quality(of: .gpu, now: Date()), inside: .gpuPower)
                 chart("Neural Engine activity (estimate)", Palette.ane, model.aneHistory.values, 1, ReadingText.neuralEngine(s, now: Date()), estimated: true, inside: .neural).spot(.neuralEngine)
-                chart("Chip temperature", Palette.temp, model.tempHistory.values, nil, String.localizedStringWithFormat("%.1f °C", s.socTempC), inside: .temperature)
+                chart("Chip temperature", Palette.temp, model.tempHistory.values, nil, Self.temperature(s.socTempC), inside: .temperature)
                 if s.memTotalGB > 0 {
                     chart("Memory used" + (s.swapUsedGB > 0.05 ? String.localizedStringWithFormat(" · swap %.1f GB", s.swapUsedGB) : ""), .teal,
                           model.memHistory.values, 1, String.localizedStringWithFormat("%.1f / %.0f GB", s.memUsedGB, s.memTotalGB) + (s.dramPowerW > 0 ? " · " + s.dramPowerW.watts : ""), inside: .memory)
@@ -402,6 +404,10 @@ struct MonitorTab: View {
         }
     }
 
+    /// Zero is what a failed reading leaves behind.
+    static func temperature(_ celsius: Double) -> String {
+        celsius > 0 ? String.localizedStringWithFormat("%.1f °C", celsius) : ReadingQuality.unavailable.word
+    }
     private func unit(of now: String) -> String { now.hasSuffix("°C") ? "°C" : now.hasSuffix("W") ? "W" : "" }
     private func power(_ r: PowerReading) -> String {
         ReadingText.watts(model.sample.watts(r), model.sample.quality(of: r, now: Date()))
@@ -478,9 +484,12 @@ private struct AboutTab: View {
                 Text("What is real, what is approximate").pageHeading(.title3.weight(.semibold))
                 TextField("Search the controls", text: $model.controlSearch).textFieldStyle(.roundedBorder)
                 let found = ControlCatalog.search(model.controlSearch)
+                let known: Bool = !model.helperInstalled || model.helperStatus?.fields != nil && model.helperStatus?.recordUnreadable != true
                 if found.isEmpty { Text("No control matches.").foregroundStyle(Ink.muted) }
-                ForEach(found) { ControlEntryRow(entry: $0, fields: (model.helperStatus?.fields ?? []) + model.userFields) }
-                Text("“Applied and verified” in Limits means PerfLimiter read the value back from the Mac after setting it. “≈” marks an estimate. “—” means this Mac does not report the value.")
+                let silent = model.helperInstalled && model.stateUnknown
+                let held: [FieldStatus] = (model.helperReachable ? model.helperStatus?.fields ?? [] : []) + model.userFields
+                ForEach(found) { ControlEntryRow(entry: $0, fields: held, helperSilent: silent, known: known) }
+                Text("“Active, checked” under General → What PerfLimiter has changed means PerfLimiter read the value back from the Mac within the last half minute. “≈” marks an estimate. “—” means this Mac does not report the value.")
                     .scaledFont(.caption).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
                 Text("Tested and not possible: CPU core offlining (cpuctl, refused by the kernel), the CLPC power-target API (needs an Apple-only entitlement).")
                     .scaledFont(.caption).foregroundStyle(Ink.muted)
@@ -505,6 +514,17 @@ private struct AboutTab: View {
 struct ControlEntryRow: View {
     var entry: CatalogEntry
     var fields: [FieldStatus]
+    /// The helper is installed and does not answer: what it holds is not known.
+    var helperSilent = false
+    /// False too when it answers, but cannot read its own record.
+    var known = true
+
+    /// What is held of this control now. The display is the app's own and is always known.
+    static func now(_ entry: CatalogEntry, fields: [FieldStatus], helperSilent: Bool, known: Bool = true) -> [String] {
+        let ofHelper = entry.fields.contains { $0 != BuiltinBrightnessAdapter.key.field }
+        if helperSilent, ofHelper { return ["Not known until the helper answers."] }
+        return ControlCatalog.values(entry, fields: fields, known: known) ?? []
+    }
 
     private var color: Color {
         switch entry.badge { case "REAL": Palette.free; case "APPROX", "EXPERIMENTAL": Palette.limited; default: .gray }
@@ -518,7 +538,7 @@ struct ControlEntryRow: View {
                 Text("Switched on by: \(entry.activation)")
                 Text("Taken back by: \(entry.reset)")
                 Text("Costs: \(entry.tradeoff)")
-                ForEach(ControlCatalog.values(entry, fields: fields) ?? [], id: \.self) { Text($0).monospacedDigit() }
+                ForEach(Self.now(entry, fields: fields, helperSilent: helperSilent, known: known), id: \.self) { Text($0).monospacedDigit() }
             }
             .scaledFont(.caption).fixedSize(horizontal: false, vertical: true)
             if let s = entry.settings, let page = s == "battery" ? SystemPage.battery : s == "displays" ? .displays : nil {

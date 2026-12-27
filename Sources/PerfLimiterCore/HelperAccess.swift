@@ -41,7 +41,7 @@ public enum HelperAccess: String, Sendable, CaseIterable {
     }
 
     /// What to know before the helper is updated; nil when nothing is lost by it.
-    /// - limits: the CPU and GPU limits are on. others: a fan speed, a GPU memory size or Sustained performance is held.
+    /// - limits: the CPU and GPU limits are on. others: a fan speed, a GPU memory size, Sustained performance or an app budget is held.
     /// - comesBack: "Resume limits after a normal restart" is on and the running helper knows whose the limits are
     public static func updateNote(limits: Bool, others: Bool, comesBack: Bool) -> String? {
         others || limits && !comesBack ? "Updating switches off what PerfLimiter holds now. Switch it on again afterwards." : nil

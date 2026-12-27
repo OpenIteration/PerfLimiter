@@ -114,6 +114,27 @@ enum SettingsPage: String, CaseIterable, Identifiable {
     var place: SettingsGroup { Self.places.contains(rawValue) ? .workspace : group == .workspace ? .watch : group }
 }
 
+extension SidebarRow {
+    /// The rows as the list shows them, from top to bottom.
+    static func shown(_ search: String) -> [SidebarRow] {
+        let apps = AppsRow.matches(search)
+        return SettingsGroup.allCases.flatMap { g in rows(SettingsPage.listed(g, search: search), apps: g == .workspace && apps) }
+    }
+    /// Where Return in the search goes: the page of that name, then one whose name begins so, then the first in the list.
+    static func best(_ search: String) -> SidebarRow? {
+        let wanted = search.trimmingCharacters(in: .whitespaces).lowercased()
+        if wanted.isEmpty { return nil }
+        let all = shown(search)
+        return all.first { $0.name.lowercased() == wanted } ?? all.first { $0.name.lowercased().hasPrefix(wanted) } ?? all.first
+    }
+    private var name: String {
+        switch self {
+        case .page(let p): return p.title
+        case .apps: return "Apps"
+        }
+    }
+}
+
 struct SettingsSidebar: View {
     @Binding var selection: String
     @Binding var search: String
@@ -147,9 +168,11 @@ struct SettingsSidebar: View {
         .listStyle(.sidebar)
         .searchable(text: $search, placement: .sidebar, prompt: "Search settings")
         .onSubmit(of: .search) {
-            if let named = SettingsPage.allCases.first(where: { $0.matches(search) }) { selection = named.rawValue }
-            else if AppsRow.matches(search) { openApps() }
-            else if let first = SettingsPage.found(search).first { selection = first.rawValue }
+            switch SidebarRow.best(search) {
+            case .page(let p)?: selection = p.rawValue
+            case .apps?: openApps()
+            case nil: break
+            }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) { SidebarFoot() }
         .navigationSplitViewColumnWidth(min: 170, ideal: 190 * min(textScale, 1.3), max: 260)

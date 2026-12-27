@@ -22,7 +22,7 @@ private let stripFile = root.appendingPathComponent("Resources/look/fan-strip.we
         window.contentView = host
         wait(0.2)
     }
-    func wait(_ s: Double) { host.layoutSubtreeIfNeeded(); RunLoop.current.run(until: Date().addingTimeInterval(s)); host.layoutSubtreeIfNeeded() }
+    func wait(_ s: Double) { pass(s, for: host) }
     var pixels: Data {
         guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { return Data() }
         host.cacheDisplay(in: host.bounds, to: rep)
@@ -56,7 +56,7 @@ private extension View {
         #expect(Stage(FanHeading(strip: strip).feel(.still, look: false)).pixels == plain)
         #expect(Stage(FanHeading(strip: strip).feel(.full)).pixels != plain)
     }
-    @Test func thePictureTurnsOnlyForThePointerAndRests() throws {
+    @Test func thePictureTurnsOnlyForThePointerAndRests() async throws {
         let strip = try #require(FanArt.load(stripFile))
         #expect(Stage(FanHeading(strip: strip).feel(.still)).all(PointerSensor.Tracker.self).isEmpty)
         #expect(Stage(FanHeading(strip: strip).feel(.light)).all(PointerSensor.Tracker.self).isEmpty)
@@ -66,13 +66,16 @@ private extension View {
         let middle = stage.pixels
         stage.wait(0.5)
         #expect(stage.pixels == middle, "nothing turns by itself")
-        t.take(PointerPlace(x: 1, y: 0, inside: true)); stage.wait(1)
-        let right = stage.pixels
+        t.take(PointerPlace(x: 1, y: 0, inside: true))
+        await comes(stage.host, "it turns") { stage.pixels != middle }
+        let right = try await atRest(stage.host) { stage.pixels }
         #expect(right != middle)
         stage.wait(0.5)
         #expect(stage.pixels == right)
-        t.take(.away); stage.wait(1)
-        #expect(stage.pixels == middle)
+        t.take(.away)
+        await comes(stage.host, "it turns back") { stage.pixels != right }
+        let last = try await atRest(stage.host) { stage.pixels }
+        #expect(last == middle)
     }
     /// The heading stands right above the slider, so the speed is read beside it and nothing may come to lie over the title
     /// or the choice of Auto and Custom.

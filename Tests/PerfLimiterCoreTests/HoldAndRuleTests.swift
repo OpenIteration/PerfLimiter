@@ -112,6 +112,41 @@ private func keeper(_ m: FakeMac, guarded: @escaping () -> Bool = { true }) -> H
             k.admit(stillSlowed ? [id(1)] : []); #expect(m.background.isEmpty, "\(stillSlowed)")
         }
     }
+    /// "Never pause", or a budget of its own, while another app stays confined.
+    @Test func whatOneStartedIsFreedWhileAnotherStaysConfined() {
+        for stillSlowed in [true, false] {
+            let m = FakeMac(id(1), id(3)), k = keeper(m), both = Set([id(1), id(3)]); k.admit(both, background: both)
+            m.start(id(2), by: 1); m.start(id(4), by: 3); k.admit(both, background: both)
+            #expect(m.background == [1, 2, 3, 4])
+            for _ in 0..<2 { k.admit(stillSlowed ? both : [id(3)], background: [id(3)]) }
+            #expect(m.background == [3, 4], "\(stillSlowed)")
+            #expect(Set(m.disk!.filter(\.background).map(\.id.pid)) == [3, 4])
+            k.releaseAll(); #expect(m.background.isEmpty && m.disk == [])
+        }
+    }
+    @Test func whatALetGoAppStartedIsFreedEvenIfAConfinedOneStartedThatApp() {
+        for stillSlowed in [false, true] {
+            let m = FakeMac(id(1), id(2)), k = keeper(m), both = Set([id(1), id(2)])
+            m.children = [1: [2]]; k.admit(both, background: both)
+            m.start(id(3), by: 2); m.start(id(4), by: 1); k.admit(both, background: both)
+            #expect(m.background == [1, 2, 3, 4])
+            k.admit(stillSlowed ? both : [id(1)], background: [id(1)])
+            #expect(m.background == [1, 4], "\(stillSlowed)")
+            k.releaseAll(); #expect(m.background.isEmpty && m.disk == [])
+        }
+    }
+    @Test func theNearestConfinedOrLetGoAppAboveAProcessDecides() {
+        let m = FakeMac(id(1), id(2), id(3), id(4)), k = keeper(m), all = Set((1...4).map { id(Int32($0)) })
+        m.children = [1: [2], 2: [3], 3: [4]]; k.admit(all, background: all)
+        for p in 1...4 { m.start(id(Int32(10 + p)), by: Int32(p)) }
+        k.admit(all, background: all)
+        #expect(m.background == [1, 2, 3, 4, 11, 12, 13, 14])
+        k.admit([id(1), id(3)], background: [id(1), id(3)])
+        #expect(m.background == [1, 3, 11, 13])
+        k.admit([id(3)], background: [id(3)])
+        #expect(m.background == [3, 13])
+        k.releaseAll(); #expect(m.background.isEmpty)
+    }
     @Test func aChildThatWasInTheBackgroundBeforeStaysThere() {
         let m = FakeMac(id(1)), k = keeper(m); m.start(id(2), by: 1); m.background = [2]
         k.admit([id(1)], background: [id(1)]); k.admit([id(1)], background: [id(1)]); k.releaseAll(); #expect(m.background == [2])

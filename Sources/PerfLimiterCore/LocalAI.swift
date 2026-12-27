@@ -47,6 +47,16 @@ public struct AISet: Hashable, Sendable {
     public init(model: String, source: AIRow.Source) { self.model = model; self.source = source }
 }
 
+extension NumberEntry {
+    /// "1,576" may be 1576 or 1.576. "0,125" and "40,5" can only be decimals.
+    public static func unclearComma(_ text: String) -> Bool {
+        let p = text.trimmingCharacters(in: .whitespaces).split(separator: ",", omittingEmptySubsequences: false)
+        guard p.count == 2, (1...3).contains(p[0].count), p[1].count == 3, p[0].first != "0" else { return false }
+        return p.allSatisfy { $0.allSatisfy { $0.isASCII && $0.isNumber } }
+    }
+    public static let commaQuestion = "A comma before three digits can mean thousands or a decimal. Leave it out, or write a point for a decimal."
+}
+
 public enum LocalAI {
     public static let levels = [100, 80, 50, 30]
     public static let warning = "A GPU cap counts for the whole Mac: every other app that uses the GPU is slowed too."

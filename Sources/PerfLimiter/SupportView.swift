@@ -364,7 +364,7 @@ struct SupportView: View {
                                 .animation(.easeInOut(duration: 0.2), value: donation.copied)
                                 HStack(spacing: 5) {
                                     Image(systemName: "checkmark.seal.fill").foregroundStyle(Ink.free)
-                                    Text("Verified: checksum, fingerprint and QR read-back").scaledFont(.caption2).foregroundStyle(Ink.muted)
+                                    Text(Self.verified(donation.info?.format)).scaledFont(.caption2).foregroundStyle(Ink.muted)
                                 }
                             }
                         }
@@ -453,6 +453,11 @@ struct SupportView: View {
                     .scaledFont(.caption).foregroundStyle(Ink.muted)
             }
         }
+    }
+
+    /// A Solana address has no checksum, so only its length can be checked.
+    static func verified(_ format: NetworkInfo.Format?) -> String {
+        "Verified: " + (format == .solana ? "address length" : "checksum") + ", fingerprint and QR read-back"
     }
 
     private static func ago(_ s: TimeInterval) -> String {

@@ -6,13 +6,13 @@
 //   plctl off --preview          what "plctl off" would give back and what stays (changes nothing)
 //   plctl retry                  try unfinished restores again
 //   plctl selftest               run the restore tests on pretend hardware (changes nothing)
-//       set --minutes N          how long the helper may keep managing while the app is not running
+//       set --minutes N          how long the helper may keep managing while the app is not running, 1 to 720
 //                                (default 60, or what is left of an earlier longer one)
-//   plctl watch [seconds] [--helper]  live telemetry (--helper: sampled by the root helper, includes CPU watts)
+//   plctl watch [seconds] [--helper]  live telemetry (--helper: sampled by the root helper, adds the GPU cap and CPU watts)
 //   plctl pm                     one powermetrics sample, taken by the root helper
 //   plctl chip                   what this Mac has and which controls exist
 //   plctl restart                restart the helper the way a reboot does (limits are reapplied)
-//   plctl shutdown               release everything and stop the helper (used by the uninstaller)
+//   plctl shutdown               give everything back and end the helper; launchd starts it again with everything off
 import Foundation
 import PerfLimiterShared
 
@@ -41,7 +41,7 @@ func wait<T>(_ body: (@escaping (T) -> Void) -> Void) -> T {
 
 func show(_ s: HelperStatus) {
     let c = s.config
-    print("Limits:    \(s.applied ? "ON" : c.wantsOverclock ? "OFF — Sustained performance is on" : c.wantsFixedFans || c.gpuMemoryMB != nil ? "OFF — held: \([c.wantsFixedFans ? "fans" : nil, c.gpuMemoryMB.map { "GPU memory \($0 / 1024) GB" }].compactMap { $0 }.joined(separator: ", "))" : "OFF — macOS manages")\(s.safeMode ? "  (safe mode)" : "")")
+    print("Limits:    \(CtlWords.limits(s))\(s.safeMode ? "  (safe mode)" : "")")
     print("Requested: CPU \(c.effectiveCPU)%  GPU \(c.effectiveGPU)%\(c.linked ? "  (linked)" : "")  GPU 100% = \(Int(c.gpuReferenceWatts)) W")
     if let n = s.appBudgetCount, n > 0 { print("Apps:      \(n) app budget\(n == 1 ? "" : "s") set in PerfLimiter (plctl off ends \(n == 1 ? "it" : "them") too)") }
     print("GPU cap:   \(s.gpuCapW.map { String(format: "%.1f W", $0) } ?? "none")   Low Power Mode: \(ProcessInfo.processInfo.isLowPowerModeEnabled ? "on" : s.lowPowerMode ? "off now, set for the other power source" : "off")")
@@ -225,8 +225,8 @@ case "overclock", "performance":
     guard what == "on" || what == "off" else { print("usage: plctl performance on [--fans] [--gpu-memory] [--minutes M] | off | info\n       plctl overclock on [--no-fans] [--no-gpu-memory] [--minutes M]   (earlier name, extras included)"); exit(1) }
     let before = currentStatus()
     if what == "off" {
-        // Only Sustained performance and what came with it end; limits, fans and app budgets set on
-        // their own stay.
+        // Ends Sustained performance, any fixed fan speed, and a GPU memory size equal to the offered one
+        // (nothing records who asked for those two). CPU and GPU limits and app budgets stay.
         var c = before.config
         guard c.wantsOverclock else { print("Sustained performance is not on. Nothing was changed."); show(before); break }
         c.endPerformance(offerMB: before.gpuMemoryOfferMB); c.automatic = nil
@@ -424,7 +424,8 @@ case "pm":
     print(wait { helper().powermetricsSnapshot(reply: $0) })
 case "shutdown":
     _ = wait { helper().shutdown(reply: $0) }
-    print("Helper released everything and stopped.")
+    // The reply does not say whether a restore is still unfinished, so this promises nothing.
+    print("The helper was asked to give everything back and ended. macOS starts it again with everything off. Check with: plctl status")
 case "restart":
     _ = wait { helper().restart(reply: $0) }
     print("Helper restarting (same path as after a reboot)…")
@@ -439,16 +440,13 @@ case "watch":
     let viaHelper = args.contains("--helper")
     let h = viaHelper ? helper() : nil
     let start = Date()
-    print("  time   CPU%  cores  CPU W   GPU%  GPU W  cap W   ANE W  P-MHz  GPU-MHz  SoC°C  chipW   sysW")
+    print(CtlWords.watchHeader)
     while Date().timeIntervalSince(start) < secs {
         Thread.sleep(forTimeInterval: 1)
-        var s = m.sample()
+        var s = m.sample(), fromHelper = false
         if let h, let d = Optional(wait { h.telemetry(reply: $0) }),
-           let r = try? JSONDecoder().decode(TelemetrySample.self, from: d) { s = r }
-        print(String(format: "%5.0fs  %5.1f  %5.1f  %5.1f  %5.1f  %5.1f  %5@  %5.2f  %5.0f  %7.0f  %5.1f  %5.1f  %5.1f",
-                     Date().timeIntervalSince(start), s.cpuUsage * 100, s.cpuUsage * Double(s.totalCores), s.cpuPowerW,
-                     s.gpuUsage * 100, s.gpuPowerW, s.gpuCapW.map { String(format: "%.1f", $0) } ?? "none",
-                     s.anePowerW, s.pClusterMHz, s.gpuMHz, s.socTempC, s.socPowerW, s.systemPowerW))
+           let r = try? JSONDecoder().decode(TelemetrySample.self, from: d) { s = r; fromHelper = true }
+        print(CtlWords.watchLine(s, seconds: Date().timeIntervalSince(start), fromHelper: fromHelper))
     }
 default:
     print("""
@@ -457,12 +455,15 @@ default:
     Read only:
       status              what is applied now, control by control
       off --preview       what "plctl off" would give back and what would stay; changes nothing
-      report --json       the same facts for programs (schema perflimiter.report, version 1)
+      report --json       GPU memory and the Mac-wide CPU and GPU limits, for programs (fans and app
+                          budgets are not listed; schema perflimiter.report, version 1)
       chip                this Mac's chip and what can be limited on it
       fans                fan speeds, range and who controls them
       battery             charge, capacity, cycles, condition
       display             built-in display brightness and whether it can be set
-      watch [s]           one line of readings per second
+      watch [s] [--helper]
+                          one line of readings per second; --helper adds the GPU cap and measured CPU
+                          watts. "-" is no reading, "~" an estimate, "?" a cap only --helper can show.
       pm                  one CPU power reading from powermetrics
       selftest            checks the restore logic on pretend hardware; touches nothing on this Mac
 
@@ -471,20 +472,25 @@ default:
     keeps the authorization alive until it quits.
       set [--cpu N] [--gpu N] [--link|--unlink] [--fan RPM|RPM,RPM|auto] [--minutes M]
                           CPU % is approximate (apps are paused and resumed); GPU % is a real power target.
-                          Default --minutes 60, or what is left of an earlier longer one.
+                          --minutes is 1 to 720 (12 hours). Default 60, or what is left of an earlier longer one.
       fan RPM|RPM,RPM|auto [--minutes M]
                           the fans by themselves, with the CPU and GPU limits left as they are:
                           one speed for every fan, or one per fan in the order `plctl fans` lists
                           them; auto gives them back to macOS.
       gpu-memory GB|auto|info [--minutes M]
                           how much memory the GPU may use; info only shows what is possible.
-      performance on|off|info   (overclock is the earlier name)
-                          High Power Mode, full fans and more GPU memory; info only shows what this Mac offers.
+      performance on [--fans] [--gpu-memory] [--minutes M] | off | info
+                          High Power Mode where macOS offers it; full fan speed and more GPU memory only with
+                          those options. The earlier name overclock includes both, unless --no-fans or
+                          --no-gpu-memory is given. off also ends any fixed fan speed, and a GPU memory size
+                          equal to the offered one. info only shows what this Mac offers.
       off                 stop managing and give everything back to macOS
       retry               try again to put back a setting that could not be restored
 
     Helper:
-      restart | shutdown  restart the helper, or stop it after giving everything back
+      restart             restart the helper the way a reboot does
+      shutdown            give everything back and end the helper; macOS starts it again with everything off.
+                          To remove the helper, use Uninstall in PerfLimiter.
 
     What each control really does, and where it was tested: docs/capabilities.md
     """)

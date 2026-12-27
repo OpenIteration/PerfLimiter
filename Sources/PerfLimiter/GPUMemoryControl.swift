@@ -28,6 +28,7 @@ extension AppModel {
         let mb = requested.map { r.clamp(Int((Double($0) / 1024).rounded()) * 1024) }
         guard mb != config.gpuMemoryMB, mayUse(.gpuMemory, handingBack: mb == nil) else { return }
         let was = gpuMemoryCustom
+        calibrationGivesWay()
         byHand()
         config.gpuMemoryMB = mb
         gpuMemoryBeforeOverclock = mb                   // the newest choice also survives the end of Overclock
@@ -52,13 +53,16 @@ extension AppModel {
     var gpuMemoryLine: (text: String, warn: Bool) {
         guard let r = gpuMemoryRange else { return ("Not available on this Mac.", false) }
         let own = String.localizedStringWithFormat("%.0f", Double(r.defaultMB) / 1024)
+        let field = helperStatus?.fields?.first { $0.key.field == "gpu.memory" }
+        // Also with Auto chosen: until it is handed back, the size that is set is still PerfLimiter's.
+        if field?.state == .restorePending, !applying { return ("The size has not been handed back yet — see \"What's being applied\" to retry.", true) }
         guard let mb = config.gpuMemoryMB else {
             if let set = helperStatus?.gpuMemoryLimitMB, set > 0, !applying { return ("Set to \(set / 1024) GB outside PerfLimiter.", false) }
             return ("macOS decides: up to \(own) of \(r.totalMB / 1024) GB.", false)
         }
-        let field = helperStatus?.fields?.first { $0.key.field == "gpu.memory" }
         if field?.switchedOff == true { return ("Switched off under “What PerfLimiter has changed”.", false) }
         if field?.state == .userOverride { return ("Something else changed the limit, so PerfLimiter let go of it.", true) }
+        if field?.state != .applied, let why = helperStatus?.heldBack { return (why, true) }          // macOS was never asked
         guard field?.state == .applied, helperStatus?.gpuMemoryLimitMB == mb else { return applying || applyWork != nil ? ("Applying…", false) : ("Not set: macOS did not take this size.", true) }
         let left = String.localizedStringWithFormat("%.0f", r.leftGB(mb))
         if mb > r.recommendedMB { return ("Set. Only \(left) GB stay for macOS and apps if a model fills it.", true) }
@@ -176,10 +180,10 @@ struct AITab: View {
             fit
             running
             Section {
-                CompareRunsButton(textSize: model.textSize)
+                CompareRunsButton(textSize: model.textSize, sheets: model.openSheets)
                 Text("Say how much speed you need, and see which measured GPU target kept it with the least chip power. Reads a file or an example; changes nothing.")
                     .scaledFont(.caption).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
-                LocalAIButton()
+                LocalAIButton(sheets: model.openSheets)
                 Text("Prompt processing and generation at each GPU level, from figures somebody measured.")
                     .scaledFont(.caption).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
             } header: { Text("Speed with a GPU cap").spot(.compareRuns) }
@@ -308,7 +312,7 @@ struct AITab: View {
                     Label("Likely too big for now. It needs \(size), and the GPU may use \(Int(limit)) GB.", systemImage: "xmark.circle.fill").foregroundStyle(FanInk.warn)
                 }
                 if verdict != .likely {
-                    Text("Try first: a shorter conversation, a lower precision or a smaller model." + (file == nil && !page.exact ? " At this precision about \(ModelFit.largestBillions(limitGB: limit, bits: bits, tokens: tokens)) billion would fit." : ""))
+                    Text("Try first: a shorter conversation, a lower precision or a smaller model." + (file == nil && !page.exact ? ModelFit.smallerModel(limitGB: limit, bits: bits, tokens: tokens, bytes: page.bytes, chats: page.chats) : ""))
                         .scaledFont(.caption).foregroundStyle(Ink.muted)
                     if wanted <= r.maxMB {
                         HStack {

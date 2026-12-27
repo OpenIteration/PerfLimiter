@@ -6,7 +6,7 @@
 # temperature) and plbench throughput over the same window. Every setting is run RUNS times,
 # with a cool-down between runs. Limits are always switched off at the end, even on Ctrl-C.
 #
-# Loads: gpu (Metal matrix multiply), cpu (integer loop), compile (the same generated C files with
+# Loads: gpu (Metal matrix multiply), cpu (floating-point loop), compile (the same generated C files with
 # clang -O2), video (frames drawn with Core Image on the GPU and encoded as H.264).
 # Each load runs in a session of its own: a command waiting in a terminal is never paused, so a CPU
 # limit measured on it would show background priority only.
@@ -53,9 +53,7 @@ measure() { # kind level label plctl-args bench-mode run
   $CTL watch "$WINDOW" --helper > "$OUT/$label-$run.watch"
   wait $b
   b=""
-  local w; w=$(awk 'NR>1 && $1 ~ /s$/ { n++; c+=$2; cw+=$4; g+=$5; gw+=$6; t+=$11; ch+=$12; sy+=$13; if ($7!="none") cap=$7 }
-       END { if (!n) exit; printf "\"cpu_pct\":%.1f,\"cpu_w\":%.2f,\"gpu_pct\":%.1f,\"gpu_w\":%.2f,\"cap_w\":%s,\"soc_c\":%.1f,\"chip_w\":%.2f,\"mac_w\":%.2f",
-                       c/n, cw/n, g/n, gw/n, (cap==""?"null":cap), t/n, ch/n, sy/n }' "$OUT/$label-$run.watch")
+  local w; w=$(watch_json "$OUT/$label-$run.watch")
   # throughput: average over the measured window (skip the settle period)
   local tp; tp=$(rate_of "$kind" "$OUT/$label-$run.bench" "$SETTLE" "$((SETTLE + WINDOW))")
   echo "{\"kind\":\"$kind\",\"level\":\"$level\",\"run\":$run,$w,$tp}" | tee -a "$OUT/results.jsonl"
@@ -71,7 +69,7 @@ if [ "$WHAT" = gpu ] || [ "$WHAT" = all ]; then
   done
 fi
 if [ "$WHAT" = cpu ] || [ "$WHAT" = all ]; then
-  echo "== CPU: 16-thread integer loop, GPU unlimited"
+  echo "== CPU: 16-thread floating-point loop, GPU unlimited"
   for r in $(seq 1 "$RUNS"); do
     measure cpu default cpu-default off "cpu 16" "$r"
     for l in 80 50 30; do measure cpu "$l" "cpu-$l" "set --unlink --cpu $l --gpu 100" "cpu 16" "$r"; done

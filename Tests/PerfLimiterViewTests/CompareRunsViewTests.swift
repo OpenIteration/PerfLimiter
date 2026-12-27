@@ -53,6 +53,16 @@ private func own(_ cohort: String = "desk-1", chip: Int = 30) -> Data {
         desk.goal.protectsPrompts = true; desk.take(own("x")); desk.clear()
         #expect(desk.runs == nil && desk.mine == nil && desk.waiting == nil && desk.goal == .start && desk.problem == nil)
     }
+    @Test func onlyAMacTargetIsForTheSliderOfThisMac() throws {
+        let text = String(decoding: own(), as: UTF8.self).replacingOccurrences(of: "mac-gpu-calibrated-percent", with: "windows-gpu-default-power-percent")
+        let desk = RunDesk()
+        desk.take(Data(text.utf8)); desk.comparable = true; desk.confirm()
+        let set = try #require(desk.runs), choice = try #require(desk.choice)
+        #expect(set.targetKind == .windows && !choice.staysAsIs)
+        #expect(!RunDesk.next(set.targetKind, staysAsIs: choice.staysAsIs).contains("set the GPU slider"))
+        #expect(RunDesk.next(.mac, staysAsIs: false).contains("set the GPU slider"))
+        _ = render(CompareRunsPage(desk: desk), width: 600, name: "compare-runs-graphics-card", dark: false)
+    }
     @Test func theCopyLeavesTheLabelOut() {
         let desk = RunDesk(), b = board()
         defer { b.releaseGlobally() }

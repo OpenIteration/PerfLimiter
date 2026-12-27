@@ -34,6 +34,11 @@ public enum EnergyModeStep: Equatable, Sendable {
         if earlierWriteFailed { return .leave }
         return overclock ? .fastest : .lowPower
     }
+    /// For `leave`: a mode held for the other choice, High Power or Low Power, that this request no longer asks for.
+    public static func isOver(held: ControlValue?, overclock: Bool) -> Bool {
+        guard let held else { return false }
+        return (held == .number(1)) == overclock
+    }
 }
 
 /// The words for that rule. A preview of what will be asked for, never a report of what is applied.

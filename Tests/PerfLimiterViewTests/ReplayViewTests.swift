@@ -64,6 +64,31 @@ private let end = ReplayExample.end
         store.add(HistorySample(time: end.addingTimeInterval(6), values: [.gpuPower: 77])); time.now = end.addingTimeInterval(6); d.follow()
         #expect(d.moment[.gpuPower] == 77)
     }
+    /// A picture of the past does not follow the readings: the buttons look at the clock themselves.
+    @Test func aNoteNewerThanThePictureCanBeReached() {
+        let store = ReplayExample.store(), time = ReplayExample.Clock(), d = ReplayExample.desk(store, time)
+        d.move(to: end.addingTimeInterval(-60)); d.show(.picture); d.rest()
+        let late = end.addingTimeInterval(300); time.now = end.addingTimeInterval(400)
+        store.log(HistoryEvent(time: late, kind: .charger, text: "Running on battery."))
+        d.toNote(next: true)
+        #expect(d.instant == late && d.nextNote == nil && !d.isLive)
+        d.step(1); #expect(!d.isLive && d.instant > late, "still minutes ago")
+        // The right edge of the old stretch is not now either.
+        let e = ReplayExample.desk(ReplayExample.store(), time); time.now = time.now.addingTimeInterval(300)
+        e.drag(to: 1); e.letGo(); #expect(!e.isLive)
+    }
+    @Test func whatStoppedBeingReadIsStillNamedWhileLive() throws {
+        let store = HistoryStore(), time = ReplayExample.Clock()
+        for i in 0..<240 {
+            let ago = Double(240 - i) * 30
+            store.add(HistorySample(time: end.addingTimeInterval(-ago), values: ago > 3600 ? [.cpuUsage: 10, .temperature: 50] : [.cpuUsage: 10], every: 30))
+        }
+        let d = ReplayExample.desk(store, time); d.choose(.day)
+        time.now = end.addingTimeInterval(10); d.follow()
+        #expect(d.isLive && d.timeline.has(.temperature) && d.moment.readings[.temperature] == nil)
+        let away = try #require(d.moment.nearest[.temperature])
+        #expect(away < -3500 && away > -3700)
+    }
     /// "Up to now" is worked out again at once, not up to 48 minutes later.
     @Test func backToLiveComparesUpToNowAgain() {
         for r in ReplayDesk.ranges {
@@ -364,7 +389,9 @@ extension WholeApp {
         for delete in [{ m.purgeHistory() }, { m.setHistoryRetention(m.historyRetentionDays) }] {
             m.replay.show(); m.replay.step(-1); m.replay.pin(.a); m.replay.rest()
             #expect(m.replay.a != nil)
+            m.frozenHistory = m.history.view(.gpuPower, .hour, now: Date())
             delete()
+            #expect(m.frozenHistory == nil, "the frozen chart kept what was deleted")
             #expect(m.replay.timeline.isEmpty && m.replay.a == nil && m.replay.isLive && m.replay.moment.readings.isEmpty)
         }
     }

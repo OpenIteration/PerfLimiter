@@ -2,6 +2,7 @@
 # Measures what the app itself costs, for one or more versions side by side. Read-only.
 #
 #   scripts/measure-app.sh prepare <folder> [<tag>]        a private copy of <tag>, or of this working tree
+#        (<folder> must be new or empty, or an earlier copy: everything in that is replaced)
 #   scripts/measure-app.sh run <runs> <raw folder> <folder> [<folder> ...]     the versions take turns
 #   scripts/measure-app.sh report <raw folder> [<version> ...]     medians, spreads and run counts
 #
@@ -9,18 +10,33 @@
 # cannot reach the helper (scripts/measure/prepare.py), and `run` starts that copy with a new home
 # folder and settings of its own. It draws outside every screen and has no menu-bar item.
 # One run takes about seven minutes; PLM_SECONDS (60) shortens the idle stretches to try the script out.
-# PLM_PICTURES=<folder> also saves what was drawn. Method and limits: docs/overhead.md.
+# PLM_PICTURES=<folder> also saves what was drawn.
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 DOMAIN=PLMeasure                                  # the copy's own settings, named after the program file
-usage() { sed -n 4,6p "$0" | sed 's/^# *//' >&2; exit 2; }
+usage() { sed -n 4,7p "$0" | sed 's/^# *//' >&2; exit 2; }
+
+# Empties a folder for a new copy, but only one that is empty already or that an earlier `prepare` marked.
+# The build products stay, so a second preparation is quick; the sources are always new.
+MARK=.pl-measure-copy
+empty_own_folder() {
+  local dir=$1 entries
+  entries=$(ls -A "$dir") || { echo "$dir cannot be read" >&2; return 2; }
+  if [ -n "$entries" ] && { [ ! -f "$dir/$MARK" ] || [ -L "$dir/$MARK" ]; }; then
+    echo "$dir holds files that this script did not put there: choose a new or empty folder" >&2; return 2
+  fi
+  : > "$dir/$MARK" || return 2
+  find "$dir" -mindepth 1 -maxdepth 1 ! -name .build ! -name measure ! -name "$MARK" -exec rm -rf {} +
+}
 
 prepare() {
   local dir=$1 tag=${2:-}
-  mkdir -p "$dir"; dir=$(cd "$dir" && pwd)
-  case "$dir" in /Applications*|"$ROOT") echo "choose a private folder" >&2; exit 2;; esac
-  # The build products stay, so a second preparation is quick; the sources are always new.
-  find "$dir" -mindepth 1 -maxdepth 1 ! -name .build ! -name measure -exec rm -rf {} +
+  # Before anything is emptied: a mistyped tag must not cost the earlier copy.
+  [ -z "$tag" ] || git -C "$ROOT" rev-parse --verify --quiet "$tag^{tree}" >/dev/null || { echo "no such tag: $tag" >&2; exit 2; }
+  mkdir -p "$dir"; dir=$(cd "$dir" && pwd -P)
+  case "$dir" in /Applications*) echo "choose a private folder" >&2; exit 2;; esac
+  case "$(cd "$ROOT" && pwd -P)/" in "${dir%/}"/*) echo "choose a folder that does not hold this project" >&2; exit 2;; esac
+  empty_own_folder "$dir" || exit 2
   if [ -n "$tag" ]; then git -C "$ROOT" archive "$tag" | tar -x -C "$dir"
   else (cd "$ROOT" && git ls-files -z --cached --others --exclude-standard | while IFS= read -r -d '' f; do [ -f "$f" ] && printf '%s\0' "$f"; done |
         tar --null -T - -cf -) | tar -x -C "$dir"; fi

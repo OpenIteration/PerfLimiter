@@ -8,6 +8,16 @@ extension AppModel {
         let place = r.place(hasFan: chip.fanCount > 0)
         go(to: place.page, place.spot)
     }
+    /// The small readings this Mac reports.
+    var reportedReadings: Set<PanelSensor> {
+        let s = sample
+        var has: Set<PanelSensor> = [.temperature, .chipPower]
+        if s.systemPowerW > 0 { has.insert(.macPower) }
+        if s.memTotalGB > 0 { has.insert(.memory) }
+        if !s.fanRPM.isEmpty { has.insert(.fans) }
+        if s.batteryPercent >= 0 { has.insert(.battery) }
+        return has
+    }
 }
 
 /// The plate comes up behind a reading for the pointer, the keyboard and a press. The reading keeps its place and size.
@@ -65,8 +75,9 @@ struct ReadingMenu: View {
             Button("Move down") { model.arrangePanel { $0.moveDown(m) } }.disabled(c.pinned.last == m)
             Button("Unpin \(m.title)") { model.arrangePanel { $0.pin(m, false) } }
         case .small(let s):
-            Button("Move left") { model.arrangePanel { $0.move(s, by: -1) } }.disabled(!c.canMove(s, by: -1))
-            Button("Move right") { model.arrangePanel { $0.move(s, by: 1) } }.disabled(!c.canMove(s, by: 1))
+            let has = model.reportedReadings
+            Button("Move left") { model.arrangePanel { $0.move(s, by: -1, having: has) } }.disabled(!c.canMove(s, by: -1, having: has))
+            Button("Move right") { model.arrangePanel { $0.move(s, by: 1, having: has) } }.disabled(!c.canMove(s, by: 1, having: has))
             Button("Hide \(s.title.lowercased())") { model.arrangePanel { $0.hide(s, true) } }
         }
         Divider()

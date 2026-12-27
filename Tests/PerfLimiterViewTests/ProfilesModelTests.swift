@@ -1,5 +1,6 @@
 // Profiles with pretend hands: what gets applied, and that a hand change stands.
 import Testing
+import Foundation
 import PerfLimiterCore
 @testable import PerfLimiter
 
@@ -12,16 +13,22 @@ import PerfLimiterCore
     var switching = false
     var own: [Bool] = []
     var saved: [ProfileSettings] = []
-    lazy var model: ProfilesModel = {
+    /// What is on disk about the person's own setting.
+    var kept: ProfileReturn?
+    var ready = true
+    lazy var model = make()
+    func relaunch() { model = make(left: kept) }
+    private func make(left: ProfileReturn? = nil) -> ProfilesModel {
         var s = ProfileSettings()
         s.profiles[1].onAC = false
-        return ProfilesModel(settings: s, hands: .init(
+        return ProfilesModel(settings: s, left: left, hands: .init(
             levels: { [unowned self] in levels }, apply: { [unowned self] in levels = $0 }, context: { [unowned self] in context },
             blocked: { [unowned self] in blocked }, save: { [unowned self] in saved.append($0) }, readBack: { "read" },
             now: { [unowned self] in time },
             allowed: { [unowned self] in gpuAllowed ? $0 : Levels(on: $0.on, cpu: $0.cpu, gpu: 100, linked: $0.linked) },
-            own: { [unowned self] in own.append($0) }, switching: { [unowned self] in switching }))
-    }()
+            own: { [unowned self] in own.append($0) }, switching: { [unowned self] in switching },
+            keep: { [unowned self] in kept = $0 }, ready: { [unowned self] in ready }))
+    }
     var onBattery: Levels { Levels(on: true, cpu: 50, gpu: 100) }          // the GPU is left alone
 }
 
@@ -118,6 +125,80 @@ import PerfLimiterCore
         p.blocked = "no"
         p.model.choose(p.model.settings.profiles[0])
         #expect(p.levels == own && p.model.current == nil)
+    }
+    /// The condition holds all the time: on battery before, during and after the pause.
+    @Test(arguments: [false, true]) func theProfileComesBackAfterAPause(byButton: Bool) {
+        let p = Pretend(), own = p.levels
+        p.context.onAC = false
+        p.model.setAutomatic(true)
+        p.model.pause(minutes: 60); p.model.tick()
+        #expect(p.levels == own && p.model.paused)
+        if byButton { p.model.resume() } else { p.time = 3601; p.model.tick() }
+        #expect(p.levels == p.onBattery && p.model.current?.id == "battery" && !p.model.paused)
+    }
+    @Test func aPauseThatEndsDuringAComparisonStillEnds() {
+        let p = Pretend(), own = p.levels
+        p.context.onAC = false
+        p.model.setAutomatic(true)
+        p.model.pause(minutes: 1)
+        p.switching = true; p.blocked = "A comparison is running"; p.levels.cpu = 70
+        p.time = 61; p.model.tick()
+        p.levels = own; p.switching = false; p.blocked = nil; p.model.tick()
+        #expect(p.levels == p.onBattery)
+    }
+    /// Quit or crashed with a profile on: the helper switched off and still has the profile's sliders.
+    @Test func theOwnSlidersComeBackAtTheNextStart() {
+        let p = Pretend(), own = Levels(on: true, cpu: 90, gpu: 80)
+        p.levels = own
+        p.model.choose(p.model.settings.profiles[1])
+        #expect(p.kept == ProfileReturn(own: own, put: Levels(on: true, cpu: 50, gpu: 40)))
+        p.levels = Levels(on: false, cpu: 100, gpu: 100); p.ready = false
+        p.relaunch(); p.model.helperBack(); p.model.tick()
+        #expect(p.kept != nil && p.levels.cpu == 100, "the helper's setting was not read yet")
+        p.levels = Levels(on: false, cpu: 50, gpu: 40); p.ready = true; p.model.helperBack()
+        #expect(p.levels == Levels(on: false, cpu: 90, gpu: 80) && p.kept == nil && p.model.current == nil)
+    }
+    @Test func slidersMovedOrLimitsOnSinceStay() {
+        for now in [Levels(on: false, cpu: 70, gpu: 40), Levels(on: true, cpu: 50, gpu: 40)] {
+            let p = Pretend()
+            p.model.choose(p.model.settings.profiles[1])
+            p.levels = now
+            p.relaunch(); p.model.helperBack()
+            #expect(p.levels == now && p.kept == nil)
+        }
+    }
+    @Test func nothingIsKeptOnceNoProfileIsOn() {
+        let left = Pretend(); left.model.choose(left.model.settings.profiles[0]); left.model.leave()
+        let moved = Pretend(); moved.model.choose(moved.model.settings.profiles[0]); moved.levels.cpu = 20; moved.model.tick()
+        let released = Pretend(); released.model.choose(released.model.settings.profiles[0]); released.model.abandon()
+        #expect(left.kept == nil && moved.kept == nil && released.kept == nil)
+        let name = "perflimiter.tests.profile." + UUID().uuidString, m = ProfileMemory(defaults: UserDefaults(suiteName: name)!)
+        defer { UserDefaults.standard.removePersistentDomain(forName: name) }
+        let r = ProfileReturn(own: left.levels, put: moved.levels)
+        m.keep(r); #expect(m.saved == r)
+        m.keep(nil); #expect(m.saved == nil)
+    }
+    @Test func whatWasChosenByHandBeforeOrDuringAPauseStays() {
+        let moved = Pretend()
+        moved.context.onAC = false
+        moved.model.setAutomatic(true)
+        moved.model.pause(minutes: 60)
+        moved.levels = Levels(on: true, cpu: 80, gpu: 100)
+        moved.model.resume()
+        #expect(moved.levels.cpu == 80 && moved.model.current == nil)
+        let earlier = Pretend()
+        earlier.context.onAC = false
+        earlier.model.setAutomatic(true)
+        earlier.levels.cpu = 80; earlier.model.tick()
+        earlier.model.pause(minutes: 60); earlier.model.resume()
+        #expect(earlier.levels.cpu == 80 && earlier.model.current == nil)
+        let left = Pretend(), own = left.levels
+        left.context.onAC = false
+        left.model.setAutomatic(true)
+        left.model.pause(minutes: 60)
+        left.model.choose(left.model.settings.profiles[0]); left.model.leave()      // "My own setting again"
+        left.model.resume()
+        #expect(left.levels == own && left.model.current == nil)
     }
     @Test func editingTheProfileInUseAppliesItAndDeletingItGoesBack() {
         let p = Pretend(), own = p.levels

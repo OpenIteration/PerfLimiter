@@ -71,6 +71,15 @@ label_of() {
   awk -v c="$1" 'BEGIN { dog = c ~ / --watchdog( |$)/; sub(/ .*/, "", c); sub(/.*\//, "", c); print c (dog ? " (watchdog)" : "") }'
 }
 
+USAGE="use: scripts/measure-overhead.sh <seconds> <label> <pid> [<pid> ...]"
+# Refuses arguments that cannot be meant, with 2. RUNS, WARMUP and SETTLE are set by then.
+arguments() {
+  local n
+  [ $# -ge 3 ] || { echo "$USAGE" >&2; return 2; }
+  for n in "$1" "$RUNS"; do case $n in ''|*[!0-9]*|0) echo "<seconds> and RUNS are whole numbers above 0" >&2; return 2;; esac; done
+  for n in "$WARMUP" "$SETTLE"; do case $n in ''|*[!0-9]*) echo "WARMUP and SETTLE are whole numbers of seconds" >&2; return 2;; esac; done
+}
+
 # Sourced (by the test): only the functions above.
 [ "${BASH_SOURCE[0]}" = "$0" ] || return 0
 
@@ -78,12 +87,9 @@ if [ "${1:-}" = --check ]; then
   [ $# -eq 5 ] || { echo "--check <cpu %> <memory MB> <wake-ups> <seconds>" >&2; exit 2; }
   judge "$2" "$3" "$4" "$5"; exit $?
 fi
-USAGE="use: scripts/measure-overhead.sh <seconds> <label> <pid> [<pid> ...]"
-SECS=${1:?$USAGE}; LABEL=${2:?$USAGE}; shift 2
-[ $# -ge 1 ] || { echo "give at least one pid"; exit 1; }
 WARMUP=${WARMUP:-60}; SETTLE=${SETTLE:-10}; RUNS=${RUNS:-3}
-for n in "$SECS" "$RUNS"; do case $n in ''|*[!0-9]*|0) echo "<seconds> and RUNS are whole numbers above 0"; exit 1;; esac; done
-for n in "$WARMUP" "$SETTLE"; do case $n in ''|*[!0-9]*) echo "WARMUP and SETTLE are whole numbers of seconds"; exit 1;; esac; done
+arguments "$@" || exit 2
+SECS=$1; LABEL=$2; shift 2
 for p in "$@"; do [ -n "$(secs "$p")" ] || { echo "pid $p: no such process"; exit 1; }; done
 ROOTS="$*"
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/pl-overhead.XXXXXX") || exit 1

@@ -57,21 +57,30 @@ extension AppModel {
     /// The settings before and after, in the order of `OwnSettings.all`.
     func noteSettings(from before: [AnyHashable], to after: [AnyHashable], undo: UndoManager?) {
         for (i, s) in OwnSettings.all.enumerated() where before.indices.contains(i) && after.indices.contains(i) && before[i] != after[i] {
-            // Told already by the panel, or it is the undo itself. Then only its entry in the Edit menu may be missing.
+            // Told already by the panel, or it is the undo itself.
             if workspace.noted[s.id] != after[i] {
                 workspace.noted[s.id] = after[i]
                 workspace.trail.note(s.id, title: s.title, from: before[i], to: after[i], at: ProcessInfo.processInfo.systemUptime)
             }
-            // The Edit menu and ⌘Z. Typing in a text field uses the same list, so the newest of both comes first.
-            guard let undo, let c = workspace.trail.last, c.setting == s.id, c.after == after[i], workspace.tickets[c.id] == nil else { continue }
-            let t = UndoTicket(undo)
-            workspace.tickets[c.id] = t
-            undo.registerUndo(withTarget: t) { [weak self] _ in MainActor.assumeIsolated { self?.undoSetting(c.id) } }
-            undo.setActionName(s.title)
         }
+        if let undo { offerInEditMenu(undo) }
         // A change that went back by itself, or fell off the end of the list, leaves no dead entry in the Edit menu.
         let left = Set(workspace.trail.changes.map(\.id))
         for id in workspace.tickets.keys where !left.contains(id) { workspace.tickets.removeValue(forKey: id)?.used() }
+    }
+    /// The Edit menu and ⌘Z, for every change that has no entry there yet, oldest first. Typing in a text field uses the
+    /// same list, so the newest of both comes first.
+    func offerInEditMenu(_ undo: UndoManager) {
+        for c in workspace.trail.changes where workspace.tickets[c.id] == nil {
+            let t = UndoTicket(undo), id = c.id
+            workspace.tickets[id] = t
+            // Each is a step of its own, also when several are added in one go.
+            let alone = undo.groupsByEvent && undo.groupingLevel == 0
+            if alone { undo.groupsByEvent = false; undo.beginUndoGrouping() }
+            undo.registerUndo(withTarget: t) { [weak self] _ in MainActor.assumeIsolated { self?.undoSetting(id) } }
+            undo.setActionName(c.title)
+            if alone { undo.endUndoGrouping(); undo.groupsByEvent = true }
+        }
     }
     /// A choice made in the panel. It is noted here, because the Settings window that watches for changes may not exist yet.
     func arrangePanel(_ change: (inout PanelChoice) -> Void) {
@@ -104,5 +113,7 @@ struct NotesSettings: ViewModifier {
     @Environment(\.undoManager) private var undo
     func body(content: Content) -> some View {
         content.onChange(of: OwnSettings.values(model)) { old, new in model.noteSettings(from: old, to: new, undo: undo) }
+            // What was changed in the panel before this window was there.
+            .onChange(of: undo.map(ObjectIdentifier.init), initial: true) { if let undo { model.offerInEditMenu(undo) } }
     }
 }

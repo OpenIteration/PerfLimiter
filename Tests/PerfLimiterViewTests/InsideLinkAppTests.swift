@@ -62,7 +62,8 @@ private final class CountingHelper: HelperClient {
     func plate(among places: [CGRect]) -> CGRect? {
         let size = places[0].size, area = host.convert(places.dropFirst().reduce(places[0]) { $0.union($1) }.insetBy(dx: -30, dy: -30), from: nil).intersection(host.bounds).integral
         host.layoutSubtreeIfNeeded()
-        guard let rep = host.bitmapImageRepForCachingDisplay(in: area) else { return nil }
+        // Always two dots to a point: a plate may stand on half a point, and on a screen of scale 1 its lines are then too pale to find.
+        guard let rep = paper(area.size, scale: 2) else { return nil }
         host.cacheDisplay(in: area, to: rep)
         guard let d = rep.bitmapData, rep.bitsPerSample == 8, !rep.bitmapFormat.contains(.alphaFirst) else { Issue.record("another kind of picture"); return nil }
         let k = Double(rep.pixelsWide) / area.width, long = Int((size.width - 14) * k), tall = Int(size.height * k), n = rep.samplesPerPixel
@@ -183,7 +184,7 @@ extension WholeApp { @MainActor @Suite(.serialized, .enabled(if: isolated)) stru
             return (from, end, between)
         }
         var there = false, back = false
-        for _ in 0..<4 where !there || !back {                        // on a busy Mac a whole travel can pass between two pictures
+        for _ in 0..<8 where !there || !back {                        // on a busy Mac a whole travel can pass between two pictures
             let a = try await travel("GPU: show inside this Mac", to: "hardware")
             #expect(near(b.plate(among: [a.to]), a.to), "at once, without a gap")
             await b.turn(0.4)

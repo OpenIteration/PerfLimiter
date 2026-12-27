@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "about": "Springs and limits of the new look. The same figures in every product; the tests compare the code with this file. rest is in seconds. On the website no edge of a plate moves further than about growPx + turnPx: the plate grows by at most growPx at each edge of its longer side, and its turn, tiltDegrees at most, moves a corner by at most about turnPx.",
+  "springs": {
+    "press": { "duration": 0.30, "bounce": 0.50, "rest": 0.44 },
+    "pop": { "duration": 0.34, "bounce": 0.35, "rest": 0.38 },
+    "glide": { "duration": 0.30, "bounce": 0.18, "rest": 0.36 },
+    "lean": { "duration": 0.45, "bounce": 0.30, "rest": 0.52 },
+    "calm": { "duration": 0.28, "bounce": 0, "rest": 0.34 }
+  },
+  "limits": {
+    "downMs": 80, "leaveMs": 120, "riseMs": 400, "typingMs": 1000, "slowFrameMs": 26, "framesWatched": 40,
+    "tiltDegrees": 2, "growPx": 1.5, "turnPx": 2.5, "perspective": 900, "plateScale": 1.015, "platePressed": 1.03, "iconPressed": [1.10, 0.88],
+    "pull": 3, "arriveFrom": 0.94, "swell": 1.03, "restDistance": 0.1, "restDegrees": 0.02, "restSpeed": 1,
+    "groupItems": 5, "groupStepMs": 25
+  }
+}

@@ -19,9 +19,14 @@ private let sources = URL(fileURLWithPath: #filePath).deletingLastPathComponent(
         window.contentView = host
         wait(0.2)
     }
-    func wait(_ s: Double) { host.layoutSubtreeIfNeeded(); RunLoop.current.run(until: Date().addingTimeInterval(s)); host.layoutSubtreeIfNeeded() }
+    func wait(_ s: Double) { pass(s, for: host) }
     func picture() throws -> NSBitmapImageRep {
         let rep = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+        host.cacheDisplay(in: host.bounds, to: rep)
+        return rep
+    }
+    func picture(scale: Int) throws -> NSBitmapImageRep {
+        let rep = try #require(paper(host.bounds.size, scale: scale))
         host.cacheDisplay(in: host.bounds, to: rep)
         return rep
     }
@@ -218,9 +223,10 @@ private extension View {
 
 @MainActor @Suite struct PlatesOnLight {
     /// Each edge is darker than the window beside it, the upper and the left one, too.
-    @Test(arguments: [PlateKind.raised, .grouped]) func allFourEdgesCanBeSeen(kind: PlateKind) throws {
-        let b = Bench(PlateSurface().frame(width: 100, height: 60).padding(20).background(.white).environment(\.plateSurface, kind).environment(\.colorScheme, .light))
-        let rep = try b.picture(), k = CGFloat(rep.pixelsWide) / b.host.bounds.width
+    /// Drawn for a screen of scale 1 and of scale 2, whatever this Mac has.
+    @Test(arguments: [PlateKind.raised, .grouped], [1, 2]) func allFourEdgesCanBeSeen(kind: PlateKind, scale: Int) throws {
+        let b = Bench(PlateSurface().frame(width: 100, height: 60).padding(20).background(.white).environment(\.plateSurface, kind).environment(\.colorScheme, .light).environment(\.displayScale, CGFloat(scale)))
+        let rep = try b.picture(scale: scale), k = CGFloat(scale)
         for (name, x, y, dx, dy) in [("left", 20.0, 50.0, 1, 0), ("top", 70, 20, 0, 1), ("right", 120, 50, -1, 0), ("bottom", 70, 80, 0, -1)] as [(String, CGFloat, CGFloat, Int, Int)] {
             let edge = (0...2).compactMap { i in rep.colorAt(x: Int(x * k) - (dx < 0 ? 1 : 0) + dx * i, y: Int(y * k) - (dy < 0 ? 1 : 0) + dy * i)?.usingColorSpace(.sRGB)?.greenComponent }.min() ?? 1
             #expect(edge <= 0.94, "\(name): \(edge)")

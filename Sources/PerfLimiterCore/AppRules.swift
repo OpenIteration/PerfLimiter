@@ -144,7 +144,7 @@ public struct AppRuleBook {
     public mutating func tick(consoleUID: UInt32?, now: Double) -> String? {
         for l in live { if let e = l.endsAt, now >= e { end(l.rule.id, .expired, "The time you chose is over.") } }
         guard let o = owner, session != 0 else { return nil }
-        if consoleUID != o.uid { endAll(); return "a different person is at the Mac" }
+        if consoleUID != o.uid { endAll(); return consoleUID == nil ? "nobody is logged in at the screen" : "a different person is at the Mac" }
         if now > goodUntil { endAll(); return "PerfLimiter stopped checking in" }
         return nil
     }

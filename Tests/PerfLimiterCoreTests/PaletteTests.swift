@@ -84,13 +84,27 @@ private func first(_ q: String) -> String? { PaletteIndex(everything).find(q).fi
         #expect(item("control.cpu").limit(PaletteFacts(checking: true))?.kind == .busy)
         #expect(item("control.ane").limit(PaletteFacts())?.kind == .notHere)
         #expect(item("control.background").limit(PaletteFacts(pausing: false))?.text.contains("Pause and resume heavy apps") == true && item("setting.pausing").limit(PaletteFacts(pausing: false)) == nil)
-        #expect(item("action.limitsOff").limit(PaletteFacts(helper: .silent))?.kind == .helper && item("action.limitsOff").limit(PaletteFacts(checking: true))?.kind == .busy)
+        #expect(item("action.limitsOff").limit(PaletteFacts(helper: .silent)) == nil && item("action.limitsOff").limit(PaletteFacts(checking: true))?.kind == .busy)
         #expect(item("action.restore").limit(PaletteFacts(helper: .silent)) == nil, "it also gives back what the app itself holds")
         #expect(item("setting.optimize").limit(PaletteFacts(battery: false)) == nil && !item("setting.optimize").title.lowercased().contains("battery"), "it has a desk profile for a Mac without one")
         #expect(item("control.battery").limit(PaletteFacts(battery: false))?.kind == .notHere)
         #expect(item("control.extraBrightness").limit(PaletteFacts(xdr: false))?.text == "Needs an XDR screen; none is connected.")
         #expect(item("control.gpuMemory").limit(PaletteFacts(gpuMemory: false))?.kind == .notHere)
         #expect(item("control.sustained").limit(PaletteFacts(sustained: false))?.kind == .notHere)
+    }
+    @Test func afterAMacOSUpdateTheThreeControlsSendToTheCheck() {
+        for id in ["control.gpu", "control.fans", "control.gpuMemory"] {
+            #expect(item(id).limit(PaletteFacts(heldBack: true))?.text == OSGate.reason, "\(id)")
+            #expect(item(id).limit(PaletteFacts(allowed: [], heldBack: true))?.text == OSGate.reason, "\(id)")
+        }
+        #expect(item("control.cpu").limit(PaletteFacts(heldBack: true)) == nil && item("control.sustained").limit(PaletteFacts(heldBack: true)) == nil)
+    }
+    @Test func aPageThatWaitsForTheCheckSaysSo() {
+        let busy = PaletteFacts(checking: true)
+        for id in ["setting.login", "setting.keepAwake", "setting.restart", "setting.modelFit", "setting.compareRuns", "setting.resumeOptimize", "control.brightness"] {
+            #expect(item(id).limit(busy)?.kind == .busy, "\(id)")
+        }
+        for id in ["setting.historyLength", "setting.chargeReminder", "action.restore"] { #expect(item(id).limit(busy) == nil, "\(id)") }
     }
     /// Installing the helper would not give a fanless Mac fans; what it cannot report is not blamed on the Mac.
     @Test func whatThisMacCannotDoComesFirst() {

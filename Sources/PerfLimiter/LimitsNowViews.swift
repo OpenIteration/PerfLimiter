@@ -14,10 +14,10 @@ struct LimitsNowSection: View {
             Toggle(isOn: Binding(get: { on || model.activationAsking }, set: { model.switchLimits($0) })) {
                 VStack(alignment: .leading, spacing: 1) {
                     Text("Limit performance")
-                    Text(on ? "On. Turn it off to hand control back to macOS." : "Off. The levels below wait until this is on.").scaledFont(.caption).foregroundStyle(Ink.muted)
+                    Text(on ? StopPreview.switchLine(model.recoveryFacts) : "Off. The levels below wait until this is on.").scaledFont(.caption).foregroundStyle(Ink.muted)
                 }
             }
-            .disabled(!ready).spot(.limitSwitch)
+            .disabled(!ready && !on).spot(.limitSwitch)            // Off works without an answer, too
             if model.activationAsking {
                 ActivationCard(changes: ActivationPreview.changes(config: model.config, preview: model.cpuPreview, hasGPUCap: model.chip.hasGPUPowerCap),
                                cancel: { model.activationAsking = false }, proceed: model.acceptActivation)

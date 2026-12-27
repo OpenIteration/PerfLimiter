@@ -211,33 +211,33 @@ import SceneKit
 @MainActor private func wait(_ s: Double) { RunLoop.current.run(until: Date().addingTimeInterval(s)) }
 
 @MainActor @Suite(.serialized, .enabled(if: MachineView.hasMetal)) struct MachineDrawing {
-    @Test func itDrawsForAChangeAndThenStandsStill() {
+    @Test func itDrawsForAChangeAndThenStandsStill() async throws {
         let b = Bench()
-        b.show(nil); b.window.contentView = b.canvas; wait(0.8)
+        b.show(nil); b.window.contentView = b.canvas; await until(b.canvas) { b.canvas.frames.value > 0 }
         #expect(!b.canvas.isPlaying && !b.canvas.rendersContinuously)
-        let first = b.canvas.frames.value
+        let first = try await framesAtRest(b.canvas)
         #expect(first > 0)                                     // the counter works: the first picture was drawn
         wait(1.2)
         #expect(b.canvas.frames.value == first, "an idle view drew")
         for _ in 0..<50 { b.show(nil, seconds: 0.5) }          // what every new reading does: the same pose again
         wait(0.5)
         #expect(b.canvas.frames.value == first, "a reading made it draw")
-        b.show(.gpu, seconds: 0.4); wait(1.2)
-        let moved = b.canvas.frames.value
+        b.show(.gpu, seconds: 1); await until(b.canvas) { b.canvas.frames.value > first }
+        let moved = try await framesAtRest(b.canvas)
         #expect(moved > first + 5, "a move is drawn in steps")
         wait(1)
         #expect(b.canvas.frames.value == moved, "it went on after the move")
     }
-    @Test func hiddenItHasNoSceneAndDrawsNothing() {
+    @Test func hiddenItHasNoSceneAndDrawsNothing() async throws {
         let b = Bench()
         b.show(nil); b.window.contentView = b.canvas; wait(0.4)
         #expect(b.canvas.stage != nil)
         b.window.contentView = NSView(); wait(0.2)
         #expect(b.canvas.stage == nil && b.canvas.scene == nil && b.canvas.pointOfView == nil)
-        let n = b.canvas.frames.value
+        let n = try await framesAtRest(b.canvas)
         b.show(.cpu, seconds: 0.4); wait(0.6)
         #expect(b.canvas.frames.value == n && b.canvas.stage == nil)
-        b.window.contentView = b.canvas; wait(0.4)             // back again, in the pose asked for meanwhile
+        b.window.contentView = b.canvas; await until(b.canvas) { b.canvas.frames.value > n }      // back again, in the pose asked for meanwhile
         #expect(b.canvas.stage?.chosen == .cpu && b.canvas.frames.value > n)
         b.canvas.isHidden = true
         #expect(b.canvas.stage == nil)
@@ -256,17 +256,17 @@ import SceneKit
         b.window.contentView = NSView(); b.window.contentView = b.canvas       // shown once more
         #expect(b.canvas.stage?.chosen == .cpu)
     }
-    @Test func aMoveCanBeTurnedAroundHalfWayWithoutAJump() {
+    @Test func aMoveCanBeTurnedAroundHalfWayWithoutAJump() async {
         let b = Bench()
         b.show(nil); b.window.contentView = b.canvas; wait(0.4)
         let far = b.layout.place(.gpu)!.lift
-        b.show(.gpu, seconds: 0.6); wait(0.25)
+        b.show(.gpu, seconds: 2); await until(b.canvas) { b.canvas.stage!.height(of: .gpu, shown: true)! > far * 0.5 }
         let half = b.canvas.stage!.height(of: .gpu, shown: true)!
-        #expect(half > 0.02 && half < far - 0.02, "\(half)")
-        b.show(nil, seconds: 0.6); wait(0.03)
+        #expect(half > far * 0.5 && half < far - 0.02, "\(half)")   // high enough that a fall to the bottom is seen below
+        b.show(nil, seconds: 2); wait(0.03)
         let after = b.canvas.stage!.height(of: .gpu, shown: true)!
         #expect(after <= half + 0.35 && after > half - 0.45, "it jumped from \(half) to \(after)")
-        wait(0.9)
+        await until(b.canvas) { abs(b.canvas.stage!.height(of: .gpu, shown: true)!) < 0.001 }
         #expect(abs(b.canvas.stage!.height(of: .gpu, shown: true)!) < 0.001 && b.canvas.stage!.chosen == nil)
         b.show(.gpu, seconds: 0)                               // Reduce Motion: there at once
         wait(0.05)
@@ -333,38 +333,39 @@ import SceneKit
         let window = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         let host = NSHostingView(rootView: Form { Section { ExplorerView(desk: desk, seen: Made.seen(), still: still) { _ in } } }.formStyle(.grouped).frame(width: size.width, height: size.height).appAccessibility(text))
-        window.contentView = host; host.layoutSubtreeIfNeeded(); wait(0.3)
+        window.contentView = host; pass(0.3, for: host)
         return (window, host)
     }
     private func find<V: NSView>(_ v: NSView, _ t: V.Type) -> V? { if let c = v as? V { return c }; for x in v.subviews { if let c = find(x, t) { return c } }; return nil }
     private func key(_ code: UInt16, _ c: String, _ w: NSWindow) -> NSEvent {
         NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: w.windowNumber, context: nil, characters: c, charactersIgnoringModifiers: c, isARepeat: false, keyCode: code)!
     }
-    @Test func escClosesAPartWhereverTheKeyboardIs() {
+    /// Asked until the card is there: its button takes Esc once the window was laid out.
+    @Test func escClosesAPartWhereverTheKeyboardIs() async {
         for table in [false, true] {
-            let desk = ExplorerDesk(asTable: table, keep: { _ in }), (w, _) = shown(desk)
-            desk.choose("gpu-1"); wait(0.3)
+            let desk = ExplorerDesk(asTable: table, keep: { _ in }), (w, host) = shown(desk)
+            desk.choose("gpu-1"); pass(0.1, for: host)
             w.makeFirstResponder(nil)
-            #expect(w.performKeyEquivalent(with: key(53, "\u{1b}", w)), "nothing took Esc")
-            wait(0.1)
+            await comes(host, "nothing took Esc") { w.performKeyEquivalent(with: key(53, "\u{1b}", w)) }
+            await until(host) { desk.chosen == nil }
             #expect(desk.chosen == nil && desk.last == "gpu-1")
         }
     }
-    @Test(.enabled(if: MachineView.hasMetal)) func aClickInThePictureBringsTheKeyboardAlong() {
+    @Test(.enabled(if: MachineView.hasMetal)) func aClickInThePictureBringsTheKeyboardAlong() async {
         let desk = ExplorerDesk(asTable: false, keep: { _ in }), (w, host) = shown(desk, still: false)
         w.makeFirstResponder(nil)
-        find(host, MachineCanvas.self)!.onPick?(.gpu); wait(0.4)
+        find(host, MachineCanvas.self)!.onPick?(.gpu); await until(host) { desk.chosen == "gpu-1" && w.firstResponder !== w }; pass(0.1, for: host)
         #expect(desk.chosen == "gpu-1" && w.firstResponder !== w, "\(String(describing: w.firstResponder))")
-        w.firstResponder?.keyDown(with: key(125, "\u{F701}", w)); wait(0.2)
+        w.firstResponder?.keyDown(with: key(125, "\u{F701}", w)); await until(host) { desk.chosen != "gpu-1" }
         #expect(desk.chosen == "ane")
-        w.firstResponder?.keyDown(with: key(53, "\u{1b}", w)); wait(0.2)
+        w.firstResponder?.keyDown(with: key(53, "\u{1b}", w)); await until(host) { desk.chosen == nil }
         #expect(desk.chosen == nil)
         w.contentView = NSView()
     }
     @Test func atTheLargestTextTheHeadOfTheCardIsInSight() {
         for id in ["cpu", "power"] {
             let desk = ExplorerDesk(asTable: false, keep: { _ in }), (w, host) = shown(desk, size: NSSize(width: 1000, height: 660), text: .largest)
-            desk.choose(id); wait(0.5); host.layoutSubtreeIfNeeded(); wait(0.2)
+            desk.choose(id); pass(0.7, for: host)
             guard let spot = find(host, Reveal.Spot.self) else { Issue.record("no card for \(id)"); continue }
             let at = spot.convert(spot.bounds, to: nil)
             #expect(at.maxY <= 660 && at.maxY > 80, "\(id): the head of the card is at \(at.maxY) of 660")
@@ -374,7 +375,7 @@ import SceneKit
     @Test func theCardOfTheTableOpensInSight() {
         for id in ["cpu", "gpu-1", "fan-1", "power"] {
             let desk = ExplorerDesk(asTable: true, keep: { _ in }), (w, host) = shown(desk)
-            desk.choose(id); wait(0.5); host.layoutSubtreeIfNeeded(); wait(0.2)
+            desk.choose(id); pass(0.7, for: host)
             guard let spot = find(host, Reveal.Spot.self) else { Issue.record("no card for \(id)"); continue }
             let at = spot.convert(spot.bounds, to: nil)
             #expect(at.maxY <= 520 && at.maxY > 200, "\(id): the head of the card is at \(at.maxY) of 520")
@@ -416,14 +417,12 @@ private let lookFolder = URL(fileURLWithPath: #filePath).deletingLastPathCompone
     private func find<V: NSView>(_ v: NSView, _ t: V.Type) -> V? { if let c = v as? V { return c }; for x in v.subviews { if let c = find(x, t) { return c } }; return nil }
     /// Really lets go of the main thread, so that what was put off can run.
     private func rest(_ s: Double) async { try? await Task.sleep(for: .seconds(s)) }
-    /// Waits for something to happen, however busy the main thread is with other tests.
-    private func until(_ what: () -> Bool) async { for _ in 0..<400 where !what() { await rest(0.05) } }
-    private func shown(_ desk: ExplorerDesk, finished: Bool = true) async -> (NSWindow, NSView) {
+    private func shown(_ desk: ExplorerDesk, finished: Bool = true, wide: Bool = true) async -> (NSWindow, NSView) {
         _ = NSApplication.shared
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 700, height: 520), styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        let host = NSHostingView(rootView: ExplorerView(desk: desk, seen: Made.seen(), finished: { finished ? MachineStill.load($0, dark: $1, in: lookFolder) : nil }) { _ in }.frame(width: 700, height: 520))
-        window.contentView = host; host.layoutSubtreeIfNeeded(); await rest(0.3)
+        let host = NSHostingView(rootView: ExplorerView(desk: desk, seen: Made.seen(), finished: { finished ? MachineStill.load($0, dark: $1, in: lookFolder) : nil }) { _ in }.frame(width: wide ? 700 : nil, height: 520))
+        window.contentView = host; host.layoutSubtreeIfNeeded(); await rest(0.3); pass(0.05, for: host)
         return (window, host)
     }
     @Test func thePageOpensWithoutASceneAndLetsGoOfItAgain() async {
@@ -432,17 +431,39 @@ private let lookFolder = URL(fileURLWithPath: #filePath).deletingLastPathCompone
         #expect(find(host, MachineCanvas.self) == nil && !desk.awake, "opening the page used the graphics chip")
         let lift = MachineLayout(MachineShape(form: .laptop, fans: 2)).place(.gpu)!.lift
         desk.choose("gpu-1")
-        await until { abs((find(host, MachineCanvas.self)?.stage?.height(of: .gpu, shown: true) ?? 0) - lift) < 0.01 }
+        await until(host) { abs((find(host, MachineCanvas.self)?.stage?.height(of: .gpu, shown: true) ?? 0) - lift) < 0.01 }
         let live = find(host, MachineCanvas.self)
         #expect(live?.stage?.chosen == .gpu && desk.drawn)
         #expect(abs((live?.stage?.height(of: .gpu, shown: true) ?? 0) - lift) < 0.01, "it did not arrive at the part")
-        desk.choose(nil); await rest(0.1); desk.choose("cpu"); await rest(0.6)
+        desk.choose(nil); pass(0.05, for: host); desk.choose("cpu"); await rest(0.6); pass(0.1, for: host)
         #expect(find(host, MachineCanvas.self) != nil && live?.stage?.chosen == .cpu, "it was let go with a part open")
-        desk.choose(nil); await until { !desk.awake && find(host, MachineCanvas.self) == nil && live?.stage == nil }
+        desk.choose(nil); await until(host) { !desk.awake && find(host, MachineCanvas.self) == nil && live?.stage == nil }
         #expect(find(host, MachineCanvas.self) == nil && !desk.awake && !desk.drawn && live?.stage == nil)
-        desk.turned(15, 0, by: false, from: desk.base(MachineLayout(MachineShape(form: .laptop, fans: 2)), part: nil, aspect: 1.4)); await until { desk.drawn && find(host, MachineCanvas.self)?.stage != nil }
+        desk.turned(15, 0, by: false, from: desk.base(MachineLayout(MachineShape(form: .laptop, fans: 2)), part: nil, aspect: 1.4)); await until(host) { desk.drawn && find(host, MachineCanvas.self)?.stage != nil }
         #expect(find(host, MachineCanvas.self)?.stage != nil && desk.drawn, "turning did not bring the live picture")
         w.contentView = NSView()
+    }
+    /// Too narrow for the finished picture at first, then wide enough while a part is open, as when the sidebar is dragged.
+    @Test func theFinishedPictureNeverCoversAnOpenPart() async {
+        let desk = ExplorerDesk(asTable: false, keep: { _ in }); desk.patience = .milliseconds(300)
+        let (w, _) = await shown(desk, wide: false)
+        guard let host = w.contentView else { return }
+        w.setContentSize(NSSize(width: 560, height: 520)); host.layoutSubtreeIfNeeded()
+        await until(host) { desk.drawn }
+        #expect(find(host, MachineCanvas.self) != nil && desk.drawn && !desk.awake, "the live picture was there at once and has drawn")
+        desk.choose("gpu-1"); await rest(0.2)
+        let live = find(host, MachineCanvas.self)
+        w.setContentSize(NSSize(width: 700, height: 520)); host.layoutSubtreeIfNeeded(); await rest(0.3)
+        #expect(find(host, MachineCanvas.self) === live && desk.awake && desk.drawn, "a picture of the whole computer lies over the part")
+        // Closed again: the live one goes, and the finished one is there and not nothing.
+        desk.choose(nil); await until(host) { find(host, MachineCanvas.self) == nil }
+        #expect(!desk.awake && !desk.drawn)
+        w.contentView = NSView()
+    }
+    @Test func aUPSDoesNotTakeThePlaceOfTheMacsPower() throws {
+        var ups = try #require(HardwareFacts.items(Made.seen()).first { $0.id == "power" })
+        let own = ups; ups.id = "power-1"
+        #expect(ExplorerView.picked(.power, in: [ups, own])?.id == "power")
     }
     @Test(arguments: [true, false]) func itSitsWhereTheLiveOneDoes(dark: Bool) {
         func page(_ still: Bool) -> some View {
@@ -454,7 +475,7 @@ private let lookFolder = URL(fileURLWithPath: #filePath).deletingLastPathCompone
     /// A Mac without a finished picture: the live one is there from the start, a moment after the page.
     @Test func withoutAFinishedPictureItIsLiveFromTheStart() async {
         let desk = ExplorerDesk(asTable: false, keep: { _ in }), (w, host) = await shown(desk, finished: false)
-        await until { find(host, MachineCanvas.self)?.stage != nil }
+        await until(host) { find(host, MachineCanvas.self)?.stage != nil }
         #expect(find(host, MachineCanvas.self)?.stage != nil)
         w.contentView = NSView()
     }

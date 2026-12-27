@@ -2,9 +2,9 @@
 import Foundation
 
 public enum BudgetEnd {
-    /// For the text in front of Apply. `end` is the clock time, already formatted.
+    /// For the text in front of Apply. `end` is the clock time, already formatted. The helper's clock stands still in sleep.
     public static func preview(app: String, endsAt end: String?) -> String {
-        end.map { "It ends by itself at about \($0)." } ?? "It stays until \(app) quits or you release it."
+        end.map { "It ends by itself at about \($0), later if the Mac sleeps." } ?? "It stays until \(app) quits or you release it."
     }
 
     /// What was given back, what never changed, and what the app used.

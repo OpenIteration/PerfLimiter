@@ -40,6 +40,7 @@ extension AppModel {
     func startOverclock(fullFans: Bool, moreGPUMemory: Bool = true) {
         overclockAsking = false
         guard overclockAvailable, !overclockOn else { return }
+        calibrationGivesWay()
         switchings += 1
         trials.abandon()                  // first: a comparison would switch it off again between runs
         goals.limitsTaken()
@@ -74,9 +75,11 @@ extension AppModel {
     }
 
     func stopOverclock() {
+        dropCalibration()                 // its copy from before would switch this on again
         forgetOverclock()
-        logEvent(.mode, "Sustained performance turned off — energy mode and fans are back as they were.")
-        if heldAlone, config.session != nil { applyWork?.cancel(); applyWork = nil; applyNow(stopping: true) } else { releaseNow() }
+        logEvent(.mode, "Sustained performance turned off: energy mode, fans and GPU memory go back to what they were.")
+        // While the helper is silent, releaseNow keeps this Off and sends it again.
+        if heldAlone, helperReachable, config.session != nil { applyWork?.cancel(); applyWork = nil; applyNow(stopping: true) } else { releaseNow() }
     }
 
     /// Takes Overclock out of the request and puts the person's own fan choice back.

@@ -3,7 +3,7 @@
 // that starts again. Runs with the other WholeApp tests (see there for the environment it needs).
 import Testing
 import Foundation
-import PerfLimiterCore
+@testable import PerfLimiterCore
 import PerfLimiterShared
 @testable import PerfLimiter
 
@@ -27,6 +27,13 @@ private final class StopHelper: HelperClient {
         if stored.enabled { ended = .notResumed }
         stored.enabled = false; stored.session = nil; stored.clearHeldRequests()
     }
+    /// Stopped normally and started again, as an update does it, with "Resume limits after a normal restart" on.
+    func relaunchAndResume() {
+        core = make(); core.start(adopt: true); budgets = 0
+        token = core.beginSession(automatic: true); resumed = token?.generation
+        stored.session = token?.generation
+    }
+    private var resumed: UInt64?
     func expire() {
         core.turnOff(reason: "authorization expired"); token = nil; ended = .expired; event = "No PerfLimiter client checked in — limits removed and settings restored."
         stored.enabled = false; stored.session = nil; stored.clearHeldRequests()
@@ -38,6 +45,7 @@ private final class StopHelper: HelperClient {
         s.gpuCapW = gpu.hardware.number.map { $0 / 1000 }; s.lowPowerMode = ac.hardware == .number(1)
         s.fansAlone = true; s.perFanSpeeds = true; s.overclockAvailable = true; s.highPowerSupported = true
         s.gpuMemoryRange = GPUMemoryRange(totalMB: 49_152, defaultMB: 36_864); s.gpuMemoryLimitMB = Int(memory.hardware.number ?? 0)
+        s.resumed = resumed != nil && resumed == token?.generation ? true : nil
         s.appBudgetCount = budgets; s.lastEvent = event; s.highPowerMode = ac.hardware == .number(2); s.endedBecause = ended?.rawValue ?? HelperStatus.nothingEnded; s.endedAt = ended.map { _ in Date() }
         DispatchQueue.main.async { done(s) }
     }
@@ -216,6 +224,93 @@ extension WholeApp {
             #expect(!m.config.enabled && h.held.isEmpty && !h.stored.enabled, "\(h.log)")
             if everything { #expect(m.restoreNote == RestoreResult.restored.line) }
         }
+        /// Pressed while the helper is being replaced: the new one takes the limits up under a new number.
+        @Test(arguments: [false, true]) func offDuringAnUpdateOfTheHelperIsNotForgotten(everything: Bool) async {
+            let (h, m) = await app()
+            await limitsOn(m)
+            h.silent = true
+            if everything { m.restoreEverything() } else { m.setEnabled(false) }
+            await wait(0.1)
+            h.relaunchAndResume(); h.silent = false
+            #expect(h.held.contains("gpu.cap") && h.stored.enabled)
+            await settle(m); await settle(m)
+            #expect(!m.config.enabled && h.held.isEmpty && !h.stored.enabled, "\(h.log)")
+        }
+        /// Limits somebody has switched on since are a newer choice.
+        @Test func anOlderOffDoesNotEndLimitsSwitchedOnElsewhere() async {
+            let (h, m) = await app()
+            await limitsOn(m)
+            h.silent = true; m.setEnabled(false); await wait(0.1)
+            h.relaunchAndResume(); h.silent = false
+            var c = h.stored; h.beginSession(minutes: 2) { _ in }; c.session = h.token?.generation; h.apply(c) { _ in }
+            await settle(m); await settle(m)
+            #expect(m.config.enabled && h.held.contains("gpu.cap"), "\(h.log)")
+            m.restoreEverything(); await wait()
+        }
+        /// It would end by putting the settings from before it back, over the newer choice.
+        @Test(arguments: 0..<5) func aNewChoiceEndsACalibration(which: Int) async {
+            let (_, m) = await app()
+            m.calibrating = true
+            m.setCPU(m.config.cpuLevel); m.setLinked(m.config.linked); #expect(m.calibrating, "only reported again")
+            switch which {
+            case 0: m.setEnabled(true)
+            case 1: m.setCPU(40)
+            case 2: m.setGPU(40)
+            case 3: m.setLinked(!m.config.linked)
+            default: m.update { $0.gpuFloorWatts = 3 }
+            }
+            #expect(!m.calibrating)
+            await settle(m)
+            #expect(which != 0 || m.config.enabled)
+            m.restoreEverything(); await wait()
+        }
+        /// Then nothing may be removed, so it must not be told as silence alone.
+        @Test func aDisplayThatIsNotBackIsToldAlsoWhenTheHelperIsSilent() async {
+            let (h, m) = await app()
+            await limitsOn(m)
+            m.userFields = [FieldStatus(key: FieldKey("display.brightness"), title: "Display brightness", unit: "", capability: .experimental, method: "", original: nil, requested: nil, applied: nil, state: .restorePending, note: "", lastCheck: nil)]
+            h.silent = true
+            var told: RestoreResult?
+            m.restoreEverything { told = $0 }; await wait(0.1)
+            #expect(told == .pending(["Display brightness"]) && m.stops.owed != nil)
+            m.userFields = []; h.silent = false; await settle(m); await settle(m)
+            #expect(h.held.isEmpty)
+        }
+        /// A value the person changed themselves is not put back, so that is not claimed.
+        @Test func retryClaimsOnlyThatNothingWaits() async {
+            let (_, m) = await app()
+            m.retryRestore(); await wait(0.1)
+            #expect(m.restoreNote == "Nothing is waiting to be given back any more. A setting you changed yourself stays as you set it.")
+        }
+        @Test func removingTheHelperEndsWhatTheAppHolds() async {
+            let (_, m) = await app()
+            m.setCPU(70); m.setGPU(60); await wait(0.1)
+            m.optimizeSettings.allowed = [.gpuCap]; m.startOptimize(); await settle(m)
+            m.uninstallEnded(ok: false, output: "error -128", installed: true)
+            #expect(m.config.enabled && m.optimizeOn, "cancelled: it still holds")
+            m.uninstallEnded(ok: true, output: "", installed: false)
+            #expect(!m.config.enabled && m.config.session == nil && !m.optimizeOn && m.config.cpuLevel == 70 && m.config.gpuLevel == 60)
+        }
+        /// The same from Command K. With fans and GPU memory held its row says that they go back too; without, the Off
+        /// arrives and only the answer is lost. What is said about the missing answer goes when the helper confirms the Off.
+        @Test(arguments: [false, true]) func limitsOffFromThePaletteDuringSilence(held: Bool) async throws {
+            let (h, m) = await app()
+            let own: Set<String> = held ? ["fans", "gpu.memory"] : []
+            if held { m.setFanRPM(3000); m.setGPUMemory(40_960); await wait() }
+            await limitsOn(m)
+            #expect(m.paletteItems.contains(PaletteItems.limitsOff) && h.held.isSuperset(of: own))
+            h.silent = true; m.helperReachable = false
+            let row = try #require(m.paletteItems.first { $0.id == "action.limitsOff" })
+            #expect(row.place == PaletteItems.limitsOffUnanswered.place && row.place != PaletteItems.limitsOff.place)
+            #expect(Set(m.stopPreview(.limits).givesBack.map(\.id)).isSuperset(of: own))
+            m.run(row); await wait()
+            #expect(!m.config.enabled && m.restoreNote == OffWords.answer(stillOn: nil))
+            h.silent = false
+            if !held { h.releaseAll { _ in } }                        // it did arrive
+            await settle(m); await settle(m)
+            #expect(h.held.isEmpty && !m.config.wantsFixedFans && m.config.gpuMemoryMB == nil, "\(h.log)")
+            #expect(m.restoreNote == nil && m.stops.owed == nil)
+        }
         @Test func onAfterAnUnansweredOffStays() async {
             let (h, m) = await app()
             await limitsOn(m)
@@ -356,6 +451,19 @@ extension WholeApp {
             h.silent = true; m.setFanRPM(nil); await wait(0.6)
             h.silent = false; await settle(m); await settle(m)
             #expect(!m.fanCustom && h.held.isEmpty, "\(h.log)")
+        }
+        /// The helper is known to be silent and a GPU memory size is held as well: this Off was neither sent nor remembered.
+        @Test func sustainedPerformanceSwitchedOffInSilenceStaysOff() async {
+            let (h, m) = await app()
+            m.setGPUMemory(40_960); await wait(0.6); m.startOverclock(fullFans: false, moreGPUMemory: false); await settle(m)
+            #expect(m.overclockOn && h.held.isSuperset(of: ["sustained", "gpu.memory"]), "\(h.held)")
+            h.silent = true; await settle(m); await settle(m)
+            #expect(!m.helperReachable && m.overclockOn)
+            m.stopOverclock(); await wait(0.1)
+            #expect(!m.overclockOn && m.stops.owed != nil)
+            h.silent = false; await settle(m); await settle(m)
+            #expect(!m.overclockOn && !h.held.contains("sustained"), "\(h.log)")
+            m.restoreEverything(); await wait()
         }
         /// `arrived`: the helper did it, and only its answer was lost.
         @Test(arguments: [false, true], [false, true]) func thePersonsSlidersSurviveAStopInSilence(everything: Bool, arrived: Bool) async {

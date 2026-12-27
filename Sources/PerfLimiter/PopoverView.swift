@@ -143,9 +143,9 @@ struct PopoverView: View {
     private var installCard: some View {
         WideCard {
             VStack(alignment: .leading, spacing: 6) {
-                Label(model.helperOutdated ? "Helper update available" : "Install the helper to set limits",
+                Label(model.helperOutdated ? model.updateCard.title : "Install the helper to set limits",
                       systemImage: "lock.shield").scaledFont(.system(size: 12, weight: .semibold))
-                Text(model.helperOutdated ? HelperAccess.updateAvailable.reason
+                Text(model.helperOutdated ? model.updateCard.reason
                      : "A small background service with administrator (root) rights sets GPU power, Low Power Mode and fan speed. macOS asks for your administrator password once. It changes nothing until you switch limits on, and gives everything back when you switch them off or quit. Readings work without it.")
                     .scaledFont(.system(size: 10.5)).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
                 if let n = model.helperUpdateNote { Text(n).scaledFont(.system(size: 10.5)).foregroundStyle(Ink.warning).fixedSize(horizontal: false, vertical: true) }
@@ -308,12 +308,7 @@ struct PopoverView: View {
     /// Temperature, power, memory, fans and battery: those this Mac has, in the chosen order, three in a row.
     private var smallReadings: some View {
         let s = model.sample
-        var has: Set<PanelSensor> = [.temperature, .chipPower]
-        if s.systemPowerW > 0 { has.insert(.macPower) }
-        if s.memTotalGB > 0 { has.insert(.memory) }
-        if !s.fanRPM.isEmpty { has.insert(.fans) }
-        if s.batteryPercent >= 0 { has.insert(.battery) }
-        return ForEach(model.panelChoice.rows(having: has), id: \.self) { row in
+        return ForEach(model.panelChoice.rows(having: model.reportedReadings), id: \.self) { row in
             // Any three can stand together now: where they are too wide, the least important words go first, then the row turns
             // into two. A figure is never cut off.
             ViewThatFits(in: .horizontal) {

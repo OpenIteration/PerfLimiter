@@ -60,6 +60,16 @@ private func limited(_ c: inout LimitConfig, cpu: Int = 100, gpu: Int = 50) { c.
         let on = status { limited(&$0.config); $0.endedBecause = "expired" }
         #expect(!Recovery.plan(facts(on)).items.contains { $0.stage == .expired })
     }
+    @Test func theEndIsNotCalledACompleteGiveBack() {
+        for why in EndReason.allCases { #expect(!why.words.contains("everything")) }
+        func ended(_ fields: [FieldStatus], _ change: (inout HelperStatus) -> Void = { _ in }) -> RecoveryItem? {
+            Recovery.plan(facts(status(fields) { $0.endedBecause = "expired"; change(&$0) })).items.first { $0.stage == .expired }
+        }
+        #expect(ended([])?.undo.hasPrefix("Nothing to undo") == true)
+        #expect(ended([field("gpu.cap", .restorePending)])?.undo == "What is still waiting or held is listed above.")
+        #expect(ended([]) { $0.appBudgetCount = 1 }?.undo == "What is still waiting or held is listed above.")
+        #expect(ended([]) { $0.recordUnreadable = true }?.undo.contains("not known") == true)
+    }
     /// The event stays in the helper's status long after limits were switched on and off again by hand.
     @Test func aHelperThatKeepsReasonsIsNotJudgedByAnOldEvent() {
         let s = status { $0.lastEvent = "No PerfLimiter client checked in — limits removed and settings restored."; $0.endedBecause = HelperStatus.nothingEnded }

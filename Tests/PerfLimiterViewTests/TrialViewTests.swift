@@ -57,6 +57,36 @@ import PerfLimiterShared
         #expect(book.note?.contains("could not be read") == true)
         enter(book, pair: 1, gpu: 100, seconds: "10", wattHours: "")
         #expect(try String(contentsOf: store.url, encoding: .utf8) == "not json")
+        #expect(book.trials.count == 1 && book.note?.contains("not saved") == true)
+        book.delete(book.trials[0].id)
+        #expect(book.trials.isEmpty && book.note?.contains("not saved") == true)
+    }
+
+    @Test func aFailedSaveIsNotCalledAdded() throws {
+        // A file stands where the folder should be, so nothing can be written until it is gone.
+        let blocked = FileManager.default.temporaryDirectory.appendingPathComponent("pl-trialblocked-\(UUID().uuidString)")
+        try Data("x".utf8).write(to: blocked)
+        defer { try? FileManager.default.removeItem(at: blocked) }
+        let book = TrialBook(store: TrialStore(url: blocked.appendingPathComponent("trials.json")))
+        enter(book, pair: 1, gpu: 100, seconds: "10", wattHours: "")
+        #expect(book.trials.count == 1 && book.note?.contains("not saved") == true)
+        _ = render(TrialPage(book: book), width: 600, name: "compare-jobs-not-saved", dark: false)
+        try FileManager.default.removeItem(at: blocked)
+        enter(book, pair: 1, gpu: 50, seconds: "12", wattHours: "")
+        #expect(book.note == "Added.")
+    }
+
+    @Test func aCommaInATimeAndInAnEnergy() {
+        let book = TrialBook(store: nil)
+        for (text, seconds) in [("1,200", 1200.0), ("980", 980), ("1,5", 1.5), ("0,125", 0.125), ("1,234.5", 1234.5)] {
+            enter(book, pair: 1, gpu: 100, seconds: text, wattHours: "")
+            #expect(book.trials.last?.seconds == seconds, "\(text)")
+        }
+        let count = book.trials.count
+        enter(book, pair: 1, gpu: 100, seconds: "100", wattHours: "1,234")          // 1.234 or 1234: not guessed
+        #expect(book.trials.count == count && book.note?.contains("comma") == true)
+        enter(book, pair: 1, gpu: 100, seconds: "100", wattHours: "0,125")
+        #expect(book.trials.last?.wattHours == 0.125)
     }
 
     @Test func lightUseNeedsTheCharge() {

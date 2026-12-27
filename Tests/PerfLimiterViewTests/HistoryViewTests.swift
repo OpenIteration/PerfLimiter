@@ -50,6 +50,22 @@ private func history(_ count: Int, estimated: Bool = false, watts: Double = 10, 
     }
 }
 
+@MainActor @Suite struct WhenItWas {
+    /// The frozen chart ends when it was frozen, not one point earlier, and says the day.
+    @Test func theFrozenChartNamesItsEnd() {
+        let at = Date(timeIntervalSince1970: 1_800_000_000)
+        for r in [HistoryRange.day, .month] {
+            let text = FrozenComparison.caption(HistoryStore().view(.cpuUsage, r, now: at))
+            #expect(text.hasSuffix("ending " + at.formatted(date: .abbreviated, time: .standard)), "\(text)")
+        }
+    }
+    @Test func aPeakOfAnotherDaySaysTheDay() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000), before = now.addingTimeInterval(-3 * 86400)
+        #expect(SystemMemorySection.when(now, now: now) == "at " + now.formatted(date: .omitted, time: .shortened))
+        #expect(SystemMemorySection.when(before, now: now) == "on " + before.formatted(date: .abbreviated, time: .shortened))
+    }
+}
+
 private final class Hover { var at: Int? }
 
 @MainActor @Suite struct HistoryChartSpoken {

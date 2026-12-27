@@ -1,5 +1,5 @@
 #!/bin/bash
-# Checks how benchmark.sh reads plbench's lines, on made-up lines. No load is started.
+# Checks how benchmark.sh and verify.sh read the lines of plbench and `plctl watch`, on made-up lines. No load is started.
 cd "$(dirname "$0")/.." || exit 1
 . scripts/bench-rate.sh
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/pl-bench-test.XXXXXX") || exit 1
@@ -15,6 +15,17 @@ check "files compiled per second" "$(rate_of compile "$WORK/compile" 1 3)" '"rat
 check "frames per second, other lines left out" "$(rate_of video "$WORK/video" 1 3)" '"rate":75.0,"unit":"frames/s"'
 : > "$WORK/none"
 check "a load that said nothing counts as nothing" "$(rate_of video "$WORK/none" 1 3)" '"rate":0.0,"unit":"frames/s"'
+
+head="time CPU% cores CPUW GPU% GPUW capW ANEW P-MHz GPU-MHz SoC chipW sysW"
+{ echo "$head"; echo "1s 50.0 8.0 ~12.0 10.0 4.0 ? 0.00 1 1 - 20.0 -"; echo "2s 70.0 10.0 12.0 30.0 - ? 0.00 1 1 60.0 30.0 -"; } > "$WORK/watch"
+check "an estimate counts, a missing figure is left out, an unknown cap is null" "$(watch_json "$WORK/watch")" \
+  '"cpu_pct":60.0,"cpu_w":12.00,"gpu_pct":20.0,"gpu_w":4.00,"cap_w":null,"soc_c":60.0,"chip_w":25.00,"mac_w":0.00'
+check "the same in the line for people" "$(watch_line "$WORK/watch")" \
+  'cpu= 60.0% ( 9.0 cores) cpuW= 12.0  gpu= 20.0% gpuW=  4.0 cap=?     chipW= 25.0 macW=  0.0'
+{ echo "$head"; echo "1s 50.0 8.0 12.0 10.0 4.0 21.0 0.00 1 1 60.0 20.0 40.0"; echo "2s 50.0 8.0 12.0 10.0 4.0 ? 0.00 1 1 60.0 20.0 40.0"; } > "$WORK/watch"
+check "a cap that was read is kept" "$(watch_json "$WORK/watch" | grep -o '"cap_w":[^,]*')" '"cap_w":21.0'
+echo "$head" > "$WORK/watch"
+check "no lines, no figures" "$(watch_json "$WORK/watch")" ""
 
 [ $failed = 0 ] && echo "All benchmark-rate checks passed." || echo "Some benchmark-rate checks failed."
 exit $failed

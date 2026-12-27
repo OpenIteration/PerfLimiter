@@ -340,9 +340,14 @@ struct FrozenComparison: View {
     let now: HistoryView, frozen: HistoryView
     let lo: Double, hi: Double
     let color: Color
+    /// With the day: a chart can stay frozen past midnight.
+    static func caption(_ frozen: HistoryView) -> String {
+        let end = (frozen.end ?? Date()).formatted(date: .abbreviated, time: .standard)
+        return "Frozen: \(frozen.metric.title), \(frozen.range.rawValue) ending \(end)"
+    }
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text("Frozen: \(frozen.metric.title), \(frozen.range.rawValue) ending \((frozen.points.last?.start ?? Date()).formatted(date: .omitted, time: .standard))")
+            Text(Self.caption(frozen))
                 .scaledFont(.caption).foregroundStyle(Ink.muted)
             if frozen.metric == now.metric {
                 HistoryChart(view: frozen, lo: lo, hi: hi, color: color.opacity(0.7), hover: .constant(nil), spoken: "Frozen chart")

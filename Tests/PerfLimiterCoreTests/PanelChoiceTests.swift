@@ -22,7 +22,25 @@ import Foundation
         p.putFirst(gpu: false)
         #expect(p.pinned == [.cpu, .gpu])
         p.pin(.gpu, false); p.putFirst(gpu: true)
-        #expect(p.gpuFirst && p.pinned == [.gpu, .cpu])
+        #expect(p.gpuFirst && p.pinned == [.cpu], "choosing the order pins nothing")
+        p.pin(.gpu, true); #expect(p.gpuFirst && p.pinned == [.gpu, .cpu])
+    }
+    @Test func pinningAndTheOrderLeaveEachOtherAlone() throws {
+        var p = PanelChoice(); p.pin(.cpu, false)
+        #expect(!p.gpuFirst && p.pinned == [.gpu], "the menu bar stays CPU, GPU")
+        #expect(try JSONDecoder().decode(PanelChoice.self, from: JSONEncoder().encode(p)) == p)
+        p.pin(.cpu, true); #expect(!p.gpuFirst && p.pinned == [.cpu, .gpu])
+        p.moveDown(.cpu); #expect(p.gpuFirst)
+        var three = PanelChoice(); three.pin(.gpu, false); three.pin(.ane, true); three.pin(.memory, true)
+        three.putFirst(gpu: true); #expect(three.gpuFirst && three.pinned == [.cpu, .ane, .memory])
+        // What 2.5.0 saved keeps its look.
+        #expect(try JSONDecoder().decode(PanelChoice.self, from: Data(#"{"pinned":["gpu"]}"#.utf8)).gpuFirst)
+    }
+    @Test func aStepAlsoPassesReadingsThisMacDoesNotHave() {
+        let air = Set(PanelSensor.allCases).subtracting([.fans]), desk = Set(PanelSensor.allCases).subtracting([.battery])
+        var p = PanelChoice(); p.move(.memory, by: 1, having: air)
+        #expect(p.rows(having: air) == [[.temperature, .chipPower, .macPower], [.battery, .memory]])
+        #expect(!PanelChoice().canMove(.fans, by: 1, having: desk) && PanelChoice().canMove(.fans, by: 1))
     }
     @Test func savedChoicesComeBackAndRubbishIsDropped() throws {
         var p = PanelChoice(); p.hide(.fans, true); p.putFirst(gpu: true)

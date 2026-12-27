@@ -11,6 +11,7 @@ extension AppModel {
     func setSystemMemory(_ change: (inout SystemMemoryRule) -> Void) {
         var r = systemMemoryRule
         change(&r)
+        r = r.fitted(installed: ProcessInfo.processInfo.physicalMemory)
         guard r != systemMemoryRule else { return }
         let turnedOn = r.enabled && !systemMemoryRule.enabled
         systemMemoryRule = r
@@ -29,6 +30,9 @@ extension AppModel {
     func watchSystemMemory(_ s: TelemetrySample) {
         guard s.memTotalGB > 0, !apps.example else { return }
         let installed = ProcessInfo.processInfo.physicalMemory
+        // Saved by an earlier version, it may be more than this Mac has.
+        let fitted = systemMemoryRule.fitted(installed: installed)
+        if fitted != systemMemoryRule { systemMemoryRule = fitted }
         let used = UInt64(min(max(s.memUsedGB / s.memTotalGB, 0), 1) * Double(installed))
         guard memoryWatch.add(usedBytes: used, rule: systemMemoryRule, installed: installed, now: ProcessInfo.processInfo.systemUptime, date: Date()) else {
             if !memoryWatch.isWarning, systemMemoryText != nil { systemMemoryText = nil }
@@ -60,6 +64,12 @@ extension AppModel {
 struct SystemMemorySection: View {
     @EnvironmentObject var model: AppModel
 
+    /// The app runs for days: a clock time alone would pass for today's.
+    static func when(_ d: Date, now: Date = Date()) -> String {
+        if Calendar.current.isDate(d, inSameDayAs: now) { return "at " + d.formatted(date: .omitted, time: .shortened) }
+        return "on " + d.formatted(date: .abbreviated, time: .shortened)
+    }
+
     private func binding<T>(_ key: WritableKeyPath<SystemMemoryRule, T>) -> Binding<T> {
         Binding(get: { model.systemMemoryRule[keyPath: key] }, set: { v in model.setSystemMemory { $0[keyPath: key] = v } })
     }
@@ -70,7 +80,7 @@ struct SystemMemorySection: View {
             VStack(alignment: .leading, spacing: 6) {
                 Text("Memory warning").scaledFont(.system(size: 11, weight: .semibold)).foregroundStyle(Ink.muted).accessibilityAddTraits(.isHeader)
                 if let at = model.memoryWatch.peakAt {
-                    Text("Highest since PerfLimiter started: \(AppText.megabytes(model.memoryWatch.peakBytes)), at \(at.formatted(date: .omitted, time: .shortened)). Peaks for other periods are on the History page.")
+                    Text("Highest since PerfLimiter started: \(AppText.megabytes(model.memoryWatch.peakBytes)), \(Self.when(at)). Peaks for other periods are on the History page.")
                         .scaledFont(.system(size: 11.5)).fixedSize(horizontal: false, vertical: true)
                 }
                 Toggle("Warn when the Mac’s memory in use stays high", isOn: binding(\.enabled))
@@ -79,7 +89,7 @@ struct SystemMemorySection: View {
                     if r.inPercent {
                         Stepper("\(Int(r.percent)) %", value: binding(\.percent), in: 50...98, step: 1)
                     } else {
-                        Stepper("\(Int(r.gigabytes)) GB", value: binding(\.gigabytes), in: 2...max(2, model.chip.memoryGB.rounded()), step: 1)
+                        Stepper("\(Int(r.gigabytes)) GB", value: binding(\.gigabytes), in: 2...SystemMemoryRule.mostGigabytes(installed: ProcessInfo.processInfo.physicalMemory), step: 1)
                     }
                     if let t = model.systemMemoryText { WarningLine("memorychip", t) }
                     Toggle("Keep the largest apps at each warning", isOn: binding(\.keepSpikes))

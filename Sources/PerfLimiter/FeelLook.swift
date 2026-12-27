@@ -76,6 +76,9 @@ struct PlateSurface: View {
     static let grouped = 0.037
     @Environment(\.colorScheme) private var scheme
     @Environment(\.plateSurface) private var kind
+    @Environment(\.displayScale) private var displayScale
+    /// Half a point, but never less than one dot: on a screen of scale 1 half a dot left the edges too pale to see.
+    private var line: CGFloat { max(0.5, 1 / max(1, displayScale)) }
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: LookSize.card, style: .continuous), dark = scheme == .dark
         let rim = shape.strokeBorder(LinearGradient(colors: [.white.opacity(dark ? 0.20 : 0.95), .white.opacity(0)], startPoint: .topLeading, endPoint: .center), lineWidth: 1)
@@ -84,8 +87,8 @@ struct PlateSurface: View {
             else { shape.fill(.background.opacity(0.72)).background { PlateShadow(kind: dark ? .restDark : .restLight) } }
         }
         // On a light window the lit rim is white on white, so the line goes over it and all four edges can be seen.
-        .overlay { if dark { shape.strokeBorder(.separator.opacity(0.6), lineWidth: 0.5) } else { rim } }
-        .overlay { if dark { rim } else { shape.strokeBorder(.black.opacity(0.14), lineWidth: 0.5) } }
+        .overlay { if dark { shape.strokeBorder(.separator.opacity(0.6), lineWidth: line) } else { rim } }
+        .overlay { if dark { rim } else { shape.strokeBorder(.black.opacity(0.14), lineWidth: line) } }
     }
 }
 

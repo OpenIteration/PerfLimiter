@@ -146,6 +146,8 @@ final class AppModel: ObservableObject {
     let extraBrightness = ExtraBrightness()
     let deviceCheck = DeviceCheck()
     let aiPage = AIPage()
+    /// The comparison sheets that are open: they outlast the pages, which go while the window is hidden.
+    lazy var openSheets = OpenSheets(pagesShown: { [weak self] in self.map { $0.settingsVisible || $0.alwaysDraw } ?? false })
     private var boostSink: AnyCancellable?, checkSink: AnyCancellable?, trialSink: AnyCancellable?
     /// The fan choice to go back to when Overclock ends.
     var fansBeforeOverclock: (one: Int?, each: [Int]?) = (nil, nil)
@@ -277,7 +279,10 @@ final class AppModel: ObservableObject {
     @Published var batteryNote: String?
     var lastOnAC: Bool?
     var lastThermal: Thermal?
-    var lastEventSeen = Date()
+    var eventsSeen = EventsSeen()
+    var historyClock = ClockTrust()
+    /// Readings in a row that found a fixed fan speed nobody asked PerfLimiter for (HistoryReminder.swift).
+    @Published var foreignFanReads = 0
     var userCoreEvents: [CoreEvent] { userCore.events }
     var sliderNoteWork: DispatchWorkItem?
 
@@ -305,7 +310,7 @@ final class AppModel: ObservableObject {
     @Published var reminderText: String?
     @Published var powerAlerts = AppModel.loadPowerAlerts()
     @Published var powerAlertText: String?
-    var powerAlertState = PowerAlertState()
+    var powerAlertState = PowerAlertState(), powerAlertSaid: PowerAlert?
     @Published var systemMemoryRule: SystemMemoryRule = AppModel.stored("systemMemory.rule") ?? SystemMemoryRule()
     @Published var memorySpikes: SpikeLog = AppModel.stored("systemMemory.spikes") ?? SpikeLog()
     @Published var systemMemoryText: String?
@@ -597,7 +602,7 @@ final class AppModel: ObservableObject {
     /// A window opened or closed: bring what it shows up to date at once.
     private func visibilityChanged() {
         if panelVisible || settingsVisible { refreshStatus(); refreshLoginStatus() } else { restoreNote = nil }
-        if !panelVisible { activationAsking = false }          // a question nobody is looking at is withdrawn
+        if !panelVisible, !settingsVisible { activationAsking = false }          // a question nobody is looking at is withdrawn
         apps.menuVisible = panelVisible
         if fansOnScreen { refreshFans() }
         // The last window closed: the next local reading averages from here, not from long ago.
@@ -677,7 +682,7 @@ final class AppModel: ObservableObject {
         memory = next
     }
 
-    private func ingest(_ s: TelemetrySample, elapsed: TimeInterval, keepCPUPower: Bool = true) {
+    func ingest(_ s: TelemetrySample, elapsed: TimeInterval, keepCPUPower: Bool = true) {
         sample = s
         let n = Cadence.points(elapsed)
         cpuHistory.push(s.cpuUsage, times: n)
@@ -686,9 +691,9 @@ final class AppModel: ObservableObject {
         if s.quality(of: .ane) == .unavailable { aneHistory = History() } else { aneHistory.push(s.aneActivity, times: n) }
         if keepCPUPower { if let w = s.cpuPowerReading { cpuPowerHistory.push(w, times: n) } else { cpuPowerHistory = History() } }
         if s.quality(of: .gpu) == .unavailable { gpuPowerHistory = History() } else { gpuPowerHistory.push(s.gpuPowerW, times: n) }
-        tempHistory.push(s.socTempC, times: n)
+        if s.socTempC > 0 { tempHistory.push(s.socTempC, times: n) } else { tempHistory = History() }
         memHistory.push(s.memTotalGB > 0 ? s.memUsedGB / s.memTotalGB : 0, times: n)
-        systemPowerHistory.push(s.systemPowerW, times: n)
+        if s.systemPowerW > 0 { systemPowerHistory.push(s.systemPowerW, times: n) } else { systemPowerHistory = History() }
         memoryPeakGB = max(memoryPeakGB, s.memUsedGB)
         if settingsVisible, settingsTab == "monitor" { readMemory() }
         record(s, keepCPUPower: keepCPUPower)
@@ -765,7 +770,7 @@ final class AppModel: ObservableObject {
                 // Limits that were on already (resumed after a restart, or set by plctl) dim the display too.
                 if BoostRule.displayMustFollow(firstLook: !self.syncedFromHelper, wasOn: wasOn, isOn: self.config.enabled) { self.syncUserControls() }
                 if !self.config.enabled { self.restoreManualSlidersIfNeeded() }
-                if !self.helperRead { self.helperRead = true; self.goals.helperBack() }
+                if !self.helperRead { self.helperRead = true; self.goals.helperBack(); self.profiles.helperBack() }
                 if !self.syncedFromHelper { self.syncedFromHelper = true; self.keepControlsInUse(); self.restoreGPUMemoryAtLaunch(); self.resumeOptimizeIfDue() }
             }
         }
@@ -787,7 +792,7 @@ final class AppModel: ObservableObject {
         overclockAsking = false
         switchings += 1
         let preview = on ? nil : stopPreview(.limits)
-        if !on { dropCalibration() }
+        if on { calibrationGivesWay() } else { dropCalibration() }
         if on, checking { deviceCheck.stop() }          // it would measure the person's limits, not its own
         if on { forgetOverclock() }                     // the newest choice wins: limits end Overclock
         config.enabled = on
@@ -832,6 +837,7 @@ final class AppModel: ObservableObject {
     private var consentCoversLink: Bool { allowedGPULevel(config.cpuLevel) == config.cpuLevel }
     func setCPU(_ v: Int) {
         guard LimitConfig.clampLevel(v) != config.cpuLevel || (config.linked && config.gpuLevel != config.cpuLevel && consentCoversLink) else { return }
+        calibrationGivesWay()
         takeOverFromOptimize()
         config.cpuLevel = LimitConfig.clampLevel(v)
         // Linked, the GPU follows, and that needs its limit to be allowed. Until then the CPU moves alone.
@@ -844,6 +850,7 @@ final class AppModel: ObservableObject {
     }
     func setGPU(_ v: Int) {
         guard LimitConfig.clampLevel(v) != config.gpuLevel, mayUse(.gpuPower, handingBack: LimitConfig.clampLevel(v) >= 100) else { return }
+        calibrationGivesWay()
         takeOverFromOptimize()
         config.gpuLevel = LimitConfig.clampLevel(v)
         if config.linked { config.cpuLevel = config.gpuLevel }
@@ -853,6 +860,7 @@ final class AppModel: ObservableObject {
     func setLinked(_ on: Bool) {
         // A link makes every CPU level a GPU limit as well, so it waits for that limit to be allowed.
         guard on != config.linked, mayUse(.gpuPower, handingBack: !on) else { return }
+        calibrationGivesWay()
         takeOverFromOptimize()
         config.linked = on
         if on { config.gpuLevel = config.cpuLevel }
@@ -862,6 +870,7 @@ final class AppModel: ObservableObject {
         var c = config
         change(&c)
         guard c != config else { return }
+        calibrationGivesWay()
         if !optimizeOn { c.automatic = nil }
         let newList = c.excludedApps != config.excludedApps
         config = c
@@ -999,6 +1008,8 @@ final class AppModel: ObservableObject {
         userFields = userCore.status()
     }
 
+    /// The ceiling of the power source in use is on the screen already, so there is nothing to preview or to go back to.
+    func mayPreviewCeiling(onAC: Bool) -> Bool { config.enabled && !optimizeOn && battery.onAC != onAC }
     /// Shows a ceiling for a few seconds; it goes away unless kept.
     func previewCeiling(_ value: Double) {
         guard !HelperClient.readOnly, config.enabled, !optimizeOn, let t = userToken else { return }
@@ -1041,11 +1052,15 @@ final class AppModel: ObservableObject {
 
     // MARK: helper install
 
+    /// What the panel says about an outdated helper: its real state, unless the first answer is still on its way.
+    var updateCard: HelperAccess { askingFirst ? .updateAvailable : helperAccess }
+
     /// Said before "Update Helper…" is pressed. Only a helper that reports `endedBecause` keeps its limits'
     /// owner, and only then can it switch them back on.
     var helperUpdateNote: String? {
         guard helperOutdated, helperReachable else { return nil }
-        return HelperAccess.updateNote(limits: config.enabled, others: heldAlone || overclockOn,
+        let budgets: Int = max(apps.budgetCount, helperStatus?.appBudgetCount ?? 0)
+        return HelperAccess.updateNote(limits: config.enabled, others: heldAlone || overclockOn || budgets > 0,
                                        comesBack: config.resumeAfterRestart == true && !config.temporaryLevels && helperStatus?.endedBecause != nil)
     }
 
@@ -1066,15 +1081,24 @@ final class AppModel: ObservableObject {
     func uninstallHelper() {
         installing = true
         installMessage = "Restoring defaults and removing the helper…"
-        HelperInstaller.uninstall { [weak self] ok, out in
-            guard let self else { return }
-            self.installing = false
-            self.installMessage = ok ? "Helper removed. macOS manages performance." : (out.contains("-128") ? "Cancelled." : "Uninstall failed: \(out)")
-            self.helperInstalled = HelperInstaller.isInstalled
-            self.helperReachable = false
-            self.helperStatus = nil
-            self.config.enabled = false
-        }
+        HelperInstaller.uninstall { [weak self] ok, out in self?.uninstallEnded(ok: ok, output: out, installed: HelperInstaller.isInstalled) }
+    }
+    /// After "Cancel" the helper is still there and still holds what it held: nothing here changes then.
+    func uninstallEnded(ok: Bool, output: String, installed: Bool) {
+        installing = false
+        installMessage = ok ? "Helper removed. macOS manages performance." : (output.contains("-128") ? "Cancelled." : "Uninstall failed: \(output)")
+        helperInstalled = installed
+        guard ok || !installed else { refreshStatus(); return }
+        helperOutdated = false
+        helperReachable = false
+        helperStatus = nil
+        dropCalibration()                                      // its copy from before would bring all of this back
+        forgetOverclock()
+        config.enabled = false; config.session = nil
+        config.clearHeldRequests()
+        endOptimize()
+        takeSlidersBack()
+        restoreUserControls(reason: "helper removed")          // the display is held by the app, not by the helper
     }
 
     // MARK: GPU calibration
@@ -1119,6 +1143,13 @@ final class AppModel: ObservableObject {
         calibrationRestore = nil
         calibrating = false
         calibrationMessage = "Calibration stopped. The figure for 100 % is as it was."
+    }
+
+    /// Something was chosen by hand meanwhile. The settings go back first, so that the new choice is made on them
+    /// and no copy from before the run overwrites it. Called before the choice is written down.
+    func calibrationGivesWay() {
+        guard calibrating else { return }
+        endCalibration(restoring: config)
     }
 
     /// The load stops and the settings from before are asked for again.

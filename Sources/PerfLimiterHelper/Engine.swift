@@ -67,9 +67,12 @@ final class Engine {
         store: FileJournalStore(path: PL.journalPath, mode: 0o600),
         log: { Log.write("core: \($0)") })
     private var token: SessionToken?
+    /// The session taken up at this start, if any: nobody has asked for it since.
+    private var resumedSession: UInt64?
     private var consoleOwner = ConsoleOwner()     // used on `q` only
-    /// Managing stops by itself after this moment unless a client checks in again.
-    private var leaseUntil = Date.distantPast
+    /// Managing stops by itself when this runs out (PerfLimiterCore/SessionLease.swift).
+    private var lease = SessionLease()
+    private var sleepNotice = SleepNotice()
     private var rejected: String?
     /// Why the limits last ended without anyone pressing Off. Gone with the next start or Off.
     private var ended: (why: EndReason, at: Date)?
@@ -135,9 +138,9 @@ final class Engine {
             adopt(life)
             if let t = started.token, let owner {
                 consoleOwner = ConsoleOwner(uid: owner)
-                token = t
+                token = t; resumedSession = t.generation
                 st.config.session = t.generation
-                leaseUntil = Date().addingTimeInterval(600)
+                lease.grant(600, at: .now())
                 applyLocked(reason: "resume after restart")
             } else {
                 st.config.session = nil
@@ -225,7 +228,7 @@ final class Engine {
                 return 0
             }
             token = t; ended = nil
-            leaseUntil = Date().addingTimeInterval(Double(min(max(minutes, 1), 720)) * 60)
+            lease.grant(Double(min(max(minutes, 1), 720)) * 60, at: .now())
             return t.generation
         }
     }
@@ -272,7 +275,11 @@ final class Engine {
                 // may be managed again. A request nobody made just now looks first, so that a change
                 // by hand since the last periodic look is left alone too.
                 if c.automatic != true { for k in Keys.all { core.resume(k) } }
-                else { reportOverrides(core.observe()) }
+                else {
+                    // Also in a short wake that macOS does not announce, before the periodic look.
+                    if sleepNotice.hasSlept(at: .now()) { gpu.wokeRecently = true }
+                    reportOverrides(core.observe())
+                }
                 applyLocked(reason: "request")
             } else {
                 let wasManaging = core.mode == .managing || core.mode == .restoring
@@ -362,7 +369,7 @@ final class Engine {
     func heartbeat(_ uid: uid_t) {
         q.async { [self] in
             guard core.mode == .managing, AppSessions.mayExtend(uid, owner: consoleOwner.uid) else { return }
-            leaseUntil = max(leaseUntil, Date().addingTimeInterval(90))
+            lease.checkedIn(at: .now())
         }
     }
 
@@ -371,8 +378,10 @@ final class Engine {
     /// same way, and only remembered for the next start (RestartResume).
     func appDisconnected(_ uid: uid_t, clean: Bool, poweringOff: Bool = false) {
         urgent {
-            guard appSessions.disconnected(uid, owner: consoleOwner.uid) else { return }
+            let ends = appSessions.disconnected(uid, owner: consoleOwner.uid)
+            guard HelperLifecycle.quitMatters(ends: ends, clean: clean, mode: core.mode) else { return }
             var life = lifecycle
+            let limitsEnd = core.mode == .managing          // otherwise only an unfinished restore is tried again
             let report = HelperLifecycle.appQuit(&life, core: core, clean: clean, automatic: st.config.temporaryLevels,
                                                  poweringOff: poweringOff, now: Date()) {
                 st.config.enabled = false; st.config.session = nil
@@ -380,9 +389,9 @@ final class Engine {
             }
             guard let report else { return }
             adopt(life)
-            if !clean { ended = (.appStopped, Date()) }
+            if !clean, limitsEnd { ended = (.appStopped, Date()) }
             let what = clean ? "PerfLimiter quit" : "PerfLimiter stopped unexpectedly"
-            event(report.clean ? (clean ? "\(what) — everything restored." : "\(what) — limits removed (failsafe).")
+            event(report.clean ? (clean || !limitsEnd ? "\(what) — everything restored." : "\(what) — limits removed (failsafe).")
                                : "\(what) — \(report.remaining).")
             save()
         }
@@ -399,28 +408,31 @@ final class Engine {
         q.async { [self] in
             limiter.pauseForSleep(false)
             book.holdUntilNextHeartbeat(now: Self.uptime())
-            // Off stays off across sleep: only a live session re-checks its own writes.
-            // Fans first, whatever the mode: the hand-back from before sleep is confirmed. A fixed
-            // speed ends with sleep, as after every other safety hand-back: it comes back only
-            // when a person chooses Custom again.
-            let held = fanGroup.afterWake()
-            if st.config.endFixedFansAfterSleep(held: held) {
-                fanSpeedsHeld = nil
-                fanHandBacks += 1
-                event("The Mac slept, so the fans are back with macOS. Choose Custom again for a fixed speed.")
-                endIfNothingLeftLocked(); save()
-            }
+            _ = sleepNotice.look(at: .now())
+            sleptLocked()
             defer { sleepGate.didWake() }
             guard core.mode == .managing else { return }
-            // No client could check in while the Mac slept. Give the app half a minute to do
-            // so before the authorization counts as expired.
-            leaseUntil = max(leaseUntil, Date().addingTimeInterval(30))
-            gpu.wokeRecently = true
             reportOverrides(core.observe())
         }
     }
 
     // MARK: internals
+
+    /// The Mac slept. Off stays off across sleep: only a live session re-checks its own writes.
+    private func sleptLocked() {
+        // Fans first, whatever the mode: the hand-back from before sleep is confirmed. A fixed
+        // speed ends with sleep, as after every other safety hand-back: it comes back only
+        // when a person chooses Custom again.
+        let held = fanGroup.afterWake()
+        if st.config.endFixedFansAfterSleep(held: held) {
+            fanSpeedsHeld = nil
+            fanHandBacks += 1
+            event("The Mac slept, so the fans are back with macOS. Choose Custom again for a fixed speed.")
+            endIfNothingLeftLocked(); save()
+        }
+        // The driver may have forgotten the cap: that is no change by hand.
+        if core.mode == .managing { gpu.wokeRecently = true }
+    }
 
     private func applyLocked(reason: String) {
         let c = st.config
@@ -436,10 +448,12 @@ final class Engine {
         // what this request wrote before it is given back, newest first.
         let held = core.heldValues()
         var failed: String?
+        // An automatic request that does not need a control leaves it to the person who took it back.
+        let byItself = c.automatic == true
 
         // GPU — firmware power target.
         if gpuLevel >= 100 || !AGX.isCapSupported {
-            core.releaseField(Keys.gpu)
+            core.releaseField(Keys.gpu, keepingChoice: byItself)
         } else {
             let watts = max(c.gpuFloorWatts, c.gpuReferenceWatts * Double(gpuLevel) / 100)
             let out = core.apply(Keys.gpu, .number((watts * 1000).rounded()), token: t)
@@ -456,8 +470,8 @@ final class Engine {
                                    earlierWriteFailed: failed != nil) {
         case .fastest: for k in modes where !applyFastestMode(k, t) { failed = "The energy mode" }
         case .lowPower: if !applyLowPowerMode(modes, t) { failed = "Low Power Mode" }
-        case .release: for k in modes { core.releaseField(k) }
-        case .leave: break
+        case .release: for k in modes { core.releaseField(k, keepingChoice: byItself) }
+        case .leave: for k in modes where EnergyModeStep.isOver(held: held[k], overclock: c.wantsOverclock) { core.releaseField(k, keepingChoice: byItself) }
         }
 
         // GPU memory — its own control, with or without the limits.
@@ -468,7 +482,7 @@ final class Engine {
                 Log.write("GPU memory limit: \(out)")
             }
         } else {
-            core.releaseField(Keys.gpuMemory)
+            core.releaseField(Keys.gpuMemory, keepingChoice: byItself)
         }
 
         if let failed {
@@ -532,6 +546,7 @@ final class Engine {
             let text = Set(speeds).count == 1 ? "\(speeds[0])" : speeds.map(String.init).joined(separator: " / ")
             if speeds != fanSpeedsHeld { event("Fans held at \(text) RPM.") }
             fanSpeedsHeld = speeds
+            st.config.recordFans(held: speeds)             // a request outside the fans' range is not what is held
         case .released(let pending):
             if fanSpeedsHeld != nil, pending == 0 { event("Fans handed back to macOS.") }
             fanSpeedsHeld = nil
@@ -627,11 +642,13 @@ final class Engine {
 
     private func periodic() {
         if sleepGate.holds(Self.uptime()) { return }
+        // In a longer sleep the Mac wakes shortly now and then, and no wake is announced.
+        if sleepNotice.look(at: .now()) { sleptLocked() }
         releaseForAnotherPersonLocked()
         switch core.mode {
         case .managing:
             // Time-limited authorization, independent of the UI.
-            if Date() > leaseUntil {
+            if lease.expired(at: .now()) {
                 if fanGroup.ownsAny { fanHandBacks += 1 }
                 st.config.enabled = false; st.config.session = nil
                 let r = releaseLocked(reason: "authorization expired")
@@ -676,15 +693,17 @@ final class Engine {
         // budget in MaxGPUAbsolutePower moves around and would look like a cap.
         let recs = core.records
         func owned(_ k: FieldKey) -> Bool { recs.contains { $0.key == k && $0.phase == .applied } }
-        let gpuApplied = owned(Keys.gpu), lpmApplied = !st.config.wantsOverclock && (owned(Keys.lpmAC) || owned(Keys.lpmBattery))
+        func low(_ k: FieldKey) -> Bool { recs.contains { $0.key == k && $0.phase == .applied && $0.applied == .number(1) } }
+        let gpuApplied = owned(Keys.gpu), lpmApplied = !st.config.wantsOverclock && (low(Keys.lpmAC) || low(Keys.lpmBattery))
         s.gpuCapW = recs.first { $0.key == Keys.gpu && $0.phase == .applied }?.applied?.number.map { $0 / 1000 }
         s.fields = core.status()
         s.perControlSwitch = true
         s.coreMode = core.mode.rawValue
         s.session = token?.generation
+        if let r = resumedSession, r == token?.generation { s.resumed = true }
         s.events = Array(core.events.suffix(20))
         s.rejected = rejected
-        s.leaseSeconds = core.mode == .managing ? max(0, leaseUntil.timeIntervalSinceNow) : nil
+        s.leaseSeconds = core.mode == .managing ? lease.secondsLeft(at: .now()) : nil
         s.perFanSpeeds = true
         s.fansAlone = true
         s.overclockAvailable = true
