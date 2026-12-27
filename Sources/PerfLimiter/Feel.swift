@@ -29,7 +29,10 @@ enum Feel {
     static let iconPressed = CGSize(width: 1.10, height: 0.88)
 
     /// A plate grows by at most three points on each side, so that a wide card stays clear of the next one.
-    static func plateScale(width: CGFloat) -> CGFloat { min(plateScale, 1 + 6 / max(width, 1)) }
+    static func plateScale(width: CGFloat) -> CGFloat {
+        let most = CGFloat(plateScale), three: CGFloat = 1 + 6 / max(width, 1)
+        return min(most, three)
+    }
 }
 
 // MARK: - the gate
