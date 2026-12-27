@@ -93,13 +93,19 @@ private final class CountingHelper: HelperClient {
     }
 }
 
+/// GitHub's virtual Macs have no GPU of Apple's in their list of devices, and a part that is not there cannot be opened. There the CPU takes its place.
+@MainActor private func part(_ m: AppModel) -> (name: String, reading: String) {
+    HardwareFacts.items(m.hardwareSeen).contains { $0.part == .gpu } ? ("GPU", "71 %") : ("CPU", "21 %")
+}
+
 extension WholeApp { @MainActor @Suite(.serialized, .enabled(if: isolated)) struct WholeAppInside {
     @Test func fromAGraphToThePartAndBackToTheSameGraph() async {
         let b = InsideBench(), m = b.model
         await b.turn(); b.shoot("app-now")
         let first = b.window.firstResponder
-        let went = b.press("GPU: show inside this Mac"); #expect(went, "\(b.buttons)")
-        if FeelState.shared.wanted, !FeelState.shared.saving, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion { #expect(m.inside.flight?.value == "71 %") }
+        let (name, reading) = part(m)
+        let went = b.press("\(name): show inside this Mac"); #expect(went, "\(b.buttons)")
+        if FeelState.shared.wanted, !FeelState.shared.saving, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion { #expect(m.inside.flight?.value == reading) }
         await b.turn(1.2) { m.settingsTab == "hardware" && m.inside.flight == nil && b.buttons.contains("In Replay") }; b.shoot("app-inside")
         #expect(m.settingsTab == "hardware" && m.inside.asked == nil && m.inside.flight == nil && !m.inside.past, "page \(m.settingsTab), asked \(String(describing: m.inside.asked)), flight \(String(describing: m.inside.flight)), past \(m.inside.past)")
         #expect(b.buttons.contains("Back to Now") && b.buttons.contains("In Replay"), "\(b.buttons)")
@@ -131,7 +137,8 @@ extension WholeApp { @MainActor @Suite(.serialized, .enabled(if: isolated)) stru
         // Every part opened, and nothing on the page but looking.
         let looking = Set(["", "Find anything", "Back to Live", "In Replay", "Close", "Previous note", "Next note", "Turn to the left", "Turn to the right"])
         let parts = Set(HardwareFacts.items(m.hardwareSeen).map(\.name))
-        for part in ["CPU", "GPU", "Memory", "Battery"] {
+        #expect(parts.contains { $0.hasPrefix("CPU") } && parts.contains { $0.hasPrefix("Memory") })
+        for part in ["CPU", part(m).name, "Memory", "Battery"] {
             guard let row = b.buttons.first(where: { $0.hasPrefix(part) }) else { Issue.record("\(part): \(b.buttons)"); continue }
             b.press(row); await b.turn(0.3)
             #expect(m.settingsTab == "hardware")
@@ -192,7 +199,7 @@ extension WholeApp { @MainActor @Suite(.serialized, .enabled(if: isolated)) stru
         }
         var there = false, back = false
         for _ in 0..<8 where !there || !back {                        // on a busy Mac a whole travel can pass between two pictures
-            let a = try await travel("GPU: show inside this Mac", to: "hardware")
+            let a = try await travel("\(part(m).name): show inside this Mac", to: "hardware")
             #expect(near(b.plate(among: [a.to]), a.to), "at once, without a gap")
             await b.turn(0.4)
             #expect(near(b.plate(among: [a.to]), a.to), "the plate beside the part stands where the travelling one landed: \(String(describing: b.plate(among: [a.to])))")
@@ -213,7 +220,7 @@ extension WholeApp { @MainActor @Suite(.serialized, .enabled(if: isolated)) stru
         m.inside.leave("GPU", "71 %", from: r, to: "hardware"); m.showLane("GPU"); #expect(m.inside.flight == nil && m.settingsTab == "replay")
         m.settingsTab = "monitor"; await b.turn()
         UserDefaults.standard.set(true, forKey: ExplorerDesk.key)
-        #expect(b.press("GPU: show inside this Mac")); #expect(m.inside.flight == nil && m.settingsTab == "hardware")
+        #expect(b.press("\(part(m).name): show inside this Mac")); #expect(m.inside.flight == nil && m.settingsTab == "hardware")
         await b.turn(); #expect(b.press("Back to Now"), "\(b.buttons)"); #expect(m.inside.flight == nil && m.settingsTab == "monitor")
     }
     /// Whoever comes to Hardware later, or searches for something there, finds the Mac as it is, with its rows.
