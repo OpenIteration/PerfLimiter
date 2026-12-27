@@ -23,7 +23,7 @@ cp "$BIN/com.perflimiter.helper" "$APP/Contents/Library/LaunchServices/com.perfl
 rm -rf build/symbols; mkdir -p build/symbols
 for f in MacOS/PerfLimiter MacOS/plctl Library/LaunchServices/com.perflimiter.helper; do
   cp "$APP/Contents/$f" build/symbols/
-  strip -rSTx "$APP/Contents/$f" 2> build/symbols/strip.log || { cat build/symbols/strip.log >&2; exit 1; }
+  said=$(strip -rSTx "$APP/Contents/$f" 2>&1) || { echo "$said" >&2; exit 1; }
 done
 cp Resources/Info.plist "$APP/Contents/Info.plist"
 cp Resources/com.perflimiter.helper.plist Resources/install-helper.sh Resources/uninstall.sh "$APP/Contents/Resources/"

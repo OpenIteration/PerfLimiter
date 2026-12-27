@@ -72,3 +72,9 @@ jobs:
           name: PerfLimiter-dev-${{ github.sha }}
           path: PerfLimiter-dev-*.dmg
           retention-days: 14
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: PerfLimiter-dev-${{ github.sha }}-symbols
+          path: build/symbols
+          retention-days: 14

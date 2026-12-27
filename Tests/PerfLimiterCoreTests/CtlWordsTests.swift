@@ -89,11 +89,11 @@ private func source(_ path: String) throws -> String {
         defer { try? files.removeItem(at: dir) }
         func names() throws -> [String] { try files.contentsOfDirectory(atPath: dir.path).sorted() }
         func write(_ name: String) throws { try Data("x".utf8).write(to: dir.appendingPathComponent(name)) }
-        let mark = ".pl-measure-copy"
-        let code = "set -euo pipefail\nMARK=\(mark)\n" + (try function("empty_own_folder", of: "scripts/measure-app.sh")) + "empty_own_folder \"$1\""
+        let mark = ".made-by-measure-app"
+        let code = "set -euo pipefail\nROOT=/nowhere\nMARK=\(mark)\n" + (try function("claim", of: "scripts/measure-app.sh")) + "claim \"$1\""
 
         try write(".hidden")
-        #expect(try bash(code, [dir.path]) == 2)
+        #expect(try bash(code, [dir.path]) == 1)
         #expect(try names() == [".hidden"])
         try files.removeItem(at: dir.appendingPathComponent(".hidden"))
 
@@ -105,10 +105,12 @@ private func source(_ path: String) throws -> String {
     }
     /// The only deletion in `prepare` before the copy goes through the check, and a wrong tag stops first.
     @Test func prepareChecksTheTagAndTheFolderBeforeItEmptiesAnything() throws {
-        let body = try function("prepare", of: "scripts/measure-app.sh")
-        let tag = try #require(body.range(of: "rev-parse --verify")), own = try #require(body.range(of: "empty_own_folder \"$dir\" || exit 2"))
-        let copy = try #require(body.range(of: "archive \"$tag\""))
-        #expect(tag.lowerBound < own.lowerBound && own.lowerBound < copy.lowerBound)
+        let body = try function("prepare", of: "scripts/measure-app.sh"), claim = try function("claim", of: "scripts/measure-app.sh")
+        let own = try #require(body.range(of: "claim \"$1\" \"$tag\") || exit 1")), copy = try #require(body.range(of: "archive \"$tag\""))
+        #expect(own.lowerBound < copy.lowerBound)
+        let tag = try #require(claim.range(of: "rev-parse --verify")), mark = try #require(claim.range(of: "[ ! -f \"$dir/$MARK\" ]"))
+        let empties = try #require(claim.range(of: "rm -rf"))
+        #expect(tag.lowerBound < mark.lowerBound && mark.lowerBound < empties.lowerBound)
         #expect(!body[..<copy.lowerBound].contains("rm -"))
     }
 

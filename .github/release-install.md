@@ -16,6 +16,7 @@ xattr -dr com.apple.quarantine /Applications/PerfLimiter.app
 Then click the gauge icon in the menu bar → **Install Helper…** (one administrator password).
 
 The `.zip` contains the same app. Check a download with `shasum -a 256 -c <file>.sha256`.
+You don't need `PerfLimiter-VERSION-symbols.zip`; it is for reading crash reports.
 
 ---
 

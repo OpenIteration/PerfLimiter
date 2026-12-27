@@ -21,12 +21,29 @@ private let views = URL(fileURLWithPath: #filePath).deletingLastPathComponent().
     }
     /// The shadow is a picture outside the card: nothing of it under the card, and darker below than above.
     @Test(arguments: PlateShadow.Kind.allCases) func theShadowLiesOnlyOutsideTheCard(kind: PlateShadow.Kind) throws {
-        let picture = try #require(PlateShadow.paint(kind)), cg = try #require(picture.cgImage(forProposedRect: nil, context: nil, hints: nil))
+        let picture = try #require(PlateShadow.paint(.init(kind, CGSize(width: 300, height: 200)))), cg = try #require(picture.cgImage(forProposedRect: nil, context: nil, hints: nil))
         let rep = NSBitmapImageRep(cgImage: cg), n = rep.pixelsWide, reach = Int(kind.reach * 2)
         func dark(_ x: Int, _ y: Int) -> Double { Double(rep.colorAt(x: x, y: y)?.alphaComponent ?? 1) }
         #expect(dark(n / 2, n / 2) == 0 && dark(n / 2, reach + 4) == 0 && dark(n / 2, n - reach - 4) == 0)
         #expect(dark(n / 2, n - reach + 3) > dark(n / 2, reach - 4), "it falls downward")
         for (x, y) in [(0, n / 2), (n - 1, n / 2), (n / 2, 0), (n / 2, n - 1), (0, 0), (n - 1, n - 1)] { #expect(dark(x, y) < 0.012, "cut off at \(x), \(y): \(dark(x, y))") }
+        // Nothing of the card that throws it: that would be a dark line on the corners.
+        let darkest = (0..<n * n).map { dark($0 % n, $0 / n) }.max() ?? 1
+        #expect(darkest > 0.02 && darkest <= kind.cast.strength + 0.004, "\(darkest)")
+    }
+    /// Toward the card it only gets darker. A second outline beside a low card would break that.
+    @Test(arguments: [18, 30, 39, 40, 60] as [CGFloat], [true, false]) func aLowCardHasOneOutline(height: CGFloat, dark: Bool) throws {
+        let host = NSHostingView(rootView: PlateSurface().frame(width: 90, height: height).padding(40).background(.white).environment(\.colorScheme, dark ? .dark : .light))
+        host.frame = NSRect(x: 0, y: 0, width: 170, height: height + 80); host.layoutSubtreeIfNeeded()
+        let rep = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds)); host.cacheDisplay(in: host.bounds, to: rep)
+        let fine = Double(rep.pixelsHigh) / Double(height + 80), x = rep.pixelsWide / 2, edge = Int(40 * fine)
+        func light(_ y: Int) -> Double { Double(rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB)?.redComponent ?? 0) }
+        for rows in [Array(0..<edge - 1), Array((rep.pixelsHigh - edge + 1..<rep.pixelsHigh).reversed())] {
+            let seen = rows.map(light)
+            #expect(zip(seen, seen.dropFirst()).allSatisfy { $1 <= $0 + 0.006 }, "\(seen)")
+            #expect(seen[0] > 0.99)
+        }
+        #expect(light(rep.pixelsHigh - edge + 1) < 0.99, "there is a shadow")
     }
 }
 

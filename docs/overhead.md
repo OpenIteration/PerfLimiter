@@ -3,9 +3,12 @@
 Measured on 26 December 2026 with `scripts/measure-app.sh`: release 2.5.0, this version before the fixes named below
 (commit `6226e25`) and after them. Each figure is the median of five runs, with the lowest and highest in brackets.
 
-**In short:** closed, the app now does a small part of the work that 2.5.0 did. An open panel costs about the
-same, or up to a tenth more. An open History page, opening any page of Settings and the memory after the windows have been
-used cost more than in 2.5.0.
+**In short:** closed, the app now does a small part of the work that 2.5.0 did. Shown, it costs more than 2.5.0:
+
+- **An open panel** holds about 40 % more memory (71 against 51 MB), takes about half as long again to appear the first time (164
+  against 107 ms) and works about as much as before, or up to a tenth more.
+- **An open History page** works about 40 % more and holds about half as much memory again (96 against 63 MB).
+- **Opening a page of Settings** takes one and a half to three and a half times as long, and after 100 openings the app holds 174 MB instead of 114.
 
 ## Method
 
@@ -15,6 +18,8 @@ scripts/measure-app.sh prepare .build-after            # and of the working tree
 scripts/measure-app.sh run 5 <raw folder> .build-250 .build-after
 scripts/measure-app.sh report <raw folder> build-250 build-after
 ```
+
+`prepare` takes a new or an empty folder, or one that it filled before: that one it empties first. It refuses any other.
 
 - Both versions are release builds from their own sources, with the same measuring code (`scripts/measure/MeasureApp.swift`)
   added in a private copy. The app that is shipped does not contain it.
@@ -43,7 +48,8 @@ scripts/measure-app.sh report <raw folder> build-250 build-after
 | Bundle as a zip, KB | 8,309 | 13,278 | 10,405 |
 
 The programs were twice as large as in 2.5.0. About two thirds of that was symbols: the names of every function. `scripts/build-app.sh` now
-removes them before signing and leaves the full programs in `build/symbols`, to read a crash report with. The zip is still larger
+removes them before signing and leaves the full programs in `build/symbols`, to read a crash report with; a release
+offers them as a file of their own (see [releasing.md](releasing.md)). The zip is still larger
 than in 2.5.0, by the new code and pictures.
 
 ### Start
@@ -140,6 +146,24 @@ Dragging the cursor in Replay redraws in: 15 minutes 10.2 ms (p95 12.7) · 24 ho
 
 One opening is the panel or a page of Settings shown, drawn and closed; the pages take turns.
 
+### Measured again after the last change
+
+After these runs the picture of the card's shadow was changed once more: cleaner corners, and its own size for a card lower than 40
+points. 2.5.0 and that version then took turns three times, with a load average of 1.5 to 4.1 before a run. The tables above are from the version before it.
+Program 7,355 KB, bundle 17,660 KB, zip 10,405 KB.
+
+| Figure | 2.5.0 | With the last change |
+|---|---:|---:|
+| Start to first reading, ms | 1,218 (1,197 to 1,219) | 1,207 (1,197 to 1,574) |
+| Closed: millions of instructions per minute | 1,238 (1,225 to 1,265) | 56 (53 to 57) |
+| Panel shown: millions of instructions per minute | 11,243 (11,016 to 12,240) | 11,613 (11,439 to 11,975) |
+| Panel, first time, ms | 112 (109 to 144) | 163 (162 to 215) |
+| Panel, later, ms | 91 (90 to 101) | 104 (89 to 107) |
+| Highest memory after the panel was shown, MB | 68 (65 to 75) | 105 (105 to 106) |
+| With the panel open for a minute, MB | 50 (49 to 51) | 69 (68 to 71) |
+| History shown: millions of instructions per minute | 6,209 (6,173 to 6,304) | 8,835 (8,582 to 8,970) |
+| Memory after 100 openings, MB | 109 (109 to 115) | 165 (135 to 168) |
+
 ## What was found and changed
 
 | Found | Changed |
@@ -154,8 +178,13 @@ One opening is the panel or a page of Settings shown, drawn and closed; the page
 
 ## What still costs more than in 2.5.0
 
-- **The open History page.** It has about three times the views. It costs this only while it is open.
-- **The open panel**, by about a tenth in instructions; the ranges overlap.
+- **The open History page.** It has about three times the views. It costs 39 % more instructions and holds 96 MB (90 to 102) against 63
+  (63 to 66), only while it is open. Its first opening takes 182 ms against 95.
+- **The open panel.** After a minute it holds 71 MB (68 to 72) against 51 (49 to 53), and the highest until then is 105 MB against 66. Its first
+  drawing takes 164 ms (160 to 186) against 107 (107 to 150). These ranges do not touch. In instructions it is about a tenth more; there the
+  ranges overlap. The cause of the memory was not looked for further.
+- **The start**, a little: 9 % more instructions until the first reading, and 38 MB instead of 34, also while closed.
+- **The zip**, by a quarter: 10.4 against 8.3 MB.
 - **Memory after use.** The largest single part is the picture of the computer on the Hardware page. Its scene is released, but macOS
   keeps the pictures of the last two scenes. Sharing one set between the scenes was tried: the heap got smaller and the memory of the
   app about 35 MB larger, three times out of three, so it was taken back. In one separate run of 500
@@ -171,5 +200,5 @@ One opening is the panel or a page of Settings shown, drawn and closed; the page
   are not covered.
 - The history is made up: one week, one reading a minute. Thirty real days are more. "30 days" in Replay had a week to draw.
 - "Start" begins with the process and has no Dock or login work in it. The files were already in memory.
-- Five runs on one Mac. Where the ranges in brackets touch, take the versions as equal.
+- Five runs, and three after the last change, on one Mac. Where the ranges in brackets touch, take the versions as equal.
 - `scripts/measure-overhead.sh` measures the installed app with its real helper instead. It was not run here.
