@@ -1,0 +1,14 @@
+# Temporary, never merged: only compiles, to see quickly what an older Swift refuses.
+name: Compile
+on:
+  push:
+    branches: [check/upgrade-2.6.0]
+permissions:
+  contents: read
+jobs:
+  compile:
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - run: swift --version; swift build --build-tests 2>&1 | grep -E "error:|Compiling|Build" | tail -60; test ${PIPESTATUS[0]} = 0
