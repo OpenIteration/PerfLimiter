@@ -1,4 +1,4 @@
-# Temporary, never merged: only compiles, to see quickly what an older Swift refuses.
+# Temporary, never merged: only compiles, one whole module at a time, so that every refused line is listed at once.
 name: Compile
 on:
   push:
@@ -8,7 +8,11 @@ permissions:
 jobs:
   compile:
     runs-on: macos-15
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v7
-      - run: swift --version; swift build --build-tests 2>&1 | grep -E "error:|Compiling|Build" | tail -60; test ${PIPESTATUS[0]} = 0
+      - run: |
+          swift --version
+          bad=0; list() { grep -E "error:|Build|Compiling" | sed -E 's/\x1b\[[0-9;]*m//g' | grep -E "error:|Build" | grep -v '`- error' | sort -u; }
+          for t in PerfLimiterCore PerfLimiter PerfLimiterHelper plctl plbench; do echo "== $t"; swift build --target $t -Xswiftc -whole-module-optimization 2>&1 | list; done
+          echo "== tests"; swift build --build-tests -Xswiftc -whole-module-optimization 2>&1 | list
