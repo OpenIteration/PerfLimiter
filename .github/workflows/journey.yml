@@ -14,18 +14,29 @@ jobs:
       matrix:
         include:
           - { part: own, args: "--filter WholeApp/[a-z]" }
-          - { part: inside, args: "--filter WholeAppInside|WholeAppHardware|WholeAppTruth|WholeAppActiveNow" }
-          - { part: workspace, args: "--filter WholeAppNotesAndRules|WholeAppUndoWords|WholeAppWorkspace" }
-          - { part: rest, args: "--filter WholeApp|HardwarePage|SidebarStandsStill --skip WholeApp/[a-z] --skip WholeAppInside|WholeAppHardware|WholeAppTruth|WholeAppActiveNow|WholeAppNotesAndRules|WholeAppUndoWords|WholeAppWorkspace" }
+          - { part: whole, args: "--filter WholeApp" }
+          - { part: old, args: "--filter WholeApp" }
     name: ${{ matrix.part }}
     runs-on: macos-15
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
+      - if: matrix.part == 'old'
+        run: for f in old/*.txt; do cp $f Tests/PerfLimiterViewTests/$(basename $f .txt).swift; done
       - run: ioreg -r -c AGXAccelerator -d 1 | head -3; sysctl -n machdep.cpu.brand_string hw.ncpu; swift build --build-tests 2>&1 | tail -3; swift run --skip-build plctl chip 2>&1 | head -20 || true
       - env: { ARGS: "${{ matrix.args }}" }
         run: |
           home=$(mktemp -d); set -f
           CFFIXED_USER_HOME="$home" PERFLIMITER_SNAPSHOT_DIR="$home/p" PERFLIMITER_SNAPSHOT_ISOLATED=1 swift test --skip-build $ARGS > log.txt 2>&1; c=$?
           sed -E 's/\x1b\[[0-9;]*m//g' log.txt | grep -E "✘|✔ Test run|error:|atal|rash" | cut -c1-600; echo "== exit $c, last lines"; tail -12 log.txt | cut -c1-400
+          sleep 5; ls ~/Library/Logs/DiagnosticReports /Library/Logs/DiagnosticReports 2>/dev/null
+          python3 - <<'PY'
+          import glob, json, os
+          for f in glob.glob(os.path.expanduser('~/Library/Logs/DiagnosticReports/*.ips')):
+              head, body = open(f).read().split('\n', 1); r = json.loads(body); img = r.get('usedImages', [])
+              print('CRASH', os.path.basename(f), r.get('exception'), r.get('termination'), r.get('asi'))
+              for th in r['threads']:
+                  if th.get('triggered'):
+                      for fr in th['frames'][:45]: print('CRASH  ', img[fr['imageIndex']].get('name'), fr.get('symbol'), fr.get('symbolLocation'), fr.get('sourceFile'), fr.get('sourceLine'))
+          PY
           grep -q "Test run with" log.txt && exit $c || exit 9
