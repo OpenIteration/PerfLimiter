@@ -5,6 +5,10 @@ import PerfLimiterCore
 
 extension AppModel {
     func open(_ r: PanelReading) {
+        if expert.on {
+            if settingsTab == "hardware", settingsVisible || alwaysDraw { expert.open(MachineReading(r)) } else { showInside(MachineReading(r), from: .panel) }
+            return
+        }
         let place = r.place(hasFan: chip.fanCount > 0)
         go(to: place.page, place.spot)
     }

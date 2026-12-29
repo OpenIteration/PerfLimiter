@@ -12,7 +12,7 @@ struct SettingsView: View {
             if model.settingsVisible || model.alwaysDraw { pages } else { Color.clear }
         }
         .frame(width: 900 * min(model.textSize.scale, 1.4), height: tall ?? 560 * min(model.textSize.scale, 1.25))
-        .background(WindowVisibilityReader { v in if model.settingsVisible != v { model.settingsVisible = v } })
+        .background(WindowVisibilityReader(closed: { model.expert.leave() }) { v in if model.settingsVisible != v { model.settingsVisible = v } })
         .background(RestoreShortcut())
         .background(PaletteShortcut())
         .overlay { ReadingFlight(link: model.inside) }

@@ -1,0 +1,258 @@
+// ChargeLimitModel.swift: the control for the highest charge. It looks when its page is open and asks for a change only when Set Limit is pressed.
+import SwiftUI
+import AppKit
+import PerfLimiterCore
+
+/// One command: a fixed tool, its words one by one, no shell in between.
+protocol ChargeRunner: Sendable {
+    func has(_ tool: String) -> Bool
+    func run(_ tool: String, _ words: [String], within seconds: Double) async -> ChargeAnswer
+}
+struct ChargeAnswer: Equatable, Sendable {
+    enum End: Equatable, Sendable { case exit(Int32), tooLong, notStarted }
+    var end: End, out = "", errors = ""
+    var good: Bool { end == .exit(0) }
+}
+
+struct RealChargeRunner: ChargeRunner {
+    func has(_ tool: String) -> Bool { FileManager.default.isExecutableFile(atPath: tool) }
+    func run(_ tool: String, _ words: [String], within seconds: Double) async -> ChargeAnswer {
+        // Picture and test runs never reach a real battery.
+        guard !HelperClient.readOnly else { return ChargeAnswer(end: .notStarted) }
+        return await Self.start(tool, words, within: seconds)
+    }
+    /// Reads both pipes while the tool runs, and stops it when it takes too long.
+    static func start(_ tool: String, _ words: [String], within seconds: Double) async -> ChargeAnswer {
+        await withCheckedContinuation { done in
+            DispatchQueue.global(qos: .userInitiated).async {
+                let p = Process(), out = Pipe(), err = Pipe(), ended = DispatchSemaphore(value: 0), read = DispatchGroup()
+                p.executableURL = URL(fileURLWithPath: tool); p.arguments = words
+                p.standardInput = FileHandle.nullDevice; p.standardOutput = out; p.standardError = err
+                p.terminationHandler = { _ in ended.signal() }
+                guard (try? p.run()) != nil else { done.resume(returning: ChargeAnswer(end: .notStarted)); return }
+                final class Box: @unchecked Sendable { var data = Data() }
+                let a = Box(), b = Box()
+                for (pipe, box) in [(out, a), (err, b)] { DispatchQueue.global(qos: .utility).async(group: read) { box.data = pipe.fileHandleForReading.readDataToEndOfFile() } }
+                var late = false
+                if ended.wait(timeout: .now() + seconds) == .timedOut {
+                    late = true; p.terminate()
+                    if ended.wait(timeout: .now() + 2) == .timedOut { kill(p.processIdentifier, SIGKILL); _ = ended.wait(timeout: .now() + 2) }
+                }
+                // Something the tool started may still hold the pipe open; it is not waited for.
+                let whole = read.wait(timeout: .now() + 2) == .success
+                done.resume(returning: ChargeAnswer(end: late ? .tooLong : .exit(p.terminationStatus), out: whole ? String(decoding: a.data, as: UTF8.self) : "", errors: whole ? String(decoding: b.data, as: UTF8.self) : ""))
+            }
+        }
+    }
+}
+
+@MainActor final class ChargeLimitModel: ObservableObject {
+    enum Found: Equatable {
+        case looking
+        case ready(ChargeLimitRoute)
+        /// Nothing here can set it, and why.
+        case cannot(String)
+    }
+    enum Step: Equatable { case idle, asking(Int), set(Int), asked(Int), failed(String) }
+    struct Asked: Codable, Equatable { var percent: Int, at: Date }
+
+    @Published private(set) var found = Found.looking
+    @Published private(set) var batt: BattStatus?
+    @Published private(set) var readAt: Date?
+    @Published private(set) var step = Step.idle
+    /// Where the slider stands. Moving it does nothing else.
+    @Published var chosen: Int?
+    /// The last request a shortcut carried out without an error. macOS does not say what is set now.
+    @Published private(set) var lastAsked: Asked?
+
+    private let runner: ChargeRunner, defaults: UserDefaults, offered: Bool
+    private var turn = 0
+    static let key = "charge.lastAsked"
+
+    init(runner: ChargeRunner = RealChargeRunner(), defaults: UserDefaults = .standard, version: OperatingSystemVersion = ProcessInfo.processInfo.operatingSystemVersion) {
+        self.runner = runner; self.defaults = defaults
+        offered = AppleChargeLimit.offered(major: version.majorVersion, minor: version.minorVersion)
+        lastAsked = defaults.data(forKey: Self.key).flatMap { try? JSONDecoder().decode(Asked.self, from: $0) }.flatMap { ChargeLimitPlan.apple.contains($0.percent) ? $0 : nil }
+    }
+
+    private var tool: String? { ChargeLimitPlan.battPlaces.first(where: runner.has) }
+    var choices: [Int] { if case .ready(let r) = found { return ChargeLimitPlan.choices(r) }; return [] }
+    var isBatt: Bool { if case .ready(.batt) = found { return true }; return false }
+    /// The shortcut for this choice has still to be made.
+    var missingShortcut: String? {
+        guard case .ready(.shortcuts(let made)) = found, let c = chosen, !made.contains(c) else { return nil }
+        return ChargeLimitPlan.shortcutName(c)
+    }
+    var busy: Bool { if case .asking = step { return true }; return false }
+    func canSet(simulated: Bool) -> Bool {
+        guard !simulated, !busy, let c = chosen, choices.contains(c), missingShortcut == nil else { return false }
+        return !(isBatt && (batt?.limit == c || batt?.calibrating == true))
+    }
+
+    /// Whether the way back to a full charge is open: batt holds a limit, or the shortcut for 100 % is there.
+    func canFree(simulated: Bool) -> Bool {
+        guard !simulated, !busy, choices.contains(100), case .ready(let r) = found else { return false }
+        switch r {
+        case .batt: return batt.map { $0.limit < 100 && !$0.calibrating } ?? false
+        case .shortcuts(let made): return made.contains(100)
+        }
+    }
+    /// One press, one request for 100 %.
+    func free(simulated: Bool) async {
+        guard canFree(simulated: simulated) else { return }
+        chosen = 100; await set(simulated: simulated)
+    }
+
+    /// Reads, and changes nothing.
+    func look() async {
+        guard !busy else { return }
+        turn += 1; let mine = turn
+        if let tool {
+            let a = await runner.run(tool, ["status", "--json"], within: 5)
+            guard mine == turn else { return }
+            guard a.good, let s = BattStatus(json: Data(a.out.utf8)) else {
+                batt = nil
+                let why = ChargeLimitPlan.said(a.errors)
+                found = .cannot(a.end == .notStarted ? "batt is installed but could not be started." : "batt is installed, but its service gives no usable answer." + (why.isEmpty ? "" : " It said: " + why))
+                return
+            }
+            batt = s; readAt = Date()
+            let steps = ChargeLimitPlan.steps(offered: s.offered)
+            if s.canLimit, !steps.isEmpty {
+                found = .ready(.batt(steps))
+                if chosen == nil || !steps.contains(chosen!) { chosen = ChargeLimitPlan.nearest(Double(s.limit), in: steps) }
+                return
+            }
+            if !offered { found = .cannot("batt reports that it cannot limit charging on this Mac."); return }
+        }
+        batt = nil
+        guard offered else { found = .cannot("Setting it needs macOS Tahoe 26.4 or later, or the free tool batt."); return }
+        let a = await runner.run(ChargeLimitPlan.shortcuts, ["list"], within: 10)
+        guard mine == turn else { return }
+        found = a.good ? .ready(.shortcuts(made: ChargeLimitPlan.made(list: a.out))) : .cannot("macOS did not list your shortcuts" + (a.end == .tooLong ? " in time." : "."))
+        if chosen == nil || !ChargeLimitPlan.apple.contains(chosen!) { chosen = lastAsked?.percent ?? 80 }
+    }
+
+    /// One press, one request. Afterwards batt is read again; a shortcut only says that it ran.
+    func set(simulated: Bool) async {
+        guard canSet(simulated: simulated), let c = chosen, case .ready(let route) = found, let k = ChargeLimitPlan.command(c, route, batt: tool) else { return }
+        turn += 1; step = .asking(c)
+        let a = await runner.run(k.tool, k.words, within: 30)
+        let said = a.errors + "\n" + a.out
+        if case .batt = route {
+            step = .idle
+            await look()
+            if a.good { step = batt?.limit == c ? .set(c) : .failed(batt.map { "batt took the request but reports \(Self.words($0.limit)). Nothing more was tried." } ?? "batt took the request, but what it holds now could not be read.") }
+            else { step = .failed(why(a, said) + (batt.map { " batt reports \(Self.words($0.limit)) now." } ?? "")) }
+        } else if a.good {
+            let l = Asked(percent: c, at: Date()); lastAsked = l
+            if let d = try? JSONEncoder().encode(l) { defaults.set(d, forKey: Self.key) }
+            step = .asked(c)
+        } else { step = .failed(why(a, said) + " Battery Settings shows what is set.") }
+    }
+    static func words(_ limit: Int) -> String { limit >= 100 ? "no limit" : "\(limit) %" }
+    private func why(_ a: ChargeAnswer, _ said: String) -> String {
+        switch a.end {
+        case .notStarted: return "The request could not be started."
+        case .tooLong: return "No answer within 30 seconds. It may or may not have been set."
+        case .exit:
+            if ChargeLimitPlan.refusedPermission(said) { return isBatt ? "Not allowed: batt takes changes only from an administrator here. Its own guide says how to allow yours." : "Not allowed: macOS or the shortcut refused it." }
+            let s = ChargeLimitPlan.said(a.errors.isEmpty ? a.out : a.errors)
+            return "Not set." + (s.isEmpty ? "" : " It said: " + s)
+        }
+    }
+}
+
+struct MaximumChargeSection: View {
+    @ObservedObject var limit: ChargeLimitModel
+    var charge: Double?, status: String? = nil
+    var simulated = false
+    var openBatterySettings: () -> Void
+    @Environment(\.livelyLook) private var lively
+
+    var body: some View {
+        Section {
+            line("Charge now", charge.map { "\(Int($0.rounded())) %" } ?? "Not reported")
+            if let status { line("Charging", status) }
+            if limit.isBatt, let b = limit.batt {
+                line("Limit in force", (b.limit >= 100 ? "None (100 %)" : "\(b.limit) %") + (b.pending ? " · macOS is still changing to it" : ""))
+            } else if let l = limit.lastAsked {
+                line("Last requested · \(l.percent) %", l.at.formatted(date: .abbreviated, time: .shortened))
+            }
+            switch limit.found {
+            case .looking: note("Looking for a way to set it…")
+            case .cannot(let why): note(why, warn: true); below80
+            case .ready: control
+            }
+            state
+            HStack {
+                Button("Return to 100 %") { Task { await limit.free(simulated: simulated) } }.disabled(!limit.canFree(simulated: simulated))
+                    .help(limit.isBatt ? "Takes the limit off through batt." : "Runs your shortcut “\(ChargeLimitPlan.shortcutName(100))” once. It has to be made first.")
+                Button("Open Battery Settings", action: openBatterySettings)
+                Button("Read again") { Task { await limit.look() } }.disabled(limit.busy)
+                if let u = URL(string: ChargeLimitPlan.battURL) { Link("About batt", destination: u) }
+            }
+            .controlSize(.small)
+            note(ChargeLimitPlan.keeps + " This is not the battery’s maximum capacity, which is its health and stands above.")
+        } header: { Text("Maximum charge") }
+        .task { await limit.look() }
+    }
+
+    @ViewBuilder private var control: some View {
+        let all = limit.choices, low = Double(all.first ?? 80), high = Double(all.last ?? 100), at = limit.chosen ?? 100
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("Chosen limit"); Spacer()
+                Text(at >= 100 ? "100 % · no limit" : "\(at) %").monospacedDigit().fontWeight(.semibold)
+            }
+            .accessibilityElement(children: .combine)
+            HStack(spacing: 10) {
+                Text("\(Int(low)) %").scaledFont(.caption).foregroundStyle(Ink.muted).accessibilityHidden(true)
+                if low < high { slider(low, high, at) }
+                Text("\(Int(high)) %").scaledFont(.caption).foregroundStyle(Ink.muted).accessibilityHidden(true)
+                Button("Set Limit") { Task { await limit.set(simulated: simulated) } }.disabled(!limit.canSet(simulated: simulated))
+            }
+            note(ChargeLimitPlan.meaning(at, charge: charge))
+        }
+        if simulated { note("The battery in this test mode is made up, so nothing is sent.", warn: true) }
+        if limit.batt?.calibrating == true { note("batt is calibrating the battery now. The limit can be set when that is done.", warn: true) }
+        if limit.isBatt {
+            note("Set through batt, the free tool on this Mac. It offers \(Int(low)) to \(Int(high)) % here; Apple’s own setting starts at 80 %.")
+        } else {
+            if let name = limit.missingShortcut {
+                VStack(alignment: .leading, spacing: 4) {
+                    note("Once for this value: in the Shortcuts app make a shortcut named “\(name)” with Apple’s action “Set Battery Charge Limit”, choose \(at) % in it, then press Read again.")
+                    Button("Open Shortcuts") { if let u = URL(string: "shortcuts://create-shortcut") { NSWorkspace.shared.open(u) } }.controlSize(.small)
+                }
+            } else { note("Runs your shortcut “\(ChargeLimitPlan.shortcutName(at))” once. macOS does not tell PerfLimiter which limit is set.") }
+            below80
+        }
+    }
+    private var below80: some View {
+        Label("20 to 75 %: Apple offers no limit below 80 %. It opens here when the free tool batt is installed and running.", systemImage: "lock.fill")
+            .scaledFont(.caption).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
+    }
+    private func slider(_ low: Double, _ high: Double, _ at: Int) -> some View {
+        let limit = limit, all = limit.choices, pick: (Double) -> Void = { if let v = ChargeLimitPlan.nearest($0, in: all), v != limit.chosen { limit.chosen = v } }
+        return Group {
+            if lively { StarSlider(label: "Maximum charge", spoken: at >= 100 ? "100 percent, no limit" : "\(at) percent", value: Double(at), range: low...high, step: Double(ChargeLimitPlan.step), keyStep: Double(ChargeLimitPlan.step), tint: .fan, onChange: pick) }
+            else { Slider(value: Binding(get: { Double(at) }, set: pick), in: low...high, step: Double(ChargeLimitPlan.step)).labelsHidden().accessibilityLabel("Maximum charge").accessibilityValue("\(at) percent") }
+        }
+        .disabled(limit.busy)
+    }
+    @ViewBuilder private var state: some View {
+        switch limit.step {
+        case .idle: EmptyView()
+        case .asking(let p): HStack(spacing: 7) { ProgressView().controlSize(.small); note("Asking for \(p) %…") }
+        case .set(let p): note(p >= 100 ? "Limit taken off. batt reports no limit." : "batt reports \(p) % as the limit. The battery can take a minute or more to follow.")
+        case .asked(let p): note("The shortcut for \(p) % ran without an error. Battery Settings shows what is set.")
+        case .failed(let why): note(why, warn: true)
+        }
+    }
+    private func line(_ a: String, _ b: String) -> some View {
+        HStack { Text(a); Spacer(); Text(b).monospacedDigit().foregroundStyle(Ink.muted) }.accessibilityElement(children: .combine)
+    }
+    private func note(_ t: String, warn: Bool = false) -> some View {
+        Text(t).scaledFont(.caption).foregroundStyle(warn ? Ink.warning : Ink.muted).fixedSize(horizontal: false, vertical: true)
+    }
+}

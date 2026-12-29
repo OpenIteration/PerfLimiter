@@ -195,7 +195,7 @@ struct LevelSlider: View {
 
     private var figure: String { value >= 100 ? "No limit" : "\(value) %" }
     private var spoken: String { value >= 100 ? "No limit" : "\(value) percent" }
-    /// The thick slider: the name of the level stands above it and changes while the knob moves.
+    /// The star slider: the name of the level stands above it and changes while the knob moves.
     private var stars: some View {
         let tint: StarTint = title == "GPU" ? .gpu : title == "CPU" ? .cpu : .both
         return VStack(alignment: .leading, spacing: 4) {

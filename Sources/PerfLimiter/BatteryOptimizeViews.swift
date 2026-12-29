@@ -5,6 +5,7 @@ import PerfLimiterShared
 
 struct BatteryTab: View {
     @EnvironmentObject var model: AppModel
+    @StateObject private var chargeLimit = ChargeLimitModel()
     var body: some View {
         let b = model.battery
         var f = b.facts
@@ -44,9 +45,10 @@ struct BatteryTab: View {
                         if advice.showServiceLink, let u = URL(string: BatteryAdvice.serviceURL) { Link("Apple service", destination: u) }
                         if let u = URL(string: BatteryAdvice.cycleLookupURL) { Link("Apple's cycle counts", destination: u) }
                     }.controlSize(.small)
-                    Text("PerfLimiter only reads the battery. It does not guess replacement dates, cost or remaining life.")
+                    Text("These are readings. PerfLimiter does not guess replacement dates, cost or remaining life.")
                         .scaledFont(.caption).foregroundStyle(Ink.muted)
                 } header: { Text("What this means") }
+                MaximumChargeSection(limit: chargeLimit, charge: f.chargePercent, status: b.chargingWords, simulated: b.simulated, openBatterySettings: model.openBatterySettings)
                 ChargingFeaturesSection(features: ChargingFeature.all(major: ProcessInfo.processInfo.operatingSystemVersion.majorVersion,
                                                                       minor: ProcessInfo.processInfo.operatingSystemVersion.minorVersion),
                                         openBatterySettings: model.openBatterySettings)

@@ -129,6 +129,18 @@ plctl battery                      # charge, capacity, cycles, condition (read-o
 `--minutes` (1 to 720, 60 by default) ends what `plctl` switched on only while the PerfLimiter app is not running;
 an open app keeps it until it quits.
 
+## New in 2.8.0
+
+- **Quick card:** point at a running app's sign and name for two seconds and change its CPU budget right there. **Reset** goes back,
+  **Save CPU** keeps it. The GPU limit in it is for the whole Mac and appears only if you ask for it.
+- **Maximum charge** in **Settings → Battery:** 20 to 100 % through the free tool `batt` if you installed it, or 80 to 100 % through a
+  shortcut you make with Apple's own action.
+- **Expert Mode**, the last row of the panel: every reading leads to its part of the Mac and to what can be set there. What nothing can set
+  stands locked, with the reason.
+- Slimmer star sliders, and a fan sign that turns as fast as the fan is measured to turn.
+
+Tested with invented readings, a pretend helper and a pretend `batt`, not yet by hand on a Mac. [CHANGELOG.md](CHANGELOG.md)
+
 ## New in 2.7.0
 
 <p align="center"><img src="docs/images/lively.webp" width="760" alt="The panel and two pages of Settings: readings as coloured hexagons, and thick sliders with stars for the CPU and the GPU, both named Balanced"></p>

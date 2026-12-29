@@ -218,7 +218,7 @@ struct HardwarePageBody<Rows: View>: View {
         VStack(spacing: 0) {
             if link.past { ReplayBanner(desk: replay, now: max(model.sample.date, replay.now), help: "Shows the Mac as it is now.") }
             Form {
-                Section { HardwareExplorer(link: link, replay: replay) } header: { Text("Inside this Mac") }
+                Section { HardwareExplorer(link: link, replay: replay, expert: model.expert) } header: { Text("Inside this Mac") }
                 if link.past {
                     Text("The list of fans and devices, with their controls, is about now. It is back with Live.").scaledFont(.caption).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
                 } else { rows() }

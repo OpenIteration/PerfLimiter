@@ -207,11 +207,14 @@ private extension View {
     }
     /// Every sign that names a control or a reading of the panel has a bubble, and it stays off the slider below.
     @Test func theSignsOfTheControlsHaveBubblesToo() throws {
-        for (file, symbol) in [("Components", "symbol"), ("PopoverView", "symbol"), ("FanViews", "\"fanblades.fill\""), ("GPUMemoryControl", "\"memorychip.fill\""), ("OverclockViews", "\"flame.fill\""), ("ExtraBrightness", "\"sun.max.fill\"")] {
+        for (file, symbol) in [("Components", "symbol"), ("PopoverView", "symbol"), ("GPUMemoryControl", "\"memorychip.fill\""), ("OverclockViews", "\"flame.fill\""), ("ExtraBrightness", "\"sun.max.fill\"")] {
             let lines = try String(contentsOf: sources.appendingPathComponent(file + ".swift"), encoding: .utf8).components(separatedBy: "\n")
                 .filter { $0.contains("Image(systemName: \(symbol))") && $0.contains("signColumn()") && !$0.contains("size: 10.5") }
             #expect(!lines.isEmpty && lines.allSatisfy { $0.contains(".signColumn().signBubble(") }, "\(file)")
         }
+        // The fan's sign is a wheel that turns.
+        let fan = try String(contentsOf: sources.appendingPathComponent("FanViews.swift"), encoding: .utf8).components(separatedBy: "\n").filter { $0.contains("FanRotor(") && $0.contains("signColumn()") }
+        #expect(fan.count == 1 && fan.allSatisfy { $0.contains(".signColumn().signBubble(") })
         for size in TextSize.allCases {
             let f = measured("CPU", 0, size), sign = try #require(f[.sign]), name = try #require(f[.title]), bar = try #require(f[.slider]), half = SignBubble.size(scale: size.scale) / 2
             #expect(sign.midX + half <= name.minX - 1, "\(size): \(name.minX - sign.midX - half) before the name")

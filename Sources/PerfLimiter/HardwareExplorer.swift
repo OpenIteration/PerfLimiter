@@ -87,6 +87,7 @@ struct HardwareExplorer: View {
     @EnvironmentObject var model: AppModel
     @ObservedObject var link: InsideLink
     @ObservedObject var replay: ReplayDesk
+    @ObservedObject var expert: ExpertDesk
     @StateObject private var desk = ExplorerDesk()
     @Environment(\.feelLevel) private var level
     var body: some View {
@@ -95,10 +96,18 @@ struct HardwareExplorer: View {
         let items = HardwareFacts.items(seen), open = items.first { $0.id == desk.chosen }
         return VStack(alignment: .leading, spacing: 12) {
             if link.past { ReplayStrip(desk: replay, lane: lane(open)) }
+            if expert.on, !link.past { ExpertTop(expert: expert) }
             ExplorerView(desk: desk, seen: seen, still: HelperClient.pictures, past: link.past ? replay.moment : nil, flying: link.flight != nil,
-                         graph: { model.historyMetric = $0; model.settingsTab = "history" }, lane: { model.showLane($0) },
+                         graph: { model.historyMetric = $0; model.settingsTab = "history" }, lane: { model.showLane($0) }, look: expert.on && !link.past ? look(items, seen) : nil,
                          aim: { link.land(at: $0) }, leave: { goBack($0, $1, from: $2) }, touched: { link.stop() }) { page in model.settingsTab = page }
+            if expert.on, !link.past { ExpertInspector(expert: expert) }
         }
+            // The map and the picture follow each other, also when somebody comes back to the page.
+            .onAppear { if expert.on, link.asked == nil, expert.node != nil { follow(expert.node, items, seen) } }
+            .onChange(of: expert.node) { _, n in follow(n, items, seen) }
+            .onChange(of: desk.chosen) { _, id in if !link.past { expert.picked(items.first { $0.id == id }?.part) } }
+            .onChange(of: link.past) { _, past in if past { expert.leave() } }
+            .onDisappear { expert.gone() }
             .onAppear { take(items, seen) }
             .onChange(of: link.asked) { take(items, seen) }
             .onChange(of: items.map(\.id)) { take(items, seen) }          // the devices are listed a moment after the first start
@@ -112,10 +121,24 @@ struct HardwareExplorer: View {
         let name = i.flatMap(HardwareFacts.kept).flatMap(MachinePast.lane) ?? "Power"
         return ReplayLane.all.first { $0.title == name } ?? ReplayLane.all[0]
     }
+    private func follow(_ n: ExpertNode?, _ items: [ExplorerItem], _ s: HardwareFacts.Seen) {
+        guard expert.on else { return }
+        guard let p = n?.part else { desk.choose(nil); return }
+        if case .fan = p { if items.first(where: { $0.id == desk.chosen })?.id.hasPrefix("fan-") != true { desk.choose(HardwareFacts.item(for: .fans, in: items, s)?.id) }; return }
+        desk.choose(p == .power ? "power" : ExplorerView.picked(p, in: items)?.id)
+    }
+    /// What the pointer or the keyboard is on, and the way of the power where that is what was opened.
+    private func look(_ items: [ExplorerItem], _ s: HardwareFacts.Seen) -> ExplorerLook {
+        var l = ExplorerLook()
+        if let r = expert.preview, let i = HardwareFacts.item(for: r, in: items, s) { l.part = i.part; l.name = r.title; l.value = i.figure(HardwareFacts.lead(r)); l.role = ExpertMap.route(r)[0].role }
+        if expert.node == .inputPower { l.path = [s.battery.hasArrived && s.battery.facts.hasBattery && !s.battery.onAC ? .battery : .power, .cpu] }
+        return l
+    }
     /// The whole computer is there first; from it the camera goes to the part, and can be sent elsewhere on its way.
     private func take(_ items: [ExplorerItem], _ s: HardwareFacts.Seen) {
         guard let a = link.asked, let i = HardwareFacts.item(for: a.reading, in: items, s) else { return }
         _ = link.take()
+        if expert.on { link.stop(); expert.open(a.reading); desk.choose(i.id); return }
         if i.part.flatMap({ MachineLayout(HardwareFacts.shape(s)).place($0) }) == nil { link.stop() }       // nothing in the picture to land beside
         if level == .still || HelperClient.pictures { desk.arrive(i.id, a) } else { DispatchQueue.main.async { desk.arrive(i.id, a) } }
     }
@@ -125,6 +148,9 @@ struct HardwareExplorer: View {
         link.goBack(to: r); model.settingsTab = "monitor"
     }
 }
+
+/// What Expert Mode adds to the picture: a reading that is only looked at, and a way through the parts.
+struct ExplorerLook: Equatable { var part: MachinePart?, name = "", value = "", role = "", path: [MachinePart] = [] }
 
 struct ExplorerView: View {
     @ObservedObject var desk: ExplorerDesk
@@ -139,6 +165,7 @@ struct ExplorerView: View {
     var flying = false
     var graph: (HistoryMetric) -> Void = { _ in }
     var lane: ((String) -> Void)?
+    var look: ExplorerLook?
     /// Where the plate of the chosen part is, in the window.
     var aim: (CGRect) -> Void = { _ in }
     var leave: (MachineReading, String, CGRect?) -> Void = { _, _, _ in }
@@ -250,6 +277,7 @@ struct ExplorerView: View {
                         .onChange(of: tag.plate(textScale)) { _, r in desk.plate = r }          // turned, moved or resized: the way back starts where it is
                         .transition(level == .still || flying ? .identity : .asymmetric(insertion: .opacity.animation(.easeOut(duration: 0.16).delay(0.34)), removal: .opacity.animation(Feel.leave)))
                 }
+                if let look { looked(look, layout, pose, size: g.size, aspect: aspect) }
                 HStack(alignment: .bottom) {
                     Text(MachineShape.label).scaledFont(.caption).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
                         .padding(.horizontal, 7).padding(.vertical, 3).background(plate, in: RoundedRectangle(cornerRadius: LookSize.small))
@@ -268,6 +296,24 @@ struct ExplorerView: View {
         .animation(level == .still ? nil : Feel.calm.animation, value: desk.chosen)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Picture of a \(layout.shape.form == .laptop ? "notebook" : "desktop computer") taken apart. \(MachineShape.label) The list has the same parts.")
+    }
+
+    /// Over the picture and without a movement of the camera; what is open stays open.
+    @ViewBuilder private func looked(_ l: ExplorerLook, _ layout: MachineLayout, _ pose: MachinePose, size: CGSize, aspect: Double) -> some View {
+        let spot: (MachinePart) -> CGPoint? = { p in
+            if !metal { return layout.place(p) == nil ? nil : FlatMachine.middle(p, layout, in: CGSize(width: size.width, height: size.height - FlatMachine.foot)) }
+            return layout.anchor(of: p).flatMap { pose.camera.place(of: $0, aspect: aspect) }.map { CGPoint(x: $0.x * size.width, y: $0.y * size.height) }
+        }
+        let way = l.path.compactMap(spot), inside = CGRect(origin: .zero, size: size)
+        if way.count > 1 {
+            Path { $0.addLines(way) }.stroke(Color(cgColor: Paint.copper), style: StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round, dash: [7, 4])).allowsHitTesting(false).accessibilityHidden(true)
+        }
+        if let p = l.part, p != pose.chosen, let at = spot(p), inside.contains(at) { PartTag(name: l.name, value: l.value, anchor: at, bounds: size) }
+        if !l.role.isEmpty {
+            Text("\(l.name): \(l.value). \(l.role)").scaledFont(.caption).fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 8).padding(.vertical, 4).background(plate, in: RoundedRectangle(cornerRadius: LookSize.small))
+                .padding(10).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).allowsHitTesting(false)
+        }
     }
 
     @ViewBuilder private func stage(_ layout: MachineLayout, _ pose: MachinePose, _ base: MachineCamera, _ items: [ExplorerItem], size: CGSize) -> some View {
