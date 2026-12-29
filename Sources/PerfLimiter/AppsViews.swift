@@ -294,6 +294,7 @@ private struct SavedList: View {
 
 struct AppInspector: View {
     @Environment(\.textScale) private var textScale
+    @Environment(\.livelyLook) private var lively
     @ObservedObject var apps: AppsModel
     let item: AppListItem
     var back = false
@@ -413,9 +414,13 @@ struct AppInspector: View {
         return Binding(get: { () -> Double in let part: Double = (cores.wrappedValue - 0.1) / span; return part.squareRoot() },
                        set: { (x: Double) in let c: Double = 0.1 + x * x * span; cores.wrappedValue = (c * 10).rounded() / 10 })
     }
-    private var cpuSlider: some View {
-        Slider(value: slide, in: 0...1).controlSize(.small).tint(Palette.limited)
-            .accessibilityLabel("CPU budget").accessibilityValue(AppText.allUnits(cores.wrappedValue, n))
+    @ViewBuilder private var cpuSlider: some View {
+        if lively {
+            StarSlider(label: "CPU budget", spoken: AppText.allUnits(cores.wrappedValue, n), value: slide.wrappedValue, range: 0...1, step: nil, keyStep: 0.05, tint: .budget) { slide.wrappedValue = $0 }
+        } else {
+            Slider(value: slide, in: 0...1).controlSize(.small).tint(Palette.limited)
+                .accessibilityLabel("CPU budget").accessibilityValue(AppText.allUnits(cores.wrappedValue, n))
+        }
     }
     private var cpuPresets: some View {
         let list: [Double] = [0.5, 1, 2].filter { (c: Double) -> Bool in c <= Double(n) }

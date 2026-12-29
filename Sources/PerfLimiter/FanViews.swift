@@ -65,15 +65,22 @@ struct FanSlider: View {
     var tint: Color = .teal
     var onChange: (Int) -> Void
     @StateObject private var scroller = FanScroller()
+    @Environment(\.livelyLook) private var lively
     var body: some View {
         scroller.current = value; scroller.range = range; scroller.send = onChange
-        return Slider(value: Binding(get: { min(range.upperBound, max(range.lowerBound, Double(value))) },
+        return Group { if lively { stars } else { plain } }
+            .onHover { scroller.pointer(inside: $0) }
+            .onDisappear { scroller.stop() }
+    }
+    private var stars: some View {
+        StarSlider(label: label, spoken: "\(value) rpm", value: Double(value), range: range, step: nil, keyStep: 50, tint: .fan) { onChange(Int(($0 / 50).rounded() * 50)) }
+    }
+    private var plain: some View {
+        Slider(value: Binding(get: { min(range.upperBound, max(range.lowerBound, Double(value))) },
                               set: { onChange(Int(($0 / 50).rounded() * 50)) }), in: range)
             .tint(tint)
             .accessibilityLabel(label)
             .accessibilityValue("\(value) rpm")
-            .onHover { scroller.pointer(inside: $0) }
-            .onDisappear { scroller.stop() }
     }
 }
 

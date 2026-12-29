@@ -6,6 +6,26 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [2.7.0] — 2026-12-28
+
+A livelier look: thick star sliders for the levels, and the readings as a honeycomb. No limit works differently.
+
+**Read this first.** The app drew the new look off screen, and it was tested with invented readings and a pretend helper. Nobody has tried it
+by hand in a real window, with VoiceOver or on other Macs yet. The helper does the same as in 2.6.0 but carries the new version number, so the
+app asks for **Update Helper…** (one administrator password).
+[How to update, and how to go back](https://github.com/OpenIteration/PerfLimiter/blob/main/docs/upgrade.md).
+
+### Added
+
+- **Star sliders.** The levels of the CPU, the GPU, the fans and an app's budget are thick sliders with a gradient, a few stars and a large
+  knob. For the CPU and the GPU the name of the level stands above, from **Free** to **Strongest**, and an arrow sets it back to no limit.
+  The stars twinkle once after a change and while you hold or point at the slider, and stand still otherwise.
+- **Honeycomb.** The readings of the panel are coloured hexagons. Where a reading has a highest value, the cell fills up with it or shows its
+  last minute. A click opens the control behind one. They also stand at the top of **Settings → Now**.
+- Most pages in Settings start with their sign and one line that says what they are for.
+- **Settings → General → Honeycomb and star sliders** switches all of this off. With Increase Contrast on in macOS the earlier look stays,
+  and with Reduce Motion nothing moves.
+
 ## [2.6.0] — 2026-12-27
 
 See what is active, stop exactly one thing, look back at what the Mac did, and set limits for the work in front of you. The menu-bar panel

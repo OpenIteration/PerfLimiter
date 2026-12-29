@@ -35,10 +35,12 @@ private struct AppAccessibility: ViewModifier {
     func body(content: Content) -> some View {
         let calm = reduceMotion || SystemLook.forcedCalm || feel.saving
         let strong = contrast == .increased || SystemLook.forcedContrast
+        let look = FeelGate.look(wanted: feel.wanted, strongContrast: strong)
         return content
             .environment(\.textScale, size.scale)
             .environment(\.strongContrast, strong)
-            .environment(\.feelLook, FeelGate.look(wanted: feel.wanted, strongContrast: strong))
+            .environment(\.feelLook, look)
+            .environment(\.livelyLook, FeelGate.lively(look: look, chosen: feel.lively))
             .environment(\.feelLevel, FeelGate.level(wanted: feel.wanted, reduceMotion: reduceMotion || SystemLook.forcedCalm, saving: feel.saving, shown: shown, strongContrast: strong))
             .font(size == .standard ? nil : .system(size: 13 * size.scale))     // text without a font of its own
             // Every animation below this point, including ones written later.

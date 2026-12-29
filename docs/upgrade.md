@@ -54,6 +54,9 @@ proven. For an older version see [Go back](#go-back-to-the-version-before).
 - [ ] After a macOS update too: run **Settings → Check**. It takes about a minute, puts load on the Mac and changes settings
       while it runs, then puts them back. Save your work first.
 
+What is different in 2.7.0: only the look. The helper does the same as in 2.6.0 and only its version number changed. **Settings → General →
+Honeycomb and star sliders** brings the earlier look back.
+
 What is different in 2.6.0: the page *Monitor* is called *Now*, and *All readings* in the panel opens it. The first GPU limit, fixed
 fan speed or own GPU memory size is asked about once unless it was in use already (ticked for Optimize counts). In the panel, the graphs, readings
 and apps now stand above **Limit performance**. Optimize still doesn't start by itself when the app opens; *Resume Optimize after a normal

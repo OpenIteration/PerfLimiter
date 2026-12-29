@@ -159,7 +159,8 @@ private final class Frames { var all: [LevelParts.Part: CGRect] = [:] }
     let frames = Frames()
     let view = LevelSlider(title: title, symbol: title == "CPU" ? "cpu" : "link", color: Palette.cpu, ink: Ink.cpu, value: level, subtitle: "Example", enabled: true, onChange: { _ in })
         .overlayPreferenceValue(LevelParts.self) { parts in GeometryReader { g in let _ = { frames.all = parts.mapValues { g[$0] } }(); Color.clear } }
-        .frame(width: 360 * size.scale - 48).appAccessibility(size)
+        // The drop belongs to the thin slider. The thick one names its level instead, see LivelyTests.
+        .frame(width: 360 * size.scale - 48).appAccessibility(size, feel: FeelState(saved: true, lowPower: false, lively: false, save: { _ in }))
     _ = Shelf(view, settle: 0.01)          // places are final after the first layout
     return frames.all
 }

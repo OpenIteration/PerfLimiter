@@ -197,16 +197,18 @@ extension WholeApp { @MainActor @Suite(.serialized, .enabled(if: isolated)) stru
             print("TRAVEL to \(page): \(Int(from.minX)),\(Int(from.minY)) to \(Int(end.minX)),\(Int(end.minY)), seen at \(seen.map { "\(Int($0.minX)),\(Int($0.minY))" })")
             return (from, end, between)
         }
-        var there = false, back = false
-        for _ in 0..<8 where !there || !back {                        // on a busy Mac a whole travel can pass between two pictures
+        var there = false, back = false, landed: CGRect?
+        // At least twice: the page scrolls its graph to the middle on the way back, so where the reading leaves the second time says where it had to land.
+        for round in 0..<8 where !there || !back || round < 2 {                        // on a busy Mac a whole travel can pass between two pictures
             let a = try await travel("\(part(m).name): show inside this Mac", to: "hardware")
+            if let landed { #expect(near(a.from, landed), "it landed at \(landed), and its graph is at \(a.from)") }
             #expect(near(b.plate(among: [a.to]), a.to), "at once, without a gap")
             await b.turn(0.4)
             #expect(near(b.plate(among: [a.to]), a.to), "the plate beside the part stands where the travelling one landed: \(String(describing: b.plate(among: [a.to])))")
             await b.turn(0.4)
             let c = try await travel("Back to Now", to: "monitor")
-            #expect(near(c.from, a.to) && near(c.to, a.from))
-            await b.turn(0.8); #expect(b.plate(among: [a.from]) == nil)
+            #expect(near(c.from, a.to) && abs(c.to.minX - a.from.minX) < 3 && c.to.size == a.from.size); landed = c.to
+            await b.turn(0.8); #expect(b.plate(among: [c.to]) == nil)
             there = there || a.between; back = back || c.between
         }
         #expect(there && back, "never seen on the way: there \(there), back \(back)")

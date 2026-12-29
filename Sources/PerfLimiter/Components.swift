@@ -188,8 +188,45 @@ struct LevelSlider: View {
     @Environment(\.strongContrast) private var strong
     @Environment(\.feelLook) private var look
     @Environment(\.feelLevel) private var level
+    @Environment(\.livelyLook) private var lively
+    @Environment(\.colorScheme) private var scheme
 
-    var body: some View {
+    var body: some View { if lively { stars } else { plain } }
+
+    private var figure: String { value >= 100 ? "No limit" : "\(value) %" }
+    private var spoken: String { value >= 100 ? "No limit" : "\(value) percent" }
+    /// The thick slider: the name of the level stands above it and changes while the knob moves.
+    private var stars: some View {
+        let tint: StarTint = title == "GPU" ? .gpu : title == "CPU" ? .cpu : .both
+        return VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 6) {
+                Image(systemName: symbol).foregroundStyle(ink ?? color).signColumn().signBubble(color)
+                Text(title).scaledFont(.system(size: 12, weight: .medium)).lineLimit(1).fixedSize()
+                Spacer(minLength: 4)
+                Text(LevelName.of(value)).scaledFont(.system(size: 14, weight: .bold, design: .rounded)).foregroundStyle(tint.words(dark: scheme == .dark))
+                    .lineLimit(1).fixedSize()          // a smallest size would shrink it in a low row, although there is room
+                    .id(LevelName.of(value)).transition(level > .still ? .scale(scale: Feel.arriveFrom).combined(with: .opacity) : .identity)
+                    .accessibilityHidden(true)          // the figure and the slider say it
+                Spacer(minLength: 4)
+                Text(figure).scaledFont(.system(size: 12, weight: .semibold).monospacedDigit()).foregroundStyle(value >= 100 ? Ink.muted : ink ?? color)
+                    .contentTransition(.numericText()).lineLimit(1).fixedSize()
+            }
+            .animation(level > .still ? Feel.pop.animation : nil, value: value)
+            StarSlider(label: "\(title) limit", spoken: spoken, value: Double(value), range: 0...100, step: 10, keyStep: 10, tint: tint, endSign: "infinity") { onChange(Int($0.rounded())) }
+                .disabled(!enabled)
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text(subtitle).scaledFont(.system(size: 10)).foregroundStyle(Ink.muted)
+                Spacer(minLength: 0)
+                if value < 100, enabled {
+                    Button { onChange(100) } label: { Image(systemName: "arrow.counterclockwise").scaledFont(.system(size: 10, weight: .semibold)).givesWay() }
+                        .quietBubble().help("Back to no limit").accessibilityLabel("\(title): back to no limit")
+                }
+            }
+        }
+        .opacity(enabled ? 1 : strong ? 0.8 : 0.55)
+    }
+
+    private var plain: some View {
         VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: 6) {
                 Image(systemName: symbol).foregroundStyle(ink ?? color).levelPart(.sign).signColumn().signBubble(color)
