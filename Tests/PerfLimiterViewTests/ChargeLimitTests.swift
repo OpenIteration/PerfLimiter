@@ -149,7 +149,7 @@ private let brew = "/opt/homebrew/bin/batt"
     @Test func theRunnerPassesWordsAsTheyAreAndEndsWhatHangs() async {
         #expect(await RealChargeRunner.start("/bin/echo", ["$(whoami); `id`", "a b"], within: 5) == ChargeAnswer(end: .exit(0), out: "$(whoami); `id` a b\n"))
         #expect(await RealChargeRunner.start("/usr/bin/false", [], within: 5).end == .exit(1)); #expect(await RealChargeRunner.start("/nowhere/batt", [], within: 5).end == .notStarted)
-        let from = Date(); #expect(await RealChargeRunner.start("/bin/sleep", ["30"], within: 0.3).end == .tooLong); #expect(Date().timeIntervalSince(from) < 6)
+        let from = Date(); #expect(await RealChargeRunner.start("/bin/sleep", ["30"], within: 0.3).end == .tooLong); #expect(Date().timeIntervalSince(from) < 15, "its own waits add up to 6.3 s; the tool would take 30")
         #expect(await RealChargeRunner.start("/usr/bin/seq", ["1", "60000"], within: 10).out.count > 300_000, "more than a pipe holds")
     }
     @Test func wordsForAChoice() {

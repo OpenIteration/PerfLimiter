@@ -240,12 +240,13 @@ extension WholeApp { @MainActor @Suite(.serialized, .enabled(if: isolated)) stru
     /// The number of an app that quit belongs to a new one: nothing waiting for the old one reaches it.
     @Test func aCopyAndAReusedNumberStayUntouched() async {
         let d = Desk(), c = d.card
-        await d.inspector(d.copy, 4); c.openNow(d.menu(d.one)); c.choose(1, for: d.one.id); await d.wait(); #expect(d.held(d.copy) == 4)
+        // Three cores: a build machine may have no more, and a budget above that is refused.
+        await d.inspector(d.copy, 3); c.openNow(d.menu(d.one)); c.choose(1, for: d.one.id); await d.wait(); #expect(d.held(d.copy) == 3)
         c.choose(0.7, for: d.one.id); #expect(d.time.pending > 0); let sent = d.helper.sent.count
         d.gone.insert(d.one.id)
         let again = Desk.item(d.one.id.pid, "Kettle", "test.kettle", start: 99); d.apps.pretend([again, d.copy, d.other])
         d.time.go(1); await d.wait()
-        #expect(d.helper.sent.count == sent && d.held(again) == nil && d.held(d.copy) == 4)
+        #expect(d.helper.sent.count == sent && d.held(again) == nil && d.held(d.copy) == 3)
         c.choose(0.5, for: d.one.id); c.reset(d.one.id); c.noLimit(d.one.id); d.time.go(1); await d.wait(); #expect(d.helper.sent.count == sent)
         #expect(c.budget(again.id) == nil && !c.canReset(again.id))
     }

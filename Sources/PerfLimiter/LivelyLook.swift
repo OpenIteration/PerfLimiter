@@ -136,6 +136,8 @@ final class StarSliderView: NSSlider {
 
     override var isFlipped: Bool { true }
     override var intrinsicContentSize: NSSize { NSSize(width: NSView.noIntrinsicMetric, height: StarSize.height) }
+    /// Older versions of macOS keep room around the picture of their own slider. This one draws its own, in the room it asks for.
+    override var alignmentRectInsets: NSEdgeInsets { NSEdgeInsetsZero }
     override var allowsVibrancy: Bool { false }
     override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); paint() }
     override func viewDidChangeBackingProperties() { super.viewDidChangeBackingProperties(); paint() }
