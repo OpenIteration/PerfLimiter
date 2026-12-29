@@ -72,6 +72,7 @@ import PerfLimiterShared
     /// The goal deleted last and where it stood, until the page closes or another one is deleted.
     @Published private(set) var deleted: (goal: Goal, at: Int)?
     private let hands: Hands
+    private var once: Goal?
     private var watching: AnyCancellable?
     /// Handed back, and the helper has not confirmed it. Its record stays until then.
     private var sent: GoalRun?
@@ -95,16 +96,18 @@ import PerfLimiterShared
 
     // MARK: preview
 
-    func preview(_ g: Goal) {
+    /// `once`: a goal that is not in the list and is not saved, made for one start (the assistant's "for two hours").
+    func preview(_ g: Goal, once: Bool = false) {
         guard run == nil else { return }
+        self.once = once ? g : nil
         problem = nil; lastEnd = nil; outOfDate = nil
         plan = GoalPlanner.plan(g, hands.situation(true))
     }
     /// Leave unchanged.
-    func dropPreview() { plan = nil; outOfDate = nil }
+    func dropPreview() { plan = nil; outOfDate = nil; once = nil }
     private func checkPreview() {
         guard let p = plan else { return }
-        let why = p.outOfDate(goal: goals.first { $0.id == p.goal.id }, in: hands.situation(false))
+        let why = p.outOfDate(goal: once ?? goals.first { $0.id == p.goal.id }, in: hands.situation(false))
         if why != outOfDate { outOfDate = why }
     }
 
@@ -119,7 +122,7 @@ import PerfLimiterShared
         var r = GoalRun(p, before: hands.levels(), at: now)
         r.goal.name = goals.first { $0.id == p.goal.id }?.title ?? r.goal.name
         guard hands.journal(r) else { problem = "Your setting from before could not be written down, so nothing was changed."; return }
-        plan = nil; problem = nil; lastEnd = nil; pending = []; sent = nil; seenOff = false
+        plan = nil; once = nil; problem = nil; lastEnd = nil; pending = []; sent = nil; seenOff = false
         if p.keepsAwake, let end = p.endsAt {
             r.awakeUntil = hands.stayAwake(max(Int((end.timeIntervalSince(now) / 60).rounded(.up)), 1))
             if r.awakeUntil == nil {

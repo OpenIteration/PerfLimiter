@@ -251,6 +251,8 @@ final class AppModel: ObservableObject {
     private(set) lazy var inside = InsideLink(replay, pages: $settingsTab.eraseToAnyPublisher())
     /// Expert Mode: off until it is entered from the panel.
     private(set) lazy var expert = ExpertDesk(app: self)
+    /// One for the Battery page and the assistant, so that both show and use the same state.
+    lazy var chargeLimit = ChargeLimitModel()
     let historyFiles: HistoryFiles = {
         let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("PerfLimiter")
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
