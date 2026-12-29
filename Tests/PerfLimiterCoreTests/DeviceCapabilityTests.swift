@@ -101,4 +101,10 @@ private func record(_ o: [String: CheckRecord.Outcome], simulated: Bool = false,
         #expect(FanFinding.asked(own).contains("macOS decides") && FanFinding.measured(own).contains("0 rpm"))       // an old target is not a request
         #expect(FanFinding.limits.contains("splitter") && FanFinding.limits.contains("own power"))
     }
+    /// What no Apple silicon Mac offers is said to the model as impossible, with what comes closest, and is no action.
+    @Test func whatNoMacCanDoIsNoAction() {
+        let all = AssistantBook.impossible.map { ($0.what + " " + $0.why).lowercased() }.joined(separator: " "); for w in ["frequency", "voltage", "overclock", "neural"] { #expect(all.contains(w), "\(w)") }
+        #expect(AssistantBook.impossible.allSatisfy { !$0.why.isEmpty && !$0.instead.isEmpty })
+        for bad in ["setCPUFrequency", "setVoltage", "overclock", "setAppGPUCap", "setANE"] { #expect(AssistantReader.read("{\"kind\":\"proposal\",\"action\":\"\(bad)\",\"percent\":50}").actions.isEmpty) }
+    }
 }

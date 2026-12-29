@@ -102,6 +102,18 @@ private final class RuleHelper: HelperClient {
 }
 
 extension WholeApp { @MainActor @Suite(.serialized, .enabled(if: isolated)) struct WholeAppQuickCard {
+    // MARK: the assistant sets the same budget
+
+    @Test func aBudgetOfTheAssistantIsTheBudgetOfTheCard() async {
+        let d = Desk(), h = AssistantHands(app: d.model); h.patience = (30, 0.05); await d.wait(0.2)
+        let p = await h.propose([.appCPU(app: "Kiln", cores: 1, minutes: nil)]); #expect(p.steps.count == 1 && d.held(d.other) == nil, "\(p.refused)")
+        guard let step = p.steps.first else { return }; let (o, after) = await h.perform(step)
+        #expect(!o.isFailure && after != nil && d.cores(d.other) == 1 && d.held(d.other) == 1 && d.held(d.one) == nil, "\(o)")
+        // The person moves it by hand afterwards: that stays, whatever is undone.
+        await d.inspector(d.other, 2); await d.wait(0.2); let back = await h.undoing([AssistantRecord(at: Date(), title: "", words: "", before: step.before, after: after ?? step.before)])
+        #expect(back.steps.isEmpty && d.held(d.other) == 2, "\(back)")
+    }
+
     // MARK: opening and closing
 
     @Test func itOpensAfterTwoSecondsAndNotBefore() {

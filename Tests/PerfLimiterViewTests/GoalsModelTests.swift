@@ -490,4 +490,9 @@ import PerfLimiterCore
         d.goals.change("quiet") { $0.prefers.removeAll() }
         #expect(d.goals.outOfDate == "The goal was changed.")
     }
+    /// The card of the assistant looks at a goal in the way this page does, and starts nothing by looking.
+    @Test func aLookForTheAssistantStartsNothing() {
+        let d = GoalDesk(), before = d.goals.goals.count
+        d.goals.preview(d.goals.goals[3], once: true); #expect(d.goals.run == nil && d.goals.goals.count == before)
+    }
 }

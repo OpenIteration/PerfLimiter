@@ -4,6 +4,14 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- **AI Assistant** (**Settings → Advanced**, off until you switch it on): ask in your own words, and a language model on this Mac explains readings and proposes changes. Nothing changes
+  before you press **Apply Changes** on its card; afterwards the value is read back and can be undone. It uses the models and the engine of DENBOX AI, which needs a version with the new link.
+  Every change was tested with invented hardware only. [How it works, what it costs, and what was not tried](docs/ai-assistant.md).
+
 ## [2.8.0] — 2026-12-29
 
 Change things where you see them: a card beside a running app, a maximum charge for the battery, and a map from every reading to what can be

@@ -15,6 +15,10 @@ import Foundation
         #expect(SettingsPage.allCases.count == oldTags.count + 4)
         #expect(SettingsPage.from("removed long ago") == .general)
     }
+    @Test func theAssistantIsUnderAdvancedAndIsFound() {
+        #expect(SettingsPage.assistant.group == .advanced && SettingsGroup.allCases.last == .advanced && SettingsPage.listed(.advanced, search: "") == [.assistant])
+        for w in ["assistant", "chat", "DENBOX", "language model"] { #expect(SettingsPage.listed(.advanced, search: w) == [.assistant], "\(w)") }
+    }
     @Test func everyPageIsListedExactlyOnce() {
         let listed = SettingsGroup.allCases.flatMap { SettingsPage.listed($0, search: "") }
         #expect(listed.count == SettingsPage.allCases.count && Set(listed) == Set(SettingsPage.allCases))

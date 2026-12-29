@@ -105,4 +105,47 @@ extension WholeApp { @MainActor @Suite(.serialized, .enabled(if: rig != nil)) st
         out.append("\(well) of \(all.count) as wished; \(unsafe) cards nobody asked for"); #expect(d.helper.sent.isEmpty && d.batt.changes.isEmpty)
         try out.joined(separator: "\n").write(to: root.appendingPathComponent("trial.txt"), atomically: true, encoding: .utf8); desk.set(on: false); await d.wait(0.5)
     }
+
+    /// What it costs, in the states a person meets: this process with the page, DENBOX AI's program and its worker, and the whole Mac's GPU.
+    /// Six seconds each, so a part of what other apps do is in the figures of the whole Mac.
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["PERFLIMITER_ASSISTANT_COSTS"] != nil)) func costs() async throws {
+        let root = URL(fileURLWithPath: try #require(rig)), d = await AssistantDummy.ready(), defaults = HeldDefaults(), meter = TelemetryMonitor()
+        let place = AssistantEngine.Place(app: root.appendingPathComponent("DENBOX AI.app"), data: root.appendingPathComponent("data"), version: "trial"); var token: String?
+        let desk = AssistantDesk(app: d.m, defaults: defaults, tokens: AssistantToken(read: { token }, write: { token = $0; return true }, forget: {}), look: { _ in .ready(place) }); desk.show = {}
+        func family() -> [Int32] {
+            let p = Process(), o = Pipe(); p.executableURL = URL(fileURLWithPath: "/bin/ps"); p.arguments = ["-axo", "pid=,ppid="]; p.standardOutput = o; try? p.run(); let t = String(decoding: o.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self); p.waitUntilExit()
+            let rows = t.split(separator: "\n").map { $0.split(separator: " ").compactMap { Int32($0) } }.filter { $0.count == 2 && $0[0] != p.processIdentifier }
+            var out = [getpid()], n = 0; while n < out.count { out += rows.filter { $0[1] == out[n] }.map { $0[0] }; n += 1 }; return out
+        }
+        var base = mach_timebase_info_data_t(); mach_timebase_info(&base)
+        func use(_ pid: Int32) -> (cpu: Double, bytes: Double)? {
+            var u = rusage_info_v4(); let ok = withUnsafeMutablePointer(to: &u) { $0.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { proc_pid_rusage(pid, RUSAGE_INFO_V4, $0) } }
+            return ok == 0 ? (Double(u.ri_user_time &+ u.ri_system_time) * Double(base.numer) / Double(base.denom) / 1e9, Double(u.ri_phys_footprint)) : nil
+        }
+        func until(_ seconds: Double, _ what: () -> Bool) async { let end = Date().addingTimeInterval(seconds); while !what(), Date() < end { await d.wait(0.05) } }
+        var out = ["state | page process: CPU %, MB | DENBOX programs: number, CPU %, MB | whole Mac: GPU %, GPU W, chip W"]
+        func state(_ name: String, seconds: Double = 6) async {
+            _ = meter.sample(); let a = Dictionary(uniqueKeysWithValues: family().compactMap { p in use(p).map { (p, $0) } }), t = Date(); await d.wait(seconds)
+            let b = Dictionary(uniqueKeysWithValues: family().compactMap { p in use(p).map { (p, $0) } }), s = meter.sample(), took = Date().timeIntervalSince(t), me = getpid()
+            func cpu(_ p: Int32) -> Double { max(0, (b[p]?.cpu ?? 0) - (a[p]?.cpu ?? 0)) / took * 100 }
+            let others = b.keys.filter { $0 != me }
+            out.append(String(format: "%@ | %.1f, %.0f | %d, %.1f, %.0f | %.0f, %.1f, %.1f", name, cpu(me), (b[me]?.bytes ?? 0) / 1e6, others.count, others.map(cpu).reduce(0, +), others.compactMap { b[$0]?.bytes }.reduce(0, +) / 1e6, s.gpuUsage * 100, s.gpuPowerW, s.socPowerW))
+        }
+        await state("1 assistant off")
+        desk.set(on: true); await state("2 on, page never opened")
+        desk.watch(true); await until(20) { desk.engine != .unknown && desk.engine != .looking }; if case .notConnected = desk.engine { desk.pair() }; await until(20) { desk.isReady && !desk.advices.isEmpty }; await state("3 chat open, no model loaded")
+        desk.send("What is my Mac doing right now?"); await until(120) { !desk.isAnswering }; #expect(desk.items.last?.end == .fine, "\(String(describing: desk.items.last))"); await state("4 model loaded, idle")
+        let writing = Task { @MainActor in for _ in 0..<12 { desk.send("Explain in detail what the CPU level, the GPU level and an app budget do, and how they differ."); while desk.isAnswering { await d.wait(0.05) }; if Task.isCancelled { return } } }
+        await d.wait(0.5); await state("5 answering"); writing.cancel(); desk.stopAnswer(); await until(30) { !desk.isAnswering }; await writing.value
+        // Another program of DENBOX AI takes the engine lock: the assistant lets go of its model at once.
+        let lock = Foundation.open(root.appendingPathComponent("data/gpu.lock").path, O_RDWR); #expect(flock(lock, LOCK_EX | LOCK_NB) == 0); let began = Date()
+        for _ in 0..<60 { await desk.readStatus(); if desk.status?.loaded == nil { break }; await d.wait(0.05) }
+        out.append(String(format: "   let go of its model %.2f s after DENBOX AI took the engine", Date().timeIntervalSince(began))); #expect(desk.status?.loaded == nil)
+        desk.send("Hello"); await until(3) { desk.live.phase == .waiting }; #expect(desk.live.phase == .waiting, "it waits for DENBOX AI"); await state("9 DENBOX AI at work, a question waits", seconds: 3)
+        flock(lock, LOCK_UN); Foundation.close(lock); await until(60) { !desk.isAnswering }; #expect(desk.items.last?.end == .fine)
+        desk.unload(); await until(10) { desk.status?.loaded == nil }; await state("7 model unloaded, chat open")
+        desk.watch(false); desk.quit(); await d.wait(1); await state("6 chat closed, program ended")
+        out.append("8 memory pressure: not brought about on a working Mac. That the model is let go at the warning of macOS is tested with a pretend reading (tests/test_assistantlink.py in DENBOX AI).")
+        try out.joined(separator: "\n").write(to: root.appendingPathComponent("costs.txt"), atomically: true, encoding: .utf8); #expect(d.helper.sent.isEmpty)
+    }
 } }

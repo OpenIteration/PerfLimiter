@@ -165,7 +165,7 @@ public enum AssistantBook {
 
     /// What people ask for and no app can do on Apple silicon, with what comes closest.
     public static let impossible: [(what: String, why: String, instead: String)] = [
-        ("CPU clock speed", "macOS and the chip decide it; there is no control for it", "the CPU level or a budget for one app"),
+        ("CPU clock speed (frequency)", "macOS and the chip decide it; there is no control for it", "the CPU level or a budget for one app"),
         ("voltage", "Apple silicon has no control for it", "the GPU level"),
         ("overclocking", "no clock can be raised above what Apple built", "Sustained performance"),
         ("a GPU limit for one app", "macOS has no such control", "the GPU level for the whole Mac"),

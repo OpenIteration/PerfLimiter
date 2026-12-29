@@ -137,6 +137,14 @@ extension WholeApp { @MainActor @Suite(.serialized, .enabled(if: isolated)) stru
         x.leave(); #expect(!x.on && x.node == nil); e.m.open(.small(.battery)); #expect(e.m.settingsTab == "battery")
         #expect(e.helper.sent.isEmpty)
     }
+    /// The assistant and Expert Mode refuse a control for the same reason, in the same words.
+    @Test func theAssistantIsHeldBackLikeExpertMode() async {
+        let e = Expedition(), h = AssistantHands(app: e.m); e.m.helperReachable = false
+        for (c, a) in [(ExpertControl.gpuLevel, AssistantAction.gpuLevel(50)), (.gpuMemory, .gpuMemory(gigabytes: 30)), (.fans, .fans(rpm: 3000))] {
+            let p = await h.propose([a]); #expect(p.steps.isEmpty && !p.refused.isEmpty && e.x.block(c, handingBack: false) != nil, "\(c): \(p.refused)")
+        }
+        #expect(e.helper.sent.isEmpty)
+    }
     @Test func theWayBackAndThePin() {
         let e = Expedition(), x = e.x; x.enter()
         x.open(.chipPower); x.open(.cpuPower as ExpertNode); #expect(x.reading == .chipPower, "still on the way it came"); x.hover(.battery, true); #expect(x.node == .cpuPower && x.preview == .battery, "looking does not open")

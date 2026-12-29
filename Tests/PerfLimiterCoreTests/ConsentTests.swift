@@ -31,4 +31,9 @@ import Testing
         #expect(ExperimentalControl.tested.contains("Mac16,5") && ExperimentalControl.tested.contains("macOS 27.3"))
         for k in ExperimentalControl.allCases { #expect(!k.risks.isEmpty && k.recovery.hasPrefix("Back to normal")) }
     }
+    /// The assistant knows which controls ask first, and has no action that answers for the person.
+    @Test func theAssistantCannotGiveConsent() {
+        for (id, c) in [("setGPULevel", ExperimentalControl.gpuPower), ("setFanSpeed", .fans), ("setGPUMemory", .gpuMemory)] { #expect(AssistantBook.entry(id)?.experimental == c, "\(id)") }
+        for word in ["consent", "allow", "approve", "permission", "helper", "shell", "command", "script"] { #expect(!AssistantBook.entries.contains { $0.id.lowercased().contains(word) || $0.fields.contains { $0.name.lowercased().contains(word) } }, "\(word)") }
+    }
 }

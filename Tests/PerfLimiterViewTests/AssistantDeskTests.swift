@@ -222,6 +222,17 @@ extension WholeApp { @MainActor @Suite(.serialized, .enabled(if: isolated)) stru
         for (k, v) in s.defaults.held { let t = (v as? Data).flatMap { String(data: $0, encoding: .utf8) } ?? "\(v)"; #expect(!t.contains("Limit charging to"), "\(k)") }
     }
 
+    @Test func nothingStaysBehind() async {
+        weak var desk: AssistantDesk?; weak var pipe: PretendDenbox?; let d = await AssistantDummy.ready()
+        do { let s = AssistantStage(d); s.desk.watch(true); await s.until { s.desk.isReady && !s.desk.advices.isEmpty }; for n in 0..<20 { await s.ask("Hello \(n)", "Hi.") }
+             desk = s.desk; pipe = s.engine.pipe; s.desk.set(on: false); s.engine.pipe = nil }
+        await d.wait(0.3); #expect(desk == nil && pipe == nil, "the state and its connection are let go")
+    }
+    @Test func theCardsOfALongTalkAreLimited() async {
+        let s = await AssistantStage.open(); for n in 0..<40 { await s.ask("Set the CPU to \(n % 2 == 0 ? 60 : 70) %.", proposal("Fine.", "\"action\":\"setCPULevel\",\"percent\":\(n % 2 == 0 ? 60 : 70)")) }
+        #expect(s.desk.ledger.proposals.count == 30 && s.desk.ledger.open.count == 1); let bytes = (try? JSONSerialization.data(withJSONObject: s.engine.ops("chat").last!))?.count ?? 0; #expect(bytes < 60_000, "\(bytes)")
+    }
+
     // MARK: talking
 
     @Test func stopKeepsWhatWasWritten() async {
