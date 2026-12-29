@@ -1,48 +1,48 @@
 {
   "schema": 1,
   "product": "PerfLimiter for Mac",
-  "version": "2.7.0",
-  "tag": "v2.7.0",
-  "commit": "8c4778506ea66daec32948a2d125e2b15e9a621b",
-  "published_at": "2026-12-29T02:59:30Z",
+  "version": "2.8.0",
+  "tag": "v2.8.0",
+  "commit": "672d0731764f94f5787e68b189eca231d18c288b",
+  "published_at": "2026-12-29T19:18:31Z",
   "build_run": {
-    "id": 52430587001,
-    "url": "https://github.com/OpenIteration/PerfLimiter/actions/runs/52430587001",
+    "id": 52577562091,
+    "url": "https://github.com/OpenIteration/PerfLimiter/actions/runs/52577562091",
     "workflow": ".github/workflows/build.yml",
     "conclusion": "success",
-    "commit": "8c4778506ea66daec32948a2d125e2b15e9a621b",
-    "covers": "this commit"
+    "commit": "434f0f7d7c7ef22c6e13e4ad7639032d53073560",
+    "covers": "a commit with the same files"
   },
   "files": [
     {
-      "name": "PerfLimiter-2.7.0-symbols.zip",
-      "size": 9389645,
-      "sha256": "eea82d572e3246e161d75a2aad328a60f5463fea0d771263203a998f75b5c25c",
-      "url": "https://github.com/OpenIteration/PerfLimiter/releases/download/v2.7.0/PerfLimiter-2.7.0-symbols.zip"
+      "name": "PerfLimiter-2.8.0-symbols.zip",
+      "size": 9918681,
+      "sha256": "3428cfb4bde7e5898377c98f285f0225f4f7e3be345cab72d264f8104f0eda84",
+      "url": "https://github.com/OpenIteration/PerfLimiter/releases/download/v2.8.0/PerfLimiter-2.8.0-symbols.zip"
     },
     {
-      "name": "PerfLimiter-2.7.0.dmg",
-      "size": 13147469,
-      "sha256": "27fb205f85c7f01204ef4f3d878695240a40d59acfd5f2f49ef6b2457807b701",
-      "url": "https://github.com/OpenIteration/PerfLimiter/releases/download/v2.7.0/PerfLimiter-2.7.0.dmg"
+      "name": "PerfLimiter-2.8.0.dmg",
+      "size": 13497940,
+      "sha256": "a2dd5f077def7302ddad0c2d91a66f146a4ee24425c5b31c274916f90b13e46d",
+      "url": "https://github.com/OpenIteration/PerfLimiter/releases/download/v2.8.0/PerfLimiter-2.8.0.dmg"
     },
     {
-      "name": "PerfLimiter-2.7.0.dmg.sha256",
+      "name": "PerfLimiter-2.8.0.dmg.sha256",
       "size": 88,
-      "sha256": "0870c454d85a2a306e7b720843667f490ba69e736ce6c891f5d130902630bb2e",
-      "url": "https://github.com/OpenIteration/PerfLimiter/releases/download/v2.7.0/PerfLimiter-2.7.0.dmg.sha256"
+      "sha256": "452f62263ed889dcac42b753e69625635c4a3901733a2793b1eb94cf0b73149b",
+      "url": "https://github.com/OpenIteration/PerfLimiter/releases/download/v2.8.0/PerfLimiter-2.8.0.dmg.sha256"
     },
     {
-      "name": "PerfLimiter-2.7.0.zip",
-      "size": 11972565,
-      "sha256": "e5e40a71e9932eb76e702421c403762f4accdd0bda87b580ee924df45a16775c",
-      "url": "https://github.com/OpenIteration/PerfLimiter/releases/download/v2.7.0/PerfLimiter-2.7.0.zip"
+      "name": "PerfLimiter-2.8.0.zip",
+      "size": 12326960,
+      "sha256": "907a2a550eb5531a0f818cbbd2ad8b04a6402268288efe45389b359e47afbc6d",
+      "url": "https://github.com/OpenIteration/PerfLimiter/releases/download/v2.8.0/PerfLimiter-2.8.0.zip"
     },
     {
-      "name": "PerfLimiter-2.7.0.zip.sha256",
+      "name": "PerfLimiter-2.8.0.zip.sha256",
       "size": 88,
-      "sha256": "83494145fa3b8fd30324b403a11a97a396744c6a857253336a79ac5dbc6b7ab6",
-      "url": "https://github.com/OpenIteration/PerfLimiter/releases/download/v2.7.0/PerfLimiter-2.7.0.zip.sha256"
+      "sha256": "b5ee0d6738c905c48603fa939a616b46063824e53145b5992b6b3fe6513b46f4",
+      "url": "https://github.com/OpenIteration/PerfLimiter/releases/download/v2.8.0/PerfLimiter-2.8.0.zip.sha256"
     }
   ],
   "digests_from": "downloaded files",
