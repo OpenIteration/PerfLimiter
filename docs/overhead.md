@@ -10,6 +10,24 @@ Measured on 26 December 2026 with `scripts/measure-app.sh`: release 2.5.0, this 
 - **An open History page** works about 40 % more and holds about half as much memory again (96 against 63 MB).
 - **Opening a page of Settings** takes one and a half to three and a half times as long, and after 100 openings the app holds 174 MB instead of 114.
 
+## The look of 2.7.0
+
+Measured on 28 December 2026 with the same script, on the same Mac (macOS 27.3.1): the app with the honeycomb and star sliders against the same sources without
+them. Two runs each, so take these as a rough guide.
+
+| Figure | Without | With |
+|---|---:|---:|
+| Closed: millions of instructions per minute | 50 (50 to 50) | 53 (50 to 57) |
+| Panel shown: millions of instructions per minute | 12,302 (12,236 to 12,369) | 14,657 (13,256 to 16,059) |
+| Panel shown: CPU, ms per minute | 2,576 (2,279 to 2,874) | 3,085 (2,995 to 3,175) |
+| Panel shown: wake-ups per minute | 210 (207 to 213) | 385 (290 to 480) |
+| Panel shown: memory, MB | 71 (71 to 72) | 66 (64 to 68) |
+| Panel, later, ms | 110 (109 to 110) | 101 (101 to 102) |
+| Memory after 100 openings, MB | 156 (156 to 157) | 163 (162 to 163) |
+
+An open panel does about a fifth more work, which is about 5 % of one core in all. Closed, the look costs almost nothing. Opening a page of Settings
+takes about a fifth to a half longer than without the look: Limits 197 instead of 159 ms, Now 172 instead of 124 ms.
+
 ## Method
 
 ```sh
