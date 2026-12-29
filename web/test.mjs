@@ -176,7 +176,7 @@ for (const [name, type, opts] of [['chrome', chromium, { channel: 'chrome' }], [
       await t.p.click('.menu summary'); await t.p.click('.menu nav [href="#demo"]'); is(!(await t.p.evaluate(() => document.querySelector('.menu').open)), 'phone menu closes after a choice');
       await t.p.click('.menu summary'); await t.p.click('.menu nav [data-index]'); is(await t.p.evaluate(() => document.querySelector('#index').open && !document.querySelector('.menu').open), 'phone menu opens the chapters and closes'); await t.p.keyboard.press('Escape'); await t.p.waitForFunction(() => !document.querySelector('#index').open);
       await t.p.click('.menu summary'); await t.p.keyboard.press('Escape'); is(!(await t.p.evaluate(() => document.querySelector('.menu').open)), 'phone menu closes with Escape');
-      await t.p.click('[data-zoom*=monitor]'); is(await t.p.evaluate(() => document.querySelector('#viewer').open && document.querySelector('#viewer').contains(document.activeElement)), 'enlarged picture takes focus');
+      await t.p.click('[data-zoom*=lively]'); is(await t.p.evaluate(() => document.querySelector('#viewer').open && document.querySelector('#viewer').contains(document.activeElement)), 'enlarged picture takes focus');
       await t.p.keyboard.press('Escape'); is(await t.p.evaluate(() => !document.querySelector('#viewer').open && document.activeElement.matches('[data-zoom]')), 'and gives it back'); await t.done();
     },
     async targets() {
