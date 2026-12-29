@@ -331,10 +331,44 @@ public enum AssistantIntent {
     /// "Can you limit…", "could you make…": a request in the shape of a question.
     private static let request = #"\b(can|could|would|will) you\b|\bplease\b|\bdo it\b|\bgo ahead\b"#
     private static let aboutIt = #"\b(what (happens|would happen|does it (do|mean))|what if|if i|should i|why|explain|how (does|do|much|many|hot|fast|long)|is it (safe|good|bad|ok))\b"#
+    /// "Do it.", "Yes", "Go ahead": meant for the card that is there already. It only opens it: Apply Changes is still a press.
+    public static func goesAhead(_ text: String) -> Bool {
+        text.lowercased().trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters))
+            .range(of: #"^(yes|ok|okay|sure|please|yes please|(yes |ok |okay |please )?(do (it|that|this)|go ahead|apply (it|that|this)|make it so))( please| now)?$"#, options: .regularExpression) != nil
+    }
     public static func onlyAsks(_ text: String) -> Bool {
         let t = text.lowercased()
         func has(_ p: String) -> Bool { t.range(of: p, options: .regularExpression) != nil }
         if has(request) { return has(#"\b(explain|tell me|what (happens|would happen))\b"#) }
         return has(aboutIt) || (has(asking) && t.contains("?"))
+    }
+}
+
+/// A number of a proposal that can be changed by hand on its card.
+public struct AssistantKnob: Equatable, Sendable, Identifiable {
+    public var id: String, title: String, unit: String, value: Double, range: ClosedRange<Double>, step: Double
+    /// Set where only these values exist.
+    public var only: [Double]?
+    public init(id: String, title: String, unit: String, value: Double, range: ClosedRange<Double>, step: Double, only: [Double]? = nil) { self.id = id; self.title = title; self.unit = unit; self.value = value; self.range = range; self.step = step; self.only = only }
+}
+extension AssistantAction {
+    /// The same action with one number changed. The preview then checks it like the first one.
+    public func turning(_ knob: String, to v: Double) -> AssistantAction {
+        let n = Int(v.rounded())
+        switch (self, knob) {
+        case (.cpuLevel, "percent"): return .cpuLevel(n)
+        case (.gpuLevel, "percent"): return .gpuLevel(n)
+        case (.gpuMemory, "gigabytes"): return .gpuMemory(gigabytes: n)
+        case (.fans, "rpm"): return .fans(rpm: n)
+        case (.chargeLimit, "percent"): return .chargeLimit(n)
+        case (.chargeReminder, "percent"): return .chargeReminder(n)
+        case (.appCPU(let a, _, let m), "cores"): return .appCPU(app: a, cores: v, minutes: m)
+        case (.appCPU(let a, let c, _), "minutes"): return .appCPU(app: a, cores: c, minutes: n)
+        case (.appMemory(let a, _), "gigabytes"): return .appMemory(app: a, gigabytes: v)
+        case (.brightness, "percent"): return .brightness(n)
+        case (.keepAwake, "minutes"): return .keepAwake(minutes: n)
+        case (.goal(let t, _), "minutes"): return .goal(t, minutes: n)
+        default: return self
+        }
     }
 }

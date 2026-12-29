@@ -11,7 +11,8 @@ import Foundation
         #expect(SettingsPage.from("profiles") == .profiles)           // added since
         #expect(SettingsPage.from("goals") == .goals)
         #expect(SettingsPage.from("replay") == .replay)
-        #expect(SettingsPage.allCases.count == oldTags.count + 3)
+        #expect(SettingsPage.from("assistant") == .assistant)
+        #expect(SettingsPage.allCases.count == oldTags.count + 4)
         #expect(SettingsPage.from("removed long ago") == .general)
     }
     @Test func everyPageIsListedExactlyOnce() {

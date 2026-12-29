@@ -49,6 +49,7 @@ extension AppModel {
         goals.abandon(.released)
         profiles.abandon()
         overclockAsking = false; activationAsking = false; extraBrightness.asking = false; extraBrightness.stop()
+        if UserDefaults.standard.bool(forKey: "assistant.on") { assistant.everythingRestored() }
         endOptimize()
         endKeepAwake(.released)
         forgetOverclock()

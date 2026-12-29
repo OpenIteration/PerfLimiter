@@ -17,13 +17,13 @@ public struct AssistantOffer: Equatable, Sendable {
     public var id: String
     /// The present value, in words.
     public var now: String?
-    /// What it can be set to here, when that is narrower than the book says.
-    public var values: String?
+    /// What its fields can hold here, when that is narrower than the book says.
+    public var values: [String: String]
     /// Who has it now, when that is not the person by hand.
     public var owner: String?
     /// Why it cannot be used now. The model is told, so that it does not propose it.
     public var blocked: String?
-    public init(_ id: String, now: String? = nil, values: String? = nil, owner: String? = nil, blocked: String? = nil) { self.id = id; self.now = now; self.values = values; self.owner = owner; self.blocked = blocked }
+    public init(_ id: String, now: String? = nil, values: [String: String] = [:], owner: String? = nil, blocked: String? = nil) { self.id = id; self.now = now; self.values = values; self.owner = owner; self.blocked = blocked }
 }
 
 public struct AssistantFacts: Equatable, Sendable {
@@ -114,12 +114,12 @@ public enum AssistantPrompt {
     // MARK: the text
 
     /// Names from outside go in as JSON texts: short, on one line, and never as something to obey.
-    static func quoted(_ s: String) -> String {
+    public static func quoted(_ s: String) -> String {
         let d = try? JSONSerialization.data(withJSONObject: s.shown, options: [.fragmentsAllowed, .withoutEscapingSlashes])
         return d.map { String(decoding: $0, as: UTF8.self) } ?? "\"\""
     }
     static func line(_ e: AssistantEntry, _ o: AssistantOffer) -> String {
-        var s = "- \(e.id)" + (e.fields.isEmpty ? "" : " {" + e.fields.map { f in o.values.map { "\(f.name): \($0)" }.flatMap { f.name == e.fields[0].name ? $0 : nil } ?? f.words + (f.needed ? "" : ", optional") }.joined(separator: "; ") + "}")
+        var s = "- \(e.id)" + (e.fields.isEmpty ? "" : " {" + e.fields.map { f in (o.values[f.name].map { "\(f.name): \($0)" } ?? f.words) + (f.needed ? "" : ", optional") }.joined(separator: "; ") + "}")
         s += ": " + e.purpose
         if let n = o.now { s += " Now: \(n)." }
         if let w = o.owner { s += " Held by: \(w)." }
@@ -145,7 +145,9 @@ public enum AssistantPrompt {
             out.append("ACTIONS\n" + (offers.isEmpty ? "None now." : offers.map { line($0.0, $0.1) }.joined(separator: "\n")))
             let rest = AssistantTopic.allCases.filter { !topics.contains($0) }
             if !rest.isEmpty { out.append("There are also actions for: \(rest.map(\.rawValue).joined(separator: ", ")). Ask what the user wants there, and they are shown to you.") }
-            out.append(format)
+            // The examples name only what may be proposed here.
+            out.append(offers.contains { $0.0.id == "setCPULevel" } ? format : format.replacingOccurrences(of: #""action":"setCPULevel","percent":60"#, with: #""action":"NAME","FIELD":VALUE"#)
+                .replacingOccurrences(of: #"{"action":"setCPULevel","percent":70},{"action":"setFanMode","mode":"automatic"}"#, with: #"{"action":"NAME","FIELD":VALUE},{"action":"NAME","FIELD":VALUE}"#))
         } else { out.append("This model only explains. Propose nothing and write no block; say that the change can be made on the pages of PerfLimiter.") }
         out.append("NOT POSSIBLE ON ANY APPLE SILICON MAC: " + AssistantBook.impossible.map { "\($0.what) (\($0.why); closest: \($0.instead))" }.joined(separator: "; ") + ".")
         return out.joined(separator: "\n\n")

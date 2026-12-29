@@ -94,6 +94,7 @@ struct PopoverView: View {
             .disabled(model.checking)
             details
             ExpertRow(expert: model.expert)
+            if UserDefaults.standard.bool(forKey: "assistant.on") { AssistantRow(desk: model.assistant) }
         }
         .padding(14)
         .frame(width: width)

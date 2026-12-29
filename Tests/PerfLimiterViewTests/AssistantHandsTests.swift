@@ -72,6 +72,26 @@ final class AssistantBatt: ChargeRunner, @unchecked Sendable {
     }
 }
 
+/// Settings that live in memory only: nothing is written into this person's Library, and tests side by side do not meet.
+final class HeldDefaults: UserDefaults, @unchecked Sendable {
+    private(set) var held: [String: Any] = [:]
+    init() { super.init(suiteName: nil)! }
+    override func object(forKey k: String) -> Any? { held[k] }
+    override func set(_ v: Any?, forKey k: String) { held[k] = v }
+    override func set(_ v: Bool, forKey k: String) { held[k] = v }
+    override func set(_ v: Int, forKey k: String) { held[k] = v }
+    override func set(_ v: Double, forKey k: String) { held[k] = v }
+    override func removeObject(forKey k: String) { held[k] = nil }
+    override func bool(forKey k: String) -> Bool { held[k] as? Bool ?? false }
+    override func integer(forKey k: String) -> Int { held[k] as? Int ?? 0 }
+    override func double(forKey k: String) -> Double { held[k] as? Double ?? 0 }
+    override func string(forKey k: String) -> String? { held[k] as? String }
+    override func data(forKey k: String) -> Data? { held[k] as? Data }
+    override func array(forKey k: String) -> [Any]? { held[k] as? [Any] }
+    override func stringArray(forKey k: String) -> [String]? { held[k] as? [String] }
+    override func dictionary(forKey k: String) -> [String: Any]? { held[k] as? [String: Any] }
+}
+
 @MainActor final class AssistantDummy {
     let helper = AssistantHelper(), batt = AssistantBatt(), m: AppModel, hands: AssistantHands
     let loom = AssistantDummy.item(9001, "Loom"), kiln = AssistantDummy.item(9003, "Kiln Studio"), locked: AppListItem
@@ -89,7 +109,7 @@ final class AssistantBatt: ChargeRunner, @unchecked Sendable {
         m.consent = ExperimentalConsent(saved: allowed.map(\.rawValue))
         m.fans = (0..<2).map { FanInfo(index: $0, minRPM: 1350, maxRPM: 5777, actualRPM: 2000, targetRPM: 2000, mode: 0) }
         m.battery.facts.hasBattery = true; m.battery.takenAt = Date()
-        let d = UserDefaults(suiteName: "assistant-test")!; d.removePersistentDomain(forName: "assistant-test")
+        let d = HeldDefaults()
         m.chargeLimit = ChargeLimitModel(runner: batt, defaults: d, version: OperatingSystemVersion(majorVersion: 27, minorVersion: 3, patchVersion: 0))
         var l = Self.item(9004, "Vault"); l.lock = "It belongs to macOS."; locked = l
         m.apps.pretend([loom, kiln, l]); m.apps.requirementOf = { _ in "signed" }

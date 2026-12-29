@@ -50,7 +50,7 @@ import PerfLimiterShared
     }
 
     /// Why the levels of the whole Mac cannot be set by hand now. Whoever has them is named; nothing is taken away silently.
-    private func levelsBlocked() -> String? {
+    func levelsBlocked() -> String? {
         let b = app.limitBlock
         // With the limits off a level switches them on, and linked levels are set apart: both stand in the preview.
         guard let b, b.why != AppModel.LimitWords.off, b.why != AppModel.LimitWords.linked else { return nil }
@@ -220,9 +220,9 @@ import PerfLimiterShared
             return made(r.changes.map { GoalChange($0.what, $0.to, $0.from) }, before, .goal(nil), title: "Goal “\(r.goal.name)”")
         }
     }
-    private var helperMissing: String { app.helperInstalled ? "The helper is not answering, so nothing can be changed now. The Helper page shows more." : "This needs PerfLimiter’s helper. You install it on the Helper page." }
+    var helperMissing: String { app.helperInstalled ? "The helper is not answering, so nothing can be changed now. The Helper page shows more." : "This needs PerfLimiter’s helper. You install it on the Helper page." }
     /// Something that would be ended silently.
-    private func busyElsewhere(ownLevels: Bool) -> String? {
+    func busyElsewhere(ownLevels: Bool) -> String? {
         if app.checking || app.calibrating || app.trials.underWay { return "PerfLimiter is measuring this Mac." }
         if let r = app.goals.run { return "The goal “\(r.goal.name)” is running. Stop it first." }
         if ownLevels, app.overclockOn { return "Sustained performance is on. Switch it off first." }

@@ -253,6 +253,8 @@ final class AppModel: ObservableObject {
     private(set) lazy var expert = ExpertDesk(app: self)
     /// One for the Battery page and the assistant, so that both show and use the same state.
     lazy var chargeLimit = ChargeLimitModel()
+    /// Made when its page, its row or ⌘K is first used. Off, it does nothing.
+    private(set) lazy var assistant = AssistantDesk(app: self)
     let historyFiles: HistoryFiles = {
         let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("PerfLimiter")
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
