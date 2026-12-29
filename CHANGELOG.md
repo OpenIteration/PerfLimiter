@@ -8,7 +8,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [2.7.0] — 2026-12-28
 
-A livelier look: thick star sliders for the levels, and the readings as a honeycomb. No limit works differently.
+A livelier look: thick star sliders for the levels, and the readings as a honeycomb. No limit works differently. Test tools can no longer
+get into the login items.
 
 **Read this first.** The app drew the new look off screen, and it was tested with invented readings and a pretend helper. Nobody has tried it
 by hand in a real window, with VoiceOver or on other Macs yet. The helper does the same as in 2.6.0 but carries the new version number, so the
@@ -25,6 +26,11 @@ app asks for **Update Helper…** (one administrator password).
 - Most pages in Settings start with their sign and one line that says what they are for.
 - **Settings → General → Honeycomb and star sliders** switches all of this off. With Increase Contrast on in macOS the earlier look stays,
   and with Reduce Motion nothing moves.
+
+### Fixed
+
+- Only the PerfLimiter app itself can add itself to the login items. A copy started by a test tool could add that tool, which then opened a
+  Terminal window at every login.
 
 ## [2.6.0] — 2026-12-27
 
