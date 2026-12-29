@@ -85,6 +85,20 @@ private func read(_ json: String) -> AssistantReply { AssistantReader.read(block
         #expect(h(.goal(.quiet, minutes: 60), "quieter for two hours") == .goal(.quiet, minutes: 120)); #expect(h(.keepAwake(minutes: 60), "awake for 1 hour and 30 minutes") == .keepAwake(minutes: 60))
         #expect(h(.appCPU(app: "A", cores: 0.4, minutes: nil), "limit A to two cores") == .appCPU(app: "A", cores: 2, minutes: nil)); #expect(h(.fans(rpm: nil), "3000 rpm is too loud") == .fans(rpm: nil))
     }
+    @Test func fansGoTheWayThatWasAskedFor() {
+        func f(_ r: Int?, _ t: String, _ now: Double? = 2310) -> (action: AssistantAction?, note: String?) { AssistantIntent.sensible(.fans(rpm: r), for: t, fansNow: now) }
+        let loud = f(3000, "My fans are too loud."); #expect(loud.action == nil && loud.note?.contains("louder") == true, "\(loud)")
+        #expect(f(3000, "Make my Mac quieter for two hours.").action == nil && f(1500, "Make my Mac quieter.").action == .fans(rpm: 1500) && f(nil, "too loud").action == .fans(rpm: nil))
+        #expect(f(1500, "It is too hot, cool it down").action == nil && f(4000, "It is too hot").action == .fans(rpm: 4000))
+        #expect(f(3000, "Quieter, please: 3000 rpm").action == .fans(rpm: 3000), "the speed that was written")
+        #expect(f(3000, "Cooler, but not too loud").action == .fans(rpm: 3000), "both ways at once is for the person to judge"); #expect(f(3000, "too loud", nil).action != nil)
+        #expect(AssistantIntent.sensible(.cpuLevel(60), for: "quieter", fansNow: 2310).action == .cpuLevel(60))
+    }
+    @Test func aGPULevelIsNeverForOneApp() {
+        let apps = ["Loom", "Google Chrome", "Up"]; func w(_ a: AssistantAction, _ t: String) -> String? { AssistantIntent.wholeMac(a, for: t, apps: apps) }
+        #expect(w(.gpuLevel(20), "Cap the GPU use of google chrome at 20 %.")?.contains("Google Chrome alone") == true)
+        #expect(w(.gpuLevel(20), "Set the GPU to 20 %") == nil && w(.gpuLevel(20), "I use a heirloom") == nil && w(.gpuLevel(100), "Loom") == nil && w(.cpuLevel(20), "Loom") == nil)
+    }
     @Test func theExamplesAreOnOfferAndCanBeRead() {
         for e in AssistantBook.entries { #expect(AssistantReader.read("{\"kind\":\"proposal\"," + e.sample + "}").actions.count == 1, "\(e.sample)") }
         for t in AssistantTopic.allCases {

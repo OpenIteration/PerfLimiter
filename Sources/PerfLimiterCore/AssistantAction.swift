@@ -379,6 +379,22 @@ public enum AssistantIntent {
         }
         return (a, nil)
     }
+    /// A small model mixes up which way makes fans quieter. Whoever asks for quiet gets no faster fans, and whoever asks for a cooler Mac no slower
+    /// ones, unless that very speed was written. `fansNow` is the fastest fan.
+    public static func sensible(_ a: AssistantAction, for text: String, fansNow: Double?) -> (action: AssistantAction?, note: String?) {
+        guard case .fans(let r?) = a, let now = fansNow, wished("rpm", in: text) == nil else { return (a, nil) }
+        let t = text.lowercased(), v = Double(r); func has(_ p: String) -> Bool { t.range(of: p, options: .regularExpression) != nil }
+        let quiet = has(#"\b(quiet|quieter|silent|silence|loud|louder|noise|noisy|slower)\b"#), cool = has(#"\b(cool|cooler|cooling|hot|hotter|heat|overheat\w*|warm|faster)\b"#)
+        func w(_ x: Double) -> String { x.formatted(.number.precision(.fractionLength(0))) }
+        if quiet, !cool, v > now + 50 { return (nil, "Fans: the model offered \(w(v)) rpm. They turn at \(w(now)) rpm now, so that would be louder, and it is not proposed. Less work for the CPU or the GPU makes them quieter.") }
+        if cool, !quiet, v < now - 50 { return (nil, "Fans: the model offered \(w(v)) rpm. They turn at \(w(now)) rpm now, so that would make the Mac warmer, and it is not proposed.") }
+        return (a, nil)
+    }
+    /// The GPU level is for the whole Mac. Said on the card when the request names an app.
+    public static func wholeMac(_ a: AssistantAction, for text: String, apps: [String]) -> String? {
+        guard case .gpuLevel(let p) = a, p < 100, let n = apps.first(where: { $0.count > 2 && text.range(of: #"(?<!\w)"# + NSRegularExpression.escapedPattern(for: $0) + #"(?!\w)"#, options: [.regularExpression, .caseInsensitive]) != nil }) else { return nil }
+        return "This GPU level is for the whole Mac and every app, not for \(n) alone. macOS has no GPU limit for one app."
+    }
     private static let asking = #"^\s*(what|why|how|when|which|who|where|is|are|does|do|did|can|could|should|would|will|explain|tell me|describe|compare)\b"#
     /// "Can you limit…", "could you make…": a request in the shape of a question.
     private static let request = #"\b(can|could|would|will) you\b|\bplease\b|\bdo it\b|\bgo ahead\b"#

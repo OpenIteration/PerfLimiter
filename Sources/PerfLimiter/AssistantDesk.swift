@@ -394,7 +394,12 @@ struct AssistantPrefs: Codable, Equatable {
         guard model?.canPropose == true, !may.isEmpty else { item.refused = "You switched proposals for this off (Permissions)."; return }
         // The number the person wrote counts, and not one the model put in its place. Two levels of one sentence are told apart by the model.
         var notes: [String] = [], held: [AssistantAction] = []
-        for a in may { let h = may.count == 1 ? AssistantIntent.holding(a, to: q) : (a, nil); if let a = h.0 { held.append(a) }; if let n = h.1 { notes.append(n) } }
+        let fans = app.sample.fanRPM.max(), names = app.apps.items.filter { !$0.background }.map(\.name)
+        for a in may {
+            let h = may.count == 1 ? AssistantIntent.holding(a, to: q) : (a, nil); if let n = h.1 { notes.append(n) }
+            guard let b = h.0 else { continue }; let s = AssistantIntent.sensible(b, for: q, fansNow: fans); if let n = s.note { notes.append(n) }
+            if let c = s.action { held.append(c); if let n = AssistantIntent.wholeMac(c, for: q, apps: names) { notes.append(n) } }
+        }
         var p = held.isEmpty ? AssistantProposal(steps: [], madeAt: now()) : await hands.propose(held, now: now())
         p.refused += notes
         if may.count < actions.count { p.refused.append("Something else was proposed that you switched off under Permissions.") }

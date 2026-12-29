@@ -222,6 +222,12 @@ extension WholeApp { @MainActor @Suite(.serialized, .enabled(if: isolated)) stru
         for (k, v) in s.defaults.held { let t = (v as? Data).flatMap { String(data: $0, encoding: .utf8) } ?? "\(v)"; #expect(!t.contains("Limit charging to"), "\(k)") }
     }
 
+    @Test func louderFansAreNotOfferedForQuiet() async {
+        let s = await AssistantStage.open(); s.dummy.m.sample.fanRPM = [2300, 2310]
+        await s.ask("My fans are too loud.", proposal("I set them to 3000.", "\"action\":\"setFanSpeed\",\"rpm\":3000"))
+        #expect(s.desk.ledger.proposals.last?.steps.isEmpty == true && s.desk.ledger.proposals.last?.refused.contains { $0.contains("louder") } == true, "\(s.desk.ledger.proposals)")
+        #expect(s.dummy.helper.sent.isEmpty)
+    }
     @Test func nothingStaysBehind() async {
         weak var desk: AssistantDesk?; weak var pipe: PretendDenbox?; let d = await AssistantDummy.ready()
         do { let s = AssistantStage(d); s.desk.watch(true); await s.until { s.desk.isReady && !s.desk.advices.isEmpty }; for n in 0..<20 { await s.ask("Hello \(n)", "Hi.") }
