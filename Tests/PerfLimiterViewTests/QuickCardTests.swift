@@ -90,7 +90,11 @@ private final class RuleHelper: HelperClient {
         card.clock = time.clock; card.stage = stage; card.runs = { [weak self] in self?.gone.contains($0) != true }
     }
     func menu(_ i: AppListItem) -> CardTarget { CardTarget(id: i.id, place: .menu) }
-    func wait(_ s: Double = 0.05) async { try? await Task.sleep(nanoseconds: UInt64(s * 1e9)) }
+    /// Half a second and more is meant to outlast the pause before a change is sent. A busy Mac sends it later, so this goes on until it has gone out.
+    func wait(_ s: Double = 0.05) async {
+        try? await Task.sleep(nanoseconds: UInt64(s * 1e9))
+        if s >= 0.5 { for _ in 0..<500 where model.applyWork != nil || model.applying { try? await Task.sleep(nanoseconds: 10_000_000) } }
+    }
     func cores(_ i: AppListItem) -> Double? { apps.managed[i.id]?.rule?.budget.cores(logicalCPUs: n) }
     func inspector(_ i: AppListItem, _ cores: Double, alert: MemoryAlertRule? = nil, seconds: Double? = nil) async {
         guard case .success(let b) = CPUBudget.make(cores, .cores, logicalCPUs: n) else { return }
