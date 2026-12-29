@@ -84,7 +84,7 @@
       <a href="./guide.html">Guide</a>
       <a href="#support">Buy me a beer</a>
     </nav>
-    <a class="btn btn-primary btn-sm" href="https://github.com/OpenIteration/PerfLimiter/releases/download/v2.7.0/PerfLimiter-2.7.0.dmg" data-download><svg class="arrow"><use href="#i-down"/></svg>Download</a>
+    <a class="btn btn-primary btn-sm" href="https://github.com/OpenIteration/PerfLimiter/releases/download/v2.8.0/PerfLimiter-2.8.0.dmg" data-download><svg class="arrow"><use href="#i-down"/></svg>Download</a>
     <a class="btn btn-primary btn-sm win-primary" href="https://openiteration.github.io/PerfLimiter-Windows/#download" aria-label="Windows PC download">Windows PC</a>
     <details class="menu">
       <summary aria-label="Menu"><span></span><span></span></summary>
@@ -146,10 +146,10 @@
     <p class="figure-line">GPU at 50%: 33.4 W instead of 67.1 W, 79% of throughput kept. One synthetic test, one M4 Max, version 1.1.0.</p>
     <div class="actions">
       <a class="btn btn-warm btn-lg win-primary" href="https://openiteration.github.io/PerfLimiter-Windows/#download">Get PerfLimiter for Windows</a>
-      <a class="btn btn-primary btn-lg" href="https://github.com/OpenIteration/PerfLimiter/releases/download/v2.7.0/PerfLimiter-2.7.0.dmg" data-download><svg class="arrow"><use href="#i-down"/></svg>Download for Mac</a>
+      <a class="btn btn-primary btn-lg" href="https://github.com/OpenIteration/PerfLimiter/releases/download/v2.8.0/PerfLimiter-2.8.0.dmg" data-download><svg class="arrow"><use href="#i-down"/></svg>Download for Mac</a>
       <a class="watch" href="#overclock" data-watch><i><svg><use href="#i-play"/></svg></i><span>Watch <small>Sustained performance</small></span></a>
     </div>
-    <p class="facts">Free and open source · Apple Silicon · macOS&nbsp;14+<span id="release-meta"> · Version 2.7.0, 13.1 MB</span></p>
+    <p class="facts">Free and open source · Apple Silicon · macOS&nbsp;14+<span id="release-meta"> · Version 2.8.0, 13.5 MB</span></p>
     <p class="note">GPU control is experimental. Control requires an admin helper. This release isn’t notarized by Apple. <a href="#install">Install steps</a></p>
     <p class="note panel-note">Panel: drawn by PerfLimiter with example data, not measurements.</p>
     <p class="win-facts">Free and open source · Windows 10/11 · x64</p>
@@ -716,13 +716,13 @@
   <div class="see-copy">
     <h2 id="mon-title">A power and temperature monitor, too.</h2>
     <p>See where the watts go. The menu shows what the chip is doing now: load, watts, heat and memory. Settings → Now has longer graphs (Monitor up to version 2.5.0). History keeps readings on your Mac for 1, 7 or 30 days.</p>
-    <p>New in version 2.7.0: the readings are a honeycomb, and the levels are thick sliders with stars. The other pictures on this page show the earlier look. One switch brings it back: <strong>Settings → General → Honeycomb and star sliders</strong>.</p>
+    <p>New in version 2.8.0: point at a running app for two seconds and a card opens with its CPU budget. <strong>Settings → Battery</strong> can ask for a maximum charge, and <strong>Expert Mode</strong> leads from each reading to what can be set there. The other pictures on this page show an earlier look. One switch brings it back: <strong>Settings → General → Honeycomb and star sliders</strong>.</p>
     <p class="hint">The Neural Engine is read-only. macOS offers no way to limit it, and its activity is an estimate.</p>
     <p><button class="textlink" type="button" data-zoom="./assets/img/panel.webp" data-w="720" data-h="2592" data-alt="The full PerfLimiter menu with example data and limits on. From the top: the limits with a Turn off button, graphs of CPU and GPU, small readings, the busiest apps, the Limit performance switch with both sliders, fans, GPU memory, Sustained performance and Extra brightness, and Restore everything.">Enlarge the full menu</button></p>
   </div>
   <figure>
-    <button class="zoom" type="button" data-zoom="./assets/img/lively.webp" data-w="1800" data-h="1553" data-alt="PerfLimiter 2.7.0 with example data. On the left the menu, on the right two pages of Settings. Eight coloured hexagons show CPU 21%, GPU 64%, chip 58 °C, 36 W, 48 W, 24 GB of memory, 1,420 rpm and battery 80%. Below are thick sliders with stars: CPU 60% and GPU 50%, both called Balanced." aria-label="Enlarge the menu and two pages of Settings"><img src="./assets/img/lively.webp" width="1800" height="1553" loading="lazy" decoding="async" alt="The menu, Settings → Now and Settings → Limits: readings as coloured hexagons, and thick sliders with stars."></button>
-    <figcaption>The menu, Settings → Now and Settings → Limits in 2.7.0, with example data.</figcaption>
+    <button class="zoom" type="button" data-zoom="./assets/img/quick-card.webp" data-w="1800" data-h="1553" data-alt="PerfLimiter 2.8.0 with example data. On the left the menu with readings as coloured hexagons, faint app icons, slim sliders for CPU 60% and GPU 50%, and Expert Mode as the last row. On the right the card of an app called Loom with a CPU budget of 0.8 cores and the GPU power of the entire Mac at 60%, a short list of apps, and the Maximum charge section with 60% in force and 45% chosen on a slider from 20 to 100%." aria-label="Enlarge the menu, the card of an app and Maximum charge"><img src="./assets/img/quick-card.webp" width="1800" height="1553" loading="lazy" decoding="async" alt="The menu, the card of one app with sliders for its CPU budget and the GPU power of the entire Mac, and the Maximum charge section."></button>
+    <figcaption>The menu, the card of an app and Maximum charge in 2.8.0, with example data.</figcaption>
   </figure>
 </section>
 
@@ -773,7 +773,7 @@
   <div class="see-copy">
     <h2 id="compat-title">What works on your&nbsp;Mac?</h2>
     <p>You need Apple Silicon and macOS 14 or later. Intel Macs aren’t supported. All tests on a physical Mac so far ran on <strong>one MacBook Pro with an M4 Max</strong>, with versions up to 2.5.0.</p>
-    <p>Version 2.6.0 was checked with a pretend helper and pretend hardware. On GitHub’s virtual Macs (macOS 15 and 26) the real helper was installed, updated from 2.4.2 and 2.5.0, taken back to those versions and removed. A CPU limit of 40 % slowed busy test programs there, and they ran at full speed again after it was switched off. <strong>None of its limit, fan or memory changes has been made on a physical Mac yet.</strong> Version 2.7.0 changes only the look. It was tested with invented readings, not yet by hand in a real window.</p>
+    <p>Version 2.6.0 was checked with a pretend helper and pretend hardware. On GitHub’s virtual Macs (macOS 15 and 26) the real helper was installed, updated from 2.4.2 and 2.5.0, taken back to those versions and removed. A CPU limit of 40 % slowed busy test programs there, and they ran at full speed again after it was switched off. <strong>None of its limit, fan or memory changes has been made on a physical Mac yet.</strong> Version 2.7.0 changes only the look. Version 2.8.0 was tested with invented readings, a pretend helper and a pretend charging tool. Its new card, a real charge limit and changes in Expert Mode haven’t been tried by hand yet.</p>
     <p>To find out about yours, open <strong>Settings → Check</strong> and choose <strong>Check now</strong>. For about a minute it switches on each control, measures the effect and puts everything back. <strong>Save your work first.</strong> The fans get loud and busy apps slow down.</p>
   </div>
   <div>
@@ -806,7 +806,7 @@
       <div class="ill ill-drag" aria-hidden="true"><img src="./assets/icon.svg" alt="" width="60" height="60"><svg viewBox="0 0 60 20"><path d="M2 10h52m-8-7 8 7-8 7"/></svg><span class="folder">Applications</span></div>
       <h3>Drag it to Applications</h3>
       <p>Download the DMG, open it and drag PerfLimiter into your Applications folder.</p>
-      <p><a class="btn btn-primary btn-sm" href="https://github.com/OpenIteration/PerfLimiter/releases/download/v2.7.0/PerfLimiter-2.7.0.dmg" data-download>Download the DMG</a></p>
+      <p><a class="btn btn-primary btn-sm" href="https://github.com/OpenIteration/PerfLimiter/releases/download/v2.8.0/PerfLimiter-2.8.0.dmg" data-download>Download the DMG</a></p>
     </li>
     <li>
       <div class="ill ill-open" aria-hidden="true"><b>Privacy &amp; Security</b><div><span>“PerfLimiter” was blocked to protect your Mac.</span><em>Open Anyway</em></div></div>
@@ -826,9 +826,9 @@
     <details>
       <summary>Check the download first</summary>
       <p>Save the checksum file next to the DMG. In Terminal, go to that folder and run:</p>
-      <pre tabindex="0"><code id="sum-cmd">shasum -a 256 -c PerfLimiter-2.7.0.dmg.sha256</code></pre>
+      <pre tabindex="0"><code id="sum-cmd">shasum -a 256 -c PerfLimiter-2.8.0.dmg.sha256</code></pre>
       <p>It should end with <strong>OK</strong>. That shows the file matches the one in the release.</p>
-      <p class="linkrow"><a href="https://github.com/OpenIteration/PerfLimiter/releases/download/v2.7.0/PerfLimiter-2.7.0.dmg.sha256" data-asset="sha">Checksum file</a><a href="https://github.com/OpenIteration/PerfLimiter/releases/download/v2.7.0/PerfLimiter-2.7.0.zip" data-asset="zip">ZIP instead of DMG</a><a href="https://github.com/OpenIteration/PerfLimiter#build-from-source">Build it from source</a></p>
+      <p class="linkrow"><a href="https://github.com/OpenIteration/PerfLimiter/releases/download/v2.8.0/PerfLimiter-2.8.0.dmg.sha256" data-asset="sha">Checksum file</a><a href="https://github.com/OpenIteration/PerfLimiter/releases/download/v2.8.0/PerfLimiter-2.8.0.zip" data-asset="zip">ZIP instead of DMG</a><a href="https://github.com/OpenIteration/PerfLimiter#build-from-source">Build it from source</a></p>
     </details>
     <details id="security">
       <summary>What the helper can do, and its limits</summary>
@@ -936,7 +936,7 @@
     <img src="./assets/img/chip-fan.webp" width="416" height="416" alt="" loading="lazy" decoding="async"></div>
   </div>
   <h2 id="last-title">Try it on your Mac.</h2>
-  <p><a class="btn btn-primary btn-lg" href="https://github.com/OpenIteration/PerfLimiter/releases/download/v2.7.0/PerfLimiter-2.7.0.dmg" data-download><svg class="arrow"><use href="#i-down"/></svg>Download for Mac</a></p>
+  <p><a class="btn btn-primary btn-lg" href="https://github.com/OpenIteration/PerfLimiter/releases/download/v2.8.0/PerfLimiter-2.8.0.dmg" data-download><svg class="arrow"><use href="#i-down"/></svg>Download for Mac</a></p>
   <p class="note">Free · Apple Silicon · macOS 14+<br>Control requires an admin helper. Not notarized by Apple.</p>
   <p class="linkrow"><a href="#install">Install steps</a><a href="#support">Buy me a beer</a><a href="https://openiteration.github.io/PerfLimiter-Windows/">Windows preview</a></p>
 </section>
@@ -945,7 +945,7 @@
 <footer>
   <div class="wrap foot">
     <p class="brand"><svg><use href="#i-gauge"/></svg><span>PerfLimiter</span></p>
-    <nav aria-label="Product"><h2>Product</h2><a href="https://openiteration.github.io/PerfLimiter-Windows/">Windows preview</a><a href="https://github.com/OpenIteration/PerfLimiter/releases/download/v2.7.0/PerfLimiter-2.7.0.dmg" data-download>Download</a><a href="#demo">Measured results</a><a href="#film">24-second film</a><a href="https://github.com/OpenIteration/PerfLimiter/releases">Release history</a></nav>
+    <nav aria-label="Product"><h2>Product</h2><a href="https://openiteration.github.io/PerfLimiter-Windows/">Windows preview</a><a href="https://github.com/OpenIteration/PerfLimiter/releases/download/v2.8.0/PerfLimiter-2.8.0.dmg" data-download>Download</a><a href="#demo">Measured results</a><a href="#film">24-second film</a><a href="https://github.com/OpenIteration/PerfLimiter/releases">Release history</a></nav>
     <nav aria-label="Help"><h2>Help</h2><a href="./guide.html">User guide</a><a href="#install">Install steps</a><a href="./guide.html#restore">Restore and uninstall</a><a href="https://github.com/OpenIteration/PerfLimiter/issues/new/choose">Report a bug or idea</a></nav>
     <nav aria-label="Project"><h2>Project</h2><a href="https://github.com/OpenIteration/PerfLimiter">Source on GitHub</a><a href="https://github.com/OpenIteration/PerfLimiter/blob/main/LICENSE">MIT license</a><a href="https://github.com/OpenIteration/PerfLimiter/security/advisories/new">Report a security problem privately</a><a href="#support">Buy me a beer</a></nav>
     <div class="fine"><p class="motion-row"><button type="button" class="textlink" id="motion" data-view-switch aria-pressed="false" hidden>Use simple view</button><span id="motion-note" data-view-note role="status"></span></p>
