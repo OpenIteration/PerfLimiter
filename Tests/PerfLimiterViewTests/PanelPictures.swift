@@ -51,6 +51,17 @@ private let apart = env["PERFLIMITER_PICTURES"] != nil && env["CFFIXED_USER_HOME
         Pretend.model.config.cpuLevel = 20; panel("panel-low-light", dark: false); panel("panel-low-dark", dark: true)
         Pretend.model.textSize = .larger; panel("panel-larger-dark", dark: true); Pretend.model.textSize = .standard
     }
+    /// The lively panel, put together as the screen would, because the sliders are layers.
+    @Test func lively() {
+        FeelState.shared.wanted = true
+        func panel(_ name: String, dark: Bool) { picture(PopoverView().environmentObject(Pretend.model), name, width: 360 * Pretend.model.textSize.scale, dark: dark, pointer: .away) }
+        for dark in [true, false] {
+            let t = dark ? "dark" : "light"
+            Pretend.fill(limits: true); panel("lively-\(t)", dark: dark)
+            Pretend.fill(limits: true, linked: true); Pretend.model.config.cpuLevel = 20; panel("lively-low-\(t)", dark: dark)
+        }
+        Pretend.fill(limits: true); Pretend.model.textSize = .larger; panel("lively-larger", dark: true); Pretend.model.textSize = .standard
+    }
     @Test func settings() {
         Pretend.fill(limits: true)
         let look = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Resources/look")

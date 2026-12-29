@@ -53,29 +53,36 @@ enum FeelGate {
     }
     /// The new surfaces. Increase Contrast keeps its solid border, and Off keeps the cards from before.
     static func look(wanted: Bool, strongContrast: Bool) -> Bool { wanted && !strongContrast }
+    /// The honeycomb and the star sliders are a part of the new surfaces with a switch of their own.
+    static func lively(look: Bool, chosen: Bool) -> Bool { look && chosen }
 }
 
 /// What the gate asks besides the window: the switch in Settings and the two ways of saving power.
 @MainActor final class FeelState: ObservableObject {
     static let shared = FeelState(saved: UserDefaults.standard.object(forKey: key) as? Bool,
                                   lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled,
-                                  save: { if !HelperClient.readOnly { UserDefaults.standard.set($0, forKey: key) } })
-    nonisolated static let key = "depthFollowsPointer"
+                                  lively: UserDefaults.standard.object(forKey: livelyKey) as? Bool,
+                                  save: { if !HelperClient.readOnly { UserDefaults.standard.set($0, forKey: key) } },
+                                  saveLively: { if !HelperClient.readOnly { UserDefaults.standard.set($0, forKey: livelyKey) } })
+    nonisolated static let key = "depthFollowsPointer", livelyKey = "livelyLook"
 
     @Published var wanted: Bool { didSet { if wanted != oldValue { store(wanted) } } }
+    /// Honeycomb and star sliders, on unless they were switched off.
+    @Published var lively: Bool { didSet { if lively != oldValue { storeLively(lively) } } }
     @Published private(set) var lowPower: Bool
     /// "Read less often on battery" is on, and the Mac runs on its battery.
     @Published private(set) var readingLess = false
     /// Low Power Mode counts whoever switched it on, PerfLimiter's own CPU limit included.
     var saving: Bool { lowPower || readingLess }
 
-    private let store: (Bool) -> Void
+    private let store: (Bool) -> Void, storeLively: (Bool) -> Void
     private var token: NSObjectProtocol?
 
-    init(saved: Bool?, lowPower: Bool, save: @escaping (Bool) -> Void) {
+    init(saved: Bool?, lowPower: Bool, lively: Bool? = nil, save: @escaping (Bool) -> Void, saveLively: @escaping (Bool) -> Void = { _ in }) {
         wanted = saved ?? true
+        self.lively = lively ?? true
         self.lowPower = lowPower
-        store = save
+        store = save; storeLively = saveLively
         token = NotificationCenter.default.addObserver(forName: .NSProcessInfoPowerStateDidChange, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.set(lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled) }
         }

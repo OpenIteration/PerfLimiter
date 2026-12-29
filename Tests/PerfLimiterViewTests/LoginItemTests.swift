@@ -77,4 +77,13 @@ private func fresh(_ body: (Pretend, UserDefaults, LoginItem) throws -> Void) re
         #expect(!LoginItem.preselect(bundlePath: "/Users/x/Downloads/PerfLimiter.app", home: "/Users/x"))
         #expect(!LoginItem.preselect(bundlePath: "/ApplicationsOld/PerfLimiter.app", home: "/Users/x"))
     }
+
+    /// The program that runs these tests was once left in the login items and opened a Terminal window at every login.
+    @Test func onlyTheAppItselfOpensAtLogin() {
+        #expect(SystemLoginService.isApp(path: "/Applications/PerfLimiter.app", id: "com.perflimiter.app"))
+        #expect(!SystemLoginService.isApp(path: "/Library/Developer/CommandLineTools/usr/libexec/swift/pm", id: "com.apple.swiftpm-testing-helper"))
+        #expect(!SystemLoginService.isApp(path: "/tmp/panel", id: nil))
+        #expect(throws: SystemLoginService.NotTheApp.self) { try SystemLoginService().register() }
+        #expect(SystemLoginService().status == .off)
+    }
 }

@@ -129,6 +129,17 @@ plctl battery                      # charge, capacity, cycles, condition (read-o
 `--minutes` (1 to 720, 60 by default) ends what `plctl` switched on only while the PerfLimiter app is not running;
 an open app keeps it until it quits.
 
+## New in 2.7.0
+
+<p align="center"><img src="docs/images/lively.webp" width="760" alt="The panel and two pages of Settings: readings as coloured hexagons, and thick sliders with stars for the CPU and the GPU, both named Balanced"></p>
+<p align="center"><sub>Drawn off screen by the app itself. The Mac, its readings and the apps are invented.</sub></p>
+
+- **Star sliders** for the CPU, the GPU, the fans and an app's budget, with the name of the level above the CPU and GPU ones.
+- **Honeycomb:** the readings are hexagons that open the control behind them, in the panel and at the top of **Settings → Now**.
+- **Settings → General → Honeycomb and star sliders** brings the earlier look back. No limit works differently.
+
+Tested with invented readings and a pretend helper, not yet by hand in a real window. [CHANGELOG.md](CHANGELOG.md)
+
 ## New in 2.6.0
 
 - **See what is active, and stop just that.** **What goes back, what stays?** under **Limit performance** says it before you press.

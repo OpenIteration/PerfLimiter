@@ -44,6 +44,7 @@ listed [below](#where-things-are-kept).
 | Says before you press what each way to stop gives back and what stays | Panel, **What goes back, what stays?**; **General** | `StopPreview.swift`, `StopPreviewViews.swift` | All | – | `MacStateTests`, `WholeAppStopTests` · unit, simulated | new |
 | Gives everything back | Panel, **Restore everything**; ⇧⌘R | `Lifecycle.swift`, `Recovery.swift` | All | `journal.json` | `RestoreTests`, `RecoveryTests`, `WholeAppTests`, `WholeAppStopTests` · simulated; M4 Max | changed |
 | Gives everything back and quits | Panel, **Quit & restore** | `AppModel.swift` | All | – | No test of quitting itself. M4 Max | 2.5.0 |
+| Readings as a honeycomb, thick star sliders, and a head on most Settings pages (since 2.7.0) | Panel; **Settings**; **General → Honeycomb and star sliders** | `Honeycomb.swift`, `LivelyLook.swift`, `PageHead.swift`, `Feel.swift` | All | `livelyLook` | `StarSliderTests`, `LevelNameTests`, `HoneyPlanTests` · unit, drawn off screen | new |
 | Keeps its place and size; draws only while it can be seen | – | `PanelFrame.swift`, `PanelFit.swift`, `WindowVisibility.swift` | All | – | `PanelFrameTests`, `VisibilityTests` · unit | changed |
 | First run in three steps | Panel | `Onboarding.swift` | All | `didSetupLoginItem` | `OnboardingTests`, `LoginChoiceTests` · unit, simulated | new |
 

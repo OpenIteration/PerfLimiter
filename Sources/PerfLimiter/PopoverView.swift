@@ -7,6 +7,12 @@ struct PopoverView: View {
     @EnvironmentObject var model: AppModel
     @Environment(\.openSettings) private var openSettings
     @StateObject private var onNow = ActiveNowPlace()
+    @ObservedObject private var feel = FeelState.shared
+    @Environment(\.colorSchemeContrast) private var contrast
+    /// This view sets the look for what is inside it, so for its own choice it asks the same gate.
+    private var lively: Bool {
+        FeelGate.lively(look: FeelGate.look(wanted: feel.wanted, strongContrast: contrast == .increased || SystemLook.forcedContrast), chosen: feel.lively)
+    }
 
     var body: some View {
         Group {
@@ -70,8 +76,13 @@ struct PopoverView: View {
             if let t = model.reminderText { ReminderBanner(text: t) }
             if model.checking { Label("Checking this Mac… (Settings → Check)", systemImage: "checkmark.seal").scaledFont(.system(size: 11)).foregroundStyle(Ink.muted) }
             // Readouts. A warning below takes the graphs' place, so the panel still fits a small screen.
-            if !model.overclockAsking && !model.extraBrightness.asking { graphs }
-            smallReadings
+            if lively && !model.overclockAsking && !model.extraBrightness.asking {
+                Honeycomb(cells: HoneyCell.all(model))
+                belowGraphs
+            } else {
+                if !model.overclockAsking && !model.extraBrightness.asking { graphs }
+                smallReadings
+            }
             Divider()
             // The apps, each budget with its time left and Release now.
             AppsSection(apps: model.apps)
@@ -273,15 +284,18 @@ struct PopoverView: View {
                 case .memory: memoryMeter(s).opensControl(.meter(m))
                 }
             }
-            HStack {
-                if let why = model.optimizeOn ? model.optimizeDecision?.why : nil {
-                    Text(why).scaledFont(.system(size: 10)).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
-                }
-                Spacer(minLength: 0)
-                Button { model.openSettings(tab: "monitor") } label: { HStack(spacing: 2) { Text("All Readings"); Image(systemName: "chevron.right").scaledFont(.system(size: 9, weight: .semibold)) } }
-                    .quietBubble().scaledFont(.system(size: 11.5)).accessibilityLabel("Show all readings")
-                    .help("Every reading with its graph, in Settings → Now.")
+            belowGraphs
+        }
+    }
+    private var belowGraphs: some View {
+        HStack {
+            if let why = model.optimizeOn ? model.optimizeDecision?.why : nil {
+                Text(why).scaledFont(.system(size: 10)).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
             }
+            Spacer(minLength: 0)
+            Button { model.openSettings(tab: "monitor") } label: { HStack(spacing: 2) { Text("All Readings"); Image(systemName: "chevron.right").scaledFont(.system(size: 9, weight: .semibold)) } }
+                .quietBubble().scaledFont(.system(size: 11.5)).accessibilityLabel("Show all readings")
+                .help("Every reading with its graph, in Settings → Now.")
         }
     }
     private func aneMeter(_ s: TelemetrySample) -> some View {

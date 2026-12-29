@@ -88,7 +88,13 @@ struct GPUMemoryPicker: View {
 struct GPUMemorySlider: View {
     @EnvironmentObject var model: AppModel
     var range: GPUMemoryRange
-    var body: some View {
+    @Environment(\.livelyLook) private var lively
+    var body: some View { if lively { stars } else { plain } }
+    private var stars: some View {
+        StarSlider(label: "GPU memory", spoken: "\((model.config.gpuMemoryMB ?? 0) / 1024) gigabytes", value: Double(model.config.gpuMemoryMB ?? range.recommendedMB) / 1024,
+                   range: Double(range.minMB) / 1024...Double(range.maxMB) / 1024, step: nil, keyStep: 1, tint: .gpu) { model.setGPUMemory(Int($0.rounded()) * 1024) }
+    }
+    private var plain: some View {
         Slider(value: Binding(get: { Double(model.config.gpuMemoryMB ?? range.recommendedMB) / 1024 }, set: { model.setGPUMemory(Int($0.rounded()) * 1024) }),
                in: Double(range.minMB) / 1024...Double(range.maxMB) / 1024)
             .tint(Palette.gpu)

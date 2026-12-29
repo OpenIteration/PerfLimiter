@@ -27,7 +27,10 @@ struct SettingsView: View {
                 .toolbar(removing: .sidebarToggle)
         } detail: {
             let page = SettingsPage.from(model.settingsTab)
-            content(page)
+            VStack(spacing: 0) {
+                PageHead(page: page)
+                content(page).frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
                 .landsOnSpots(model.workspace, page: page)
                 .modifier(QuietUnderPalette(workspace: model.workspace))
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -121,6 +124,7 @@ struct GeneralTab: View {
                 Picker("Text size", selection: $model.textSize) { ForEach(TextSize.allCases, id: \.self) { Text($0.title).tag($0) } }.spot(.looks)
                 Picker("Appearance", selection: $model.appearance) { ForEach(AppAppearance.allCases, id: \.self) { Text($0.title).tag($0) } }
                 DepthToggle()
+                LivelyToggle()
                 Text("These change PerfLimiter’s own windows, not macOS. Reduce Motion and Increase Contrast from System Settings are followed. The menu bar, window tabs and some system controls keep their usual size.")
                     .scaledFont(.caption).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
             } header: { Text("How PerfLimiter looks") }
@@ -321,11 +325,13 @@ private struct LimitsTab: View {
 
 struct MonitorTab: View {
     @EnvironmentObject var model: AppModel
+    @Environment(\.livelyLook) private var lively
     var body: some View {
         let s = model.sample
         ScrollView {
             VStack(spacing: 10) {
                 chipCard
+                if lively { Honeycomb(cells: HoneyCell.all(model), wide: true).padding(.vertical, 4) }
                 chart("CPU usage", Palette.cpu, model.cpuHistory.values, 1, String.localizedStringWithFormat("%.0f %%", s.cpuUsage * 100), inside: .cpuUse)
                 chart("GPU usage", Palette.gpu, model.gpuHistory.values, 1, String.localizedStringWithFormat("%.0f %%", s.gpuUsage * 100), inside: .gpuUse)
                 chart(s.cpuPowerEstimated ? "CPU power (≈ chip − GPU − Neural Engine)" : "CPU power", Palette.cpu, model.cpuPowerHistory.values, nil, power(.cpu), quality: s.quality(of: .cpu, now: Date()), estimated: s.cpuPowerEstimated, inside: .cpuPower)
