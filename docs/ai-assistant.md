@@ -111,7 +111,7 @@ PerfLimiter’s assistant without a window, so what drawing the page costs is no
 - 30 requests that were used while the instructions were written: 28 of 30 right in the last run. Earlier runs gave 24 to 27.
 - 20 other requests, asked once: 17 of 20. That is the fairer figure. Wrong were: “My fans are too loud” (it proposed faster fans), one memory size it called already set, and one game goal that would have changed nothing.
 - No command reached the pretend helper without a click in any run.
-- Since then PerfLimiter itself drops fan speeds that go the wrong way: no faster fans for “too loud”, no slower ones for “too hot”. And when a request names an app, a card with a GPU level says that it is for the whole Mac. The figures above are from before.
+- Since then PerfLimiter itself drops fan speeds that go the wrong way: no faster fans for “too loud”, no slower ones for “too hot”. And when a request names an app, a card with a GPU level says that it is for the whole Mac. The figures above are from before. Asked once more afterwards, it was 28 of 30 and 19 of 20; the second set is no longer new, because the fan rule was made after one of its misses.
 
 A small model also explains some things wrongly, for example which direction makes fans quieter. The values and texts on the card come from PerfLimiter and not from the model, so read the card. A larger model may do better; none was tried.
 
