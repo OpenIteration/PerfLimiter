@@ -46,8 +46,10 @@ extension AppModel {
 /// Shown where the controls are, for each one that was just reached for.
 struct ConsentRows: View {
     @EnvironmentObject var model: AppModel
+    /// One control alone, where only that one stands.
+    var only: ExperimentalControl? = nil
     var body: some View {
-        ForEach(ExperimentalControl.allCases.filter { model.consentAsked.contains($0) }, id: \.self) { c in
+        ForEach(ExperimentalControl.allCases.filter { model.consentAsked.contains($0) && (only == nil || only == $0) }, id: \.self) { c in
             VStack(alignment: .leading, spacing: 5) {
                 Label("\(c.title) is experimental. Use it on this Mac?", systemImage: "flask").scaledFont(.system(size: 11.5, weight: .semibold))
                 ForEach([c.risks, ExperimentalControl.tested, c.recovery], id: \.self) {

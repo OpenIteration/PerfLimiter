@@ -94,7 +94,7 @@ final class AppModel: ObservableObject {
     @Published var pageRates: PageRates?
     /// The most memory in use in any reading since PerfLimiter started.
     private(set) var memoryPeakGB = 0.0
-    @Published var settingsVisible = false { didSet { if settingsVisible != oldValue { visibilityChanged() } } }
+    @Published var settingsVisible = false { didSet { if settingsVisible != oldValue { if !settingsVisible { expert.gone() }; visibilityChanged() } } }
     let menuBar = MenuBarState()
     /// Asks the always-present menu-bar item to open the settings window (it owns the SwiftUI action).
     let openSettingsRequests = PassthroughSubject<Void, Never>()
@@ -249,6 +249,8 @@ final class AppModel: ObservableObject {
     private(set) lazy var replay = ReplayDesk(source: ReplaySource(history))
     /// From a reading to its part of the Mac and back (InsideLink.swift).
     private(set) lazy var inside = InsideLink(replay, pages: $settingsTab.eraseToAnyPublisher())
+    /// Expert Mode: off until it is entered from the panel.
+    private(set) lazy var expert = ExpertDesk(app: self)
     let historyFiles: HistoryFiles = {
         let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("PerfLimiter")
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)

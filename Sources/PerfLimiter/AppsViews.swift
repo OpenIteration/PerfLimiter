@@ -77,8 +77,7 @@ struct AppsSection: View {
         let warned = apps.warnings.contains { $0.id == i.id }, m = apps.managed[i.id], look = RuleLook.symbol(i, m, warned: warned, silent: apps.silent)
         return Button { apps.openWindow(i.id) } label: {
             HStack(spacing: 7) {
-                AppIcon(apps: apps, item: i)
-                Text(i.name).scaledFont(.system(size: 11.5)).lineLimit(1).truncationMode(.middle)
+                RunningAppSign(apps: apps, item: i, place: .menu, font: .system(size: 11.5))
                 Spacer(minLength: 4)
                 Text(AppText.percent(i.cores)).frame(width: 44 * textScale, alignment: .trailing)
                 Text(i.footprint.map { (i.partial ? "≥ " : "") + AppText.megabytes($0) } ?? "–").frame(width: 82 * textScale, alignment: .trailing)
@@ -87,6 +86,8 @@ struct AppsSection: View {
             .scaledFont(.system(size: 11.5).monospacedDigit()).padding(.vertical, 2.5).contentShape(Rectangle())
         }
         .buttonStyle(.plain).accessibilityElement(children: .ignore).accessibilityLabel(RuleLook.spoken(i, m, warned: warned, silent: apps.silent)).accessibilityHint("Opens CPU and memory settings for this app").accessibilityAddTraits(.isButton)
+        .accessibilityAction(named: "Quick controls") { apps.quick.openNow(CardTarget(id: i.id, place: .menu)) }
+        .onKeyPress(.rightArrow) { apps.quick.openNow(CardTarget(id: i.id, place: .menu)); return .handled }
     }
 }
 
@@ -187,6 +188,7 @@ struct AppsWindow: View {
                     ForEach(apps.windowOrder, id: \.self) { id in if let i = apps.item(id) { AppRowView(apps: apps, i: i, gpu: gpu).tag(id).listRowSeparator(.hidden) } }
                 }
                 .listStyle(.inset).onHover { apps.hovering = $0 }
+                .onKeyPress(.rightArrow) { guard let id = apps.selected else { return .ignored }; apps.quick.openNow(CardTarget(id: id, place: .window)); return .handled }
             }
             SeveralBudgetsButton(apps: apps).padding(.horizontal, 10).padding(.vertical, 4)
             Divider(); footer
@@ -252,8 +254,8 @@ private struct AppRowView: View {
         let warned = apps.warnings.contains { $0.id == i.id }, m = apps.managed[i.id], look = RuleLook.symbol(i, m, warned: warned, silent: apps.silent)
         HStack(spacing: 0) {
             HStack(spacing: 8) {
-                AppIcon(apps: apps, item: i, size: 20)
-                Text(i.name).lineLimit(1).truncationMode(.middle)
+                if i.background, i.bundleID.isEmpty { AppIcon(apps: apps, item: i, size: 20); Text(i.name).lineLimit(1).truncationMode(.middle) }
+                else { RunningAppSign(apps: apps, item: i, place: .window, size: 20, gap: 8, chosen: prominence == .increased) }
                 if i.pinned { Image(systemName: "pin.fill").scaledFont(.system(size: 8)).foregroundStyle(.secondary) }
                 Spacer(minLength: 4)
                 if textScale <= 1 { CPUSpark(values: apps.history[i.id]?.recentCores ?? []) }
@@ -265,6 +267,7 @@ private struct AppRowView: View {
         }
         .scaledFont(.system(size: 12).monospacedDigit()).padding(.vertical, 2)
         .accessibilityElement(children: .ignore).accessibilityLabel(RuleLook.spoken(i, m, warned: warned, silent: apps.silent) + (i.gpu.map { ", GPU \(Int($0)) milliseconds per second" } ?? ""))
+        .accessibilityAction(named: "Quick controls") { apps.quick.openNow(CardTarget(id: i.id, place: .window)) }
         .contextMenu {
             if !i.bundleID.isEmpty { Button(i.pinned ? "Unpin" : "Pin to the top") { apps.togglePin(i) } }
             if i.budget { Button("Release now") { apps.release(i.id) } }

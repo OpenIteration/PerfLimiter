@@ -170,7 +170,7 @@ public enum GoalPlanner {
     }
 }
 
-/// Apple's own Charge Limit. PerfLimiter only says where it is: there is no public way for an app to set it.
+/// Apple's own Charge Limit, and where it is. An app cannot set it directly; ChargeLimit.swift has the two ways around that.
 /// Source: https://support.apple.com/en-us/102338 (read 22 December 2026).
 public enum AppleChargeLimit {
     public static let helpURL = "https://support.apple.com/en-us/102338"
@@ -178,7 +178,7 @@ public enum AppleChargeLimit {
     public static func offered(major: Int, minor: Int) -> Bool { major > 26 || major == 26 && minor >= 4 }
     public static func text(major: Int, minor: Int) -> String {
         offered(major: major, minor: minor)
-            ? "macOS has its own charge limit on this Mac: Open Battery Settings, click the info button next to Charging and choose 80 to 100 %. macOS keeps it, also when PerfLimiter is closed. Lower than 80 % isn’t offered. The reminder below can tell you earlier, but it doesn’t stop charging."
+            ? "macOS has its own charge limit on this Mac: Open Battery Settings, click the info button next to Charging and choose 80 to 100 %. macOS keeps it, also when PerfLimiter is closed. Lower than 80 % isn’t offered. For lower values see Maximum charge above. The reminder below doesn’t stop charging."
             : "Apple’s own charge limit (80 to 100 %) needs macOS Tahoe 26.4 or later. On this macOS you can use the reminder below and unplug yourself, and leave Optimized Battery Charging on."
     }
 }
@@ -206,5 +206,5 @@ public struct ChargingFeature: Equatable, Sendable {
                             detail: "A notification at the level you pick. It does not stop or start charging.", label: "Remind me"),
         ]
     }
-    public static let unreadable = "PerfLimiter cannot read whether Apple's features are on, or which limits this Mac offers. Battery Settings shows that."
+    public static let unreadable = "PerfLimiter cannot read from macOS whether Apple's features are on, or which limit is set there. Battery Settings shows that."
 }

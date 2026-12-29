@@ -114,7 +114,7 @@ Its requests are marked automatic: the helper will not take back a control you c
 for an automatic request. Moving a PerfLimiter slider ends Optimize.
 
 **Charge reminder.** "70 % reminder · Charging will continue." It is a notification, not a
-charge limit: PerfLimiter does not stop charging, drain the battery or keep the Mac awake. It
+charge limit: it does not stop charging, drain the battery or keep the Mac awake. It
 notifies once when the charge rises to your level on the power adapter and arms again only
 after the charge has dropped five points below it. Without notification permission it appears
 only in the menu-bar panel.

@@ -34,6 +34,12 @@ public struct BatteryReading: Sendable {
         return r
     }
     public var hasArrived: Bool { takenAt != .distantPast }
+    /// What the battery does now, as macOS reports it; nil before a reading and without a battery.
+    public var chargingWords: String? {
+        guard hasArrived, facts.hasBattery else { return nil }
+        if isCharging { return "Charging" }
+        return onAC ? (fullyCharged ? "Full, on the power adapter" : "Not charging, on the power adapter") : "On battery"
+    }
     /// The app reads at least every 15 s; a reading this old means reading has stopped working
     /// (or the Mac has just woken), and nothing is decided from it.
     public static let staleAfter: TimeInterval = 120

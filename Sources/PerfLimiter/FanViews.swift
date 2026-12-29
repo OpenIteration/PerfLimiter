@@ -92,7 +92,7 @@ struct FanPanelRow: View {
         let live = model.sample.fanRPM
         VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: 6) {
-                Image(systemName: "fanblades.fill").foregroundStyle(FanInk.fan).signColumn().signBubble(FanInk.fan)
+                FanRotor(turning: model.fanTurning, side: 14, ink: FanInk.fan, read: model.sample.date).signColumn().signBubble(FanInk.fan)
                 Text(model.fans.count == 1 ? "Fan" : "Fans").scaledFont(.system(size: 12, weight: .medium))
                 Spacer()
                 FanModePicker().controlSize(.small)

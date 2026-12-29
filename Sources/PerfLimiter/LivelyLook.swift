@@ -1,4 +1,4 @@
-// LivelyLook.swift: the lively look: thick sliders with stars in them, a name for each level, and the switch for both.
+// LivelyLook.swift: the lively look: slim sliders with stars in them, a name for each level, and the switch for both.
 //
 // It keeps the rules of Feel.swift. The stars are small layers that Core Animation moves by itself. They twinkle once when a
 // slider comes up or its level changes, and go on only while the pointer is on it or a hand holds it. At rest nothing is drawn.
@@ -21,7 +21,7 @@ struct LivelyToggle: View {
     @ObservedObject var feel = FeelState.shared
     var body: some View {
         Toggle("Honeycomb and star sliders", isOn: $feel.lively)
-            .help("The readings of the menu-bar window stand in a honeycomb, and the sliders are thick, with stars in them. Off: the cards and thin sliders from before. Nothing moves with Reduce Motion or in Low Power Mode, and Increase Contrast keeps the plain controls.")
+            .help("The readings of the menu-bar window stand in a honeycomb, and the sliders have stars in them. Off: the cards and thin sliders from before. Nothing moves with Reduce Motion or in Low Power Mode, and Increase Contrast keeps the plain controls.")
             .disabled(!feel.wanted)
     }
 }
@@ -63,7 +63,9 @@ struct StarTint: Equatable {
 // MARK: - sizes and places
 
 enum StarSize {
-    static let track: CGFloat = 20, knob: CGFloat = 24, height: CGFloat = 28
+    static let track: CGFloat = 10, knob: CGFloat = 16, height: CGFloat = 28
+    /// Slim to look at, as easy to take as before: this much around the middle of the knob belongs to it.
+    static let grab: CGFloat = 24
     /// The middle of the knob for a share of the way, and back again.
     static func x(share: Double, width: CGFloat) -> CGFloat { knob / 2 + CGFloat(min(1, max(0, share))) * max(0, width - knob) }
     static func share(x: CGFloat, width: CGFloat) -> Double { width > knob ? min(1, max(0, Double((x - knob / 2) / (width - knob)))) : 0 }
@@ -83,7 +85,7 @@ struct Star: Equatable {
         func next() -> Double { seed = seed &* 6364136223846793005 &+ 1442695040888963407; return Double(seed >> 40) / Double(1 << 24) }
         return (0..<26).map { i in
             let large = i % 5 == 2
-            return Star(x: (CGFloat(i) + 0.2 + 0.6 * next()) / 26, y: 0.18 + 0.64 * next(), size: large ? 6 + 2.5 * next() : 1.3 + 1.1 * next(), large: large, delay: next())
+            return Star(x: (CGFloat(i) + 0.2 + 0.6 * next()) / 26, y: 0.18 + 0.64 * next(), size: large ? 4 + 1.5 * next() : 1 + 0.6 * next(), large: large, delay: next())
         }
     }()
 }
@@ -96,6 +98,8 @@ final class StarSliderView: NSSlider {
     var step: Double?, name = "", spoken = ""
     /// How far an arrow key and VoiceOver go.
     var keyStep = 1.0
+    /// Where so many steps from a place lead, for a track whose steps are not all of the same length.
+    var keyed: ((Double, Double) -> Double)?
     var tint = StarTint.cpu { didSet { if tint != oldValue { paint() } } }
     /// Twinkling is allowed: the gate of Feel.swift.
     var moves = false { didSet { if moves != oldValue, !moves { rest() } } }
@@ -124,7 +128,7 @@ final class StarSliderView: NSSlider {
             stars.append(l); fill.addSublayer(l)
         }
         knob.backgroundColor = CGColor(gray: 1, alpha: 1)
-        knob.shadowColor = CGColor(gray: 0, alpha: 1); knob.shadowOpacity = 0.32; knob.shadowRadius = 2.5; knob.shadowOffset = CGSize(width: 0, height: 1)
+        knob.shadowColor = CGColor(gray: 0, alpha: 1); knob.shadowOpacity = 0.32; knob.shadowRadius = 1.75; knob.shadowOffset = CGSize(width: 0, height: 0.75)
         for l in [groove, sign, fill, knob] { layer?.addSublayer(l) }
         addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self))
     }
@@ -132,6 +136,8 @@ final class StarSliderView: NSSlider {
 
     override var isFlipped: Bool { true }
     override var intrinsicContentSize: NSSize { NSSize(width: NSView.noIntrinsicMetric, height: StarSize.height) }
+    /// Older versions of macOS keep room around the picture of their own slider. This one draws its own, in the room it asks for.
+    override var alignmentRectInsets: NSEdgeInsets { NSEdgeInsetsZero }
     override var allowsVibrancy: Bool { false }
     override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); paint() }
     override func viewDidChangeBackingProperties() { super.viewDidChangeBackingProperties(); paint() }
@@ -173,7 +179,7 @@ final class StarSliderView: NSSlider {
             knob.shadowPath = CGPath(ellipseIn: knob.bounds, transform: nil)
             sign.contents = nil
             if let endSign, let image = NSImage(systemSymbolName: endSign, accessibilityDescription: nil)?
-                .withSymbolConfiguration(.init(pointSize: 11, weight: .semibold).applying(.init(hierarchicalColor: NSColor(white: dark ? 1 : 0, alpha: 0.5)))) {
+                .withSymbolConfiguration(.init(pointSize: 7.5, weight: .bold).applying(.init(hierarchicalColor: NSColor(white: dark ? 1 : 0, alpha: 0.5)))) {
                 sign.contents = image.layerContents(forContentsScale: scale); sign.contentsScale = scale
                 sign.frame = CGRect(x: w - StarSize.knob / 2 - image.size.width / 2, y: (bounds.height - image.size.height) / 2, width: image.size.width, height: image.size.height)
             }
@@ -212,7 +218,7 @@ final class StarSliderView: NSSlider {
         for (l, s) in zip(stars, Star.all) {
             let a = CABasicAnimation(keyPath: "opacity"); a.fromValue = Self.quiet(s); a.toValue = s.large ? 1 : 0.95
             let b = CABasicAnimation(keyPath: "transform.scale"); b.fromValue = 1; b.toValue = s.large ? 1.45 : 1.25
-            let c = CABasicAnimation(keyPath: "position.x"); c.byValue = s.large ? 5 : 9
+            let c = CABasicAnimation(keyPath: "position.x"); c.byValue = s.large ? 3 : 6
             let g = CAAnimationGroup(); g.animations = [a, b, c]; g.duration = 0.55 + 0.5 * s.delay
             g.beginTime = l.convertTime(CACurrentMediaTime(), from: nil) + 0.35 * s.delay
             g.autoreverses = true; g.repeatCount = count; g.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
@@ -235,8 +241,8 @@ final class StarSliderView: NSSlider {
     override func mouseDown(with e: NSEvent) {
         guard isEnabled else { return }
         let x = convert(e.locationInWindow, from: nil).x, k = knob.position.x
-        grip = abs(x - k) <= StarSize.knob / 2 ? x - k : 0          // taken beside its middle the knob does not jump
-        held = true; onHold?(true); attend(); swell(1.1)
+        grip = abs(x - k) <= StarSize.grab / 2 ? x - k : 0          // taken beside its middle the knob does not jump
+        held = true; onHold?(true); attend(); swell(1.12)
         follow(x)
     }
     override func mouseDragged(with e: NSEvent) { if held { follow(convert(e.locationInWindow, from: nil).x) } }
@@ -251,7 +257,7 @@ final class StarSliderView: NSSlider {
 
     private func follow(_ x: CGFloat) {
         let w = bounds.width, at = StarSize.x(share: StarSize.share(x: x - grip, width: w), width: w)
-        let jump = abs(at - knob.position.x) > StarSize.knob          // a click far from the knob: it glides there
+        let jump = abs(at - knob.position.x) > StarSize.grab          // a click far from the knob: it glides there
         handX = at
         set(StarSize.value(share: StarSize.share(x: at, width: w), range: minValue...max(minValue, maxValue), step: step), byHand: true)
         place(moving: jump)
@@ -274,7 +280,7 @@ final class StarSliderView: NSSlider {
     }
     func go(_ steps: Double) {
         guard isEnabled else { return }
-        set(min(maxValue, max(minValue, doubleValue + steps * keyStep)))
+        set(min(maxValue, max(minValue, keyed?(doubleValue, steps) ?? doubleValue + steps * keyStep)))
         place(moving: true); twinkleOnce()
     }
 
@@ -321,6 +327,7 @@ private final class StarCell: NSSliderCell {
 struct StarSlider: NSViewRepresentable {
     let label: String, spoken: String, value: Double, range: ClosedRange<Double>
     var step: Double? = nil, keyStep: Double, tint: StarTint, endSign: String? = nil
+    var keyed: ((Double, Double) -> Double)? = nil
     var onHold: (Bool) -> Void = { _ in }
     let onChange: (Double) -> Void
     @Environment(\.isEnabled) private var enabled
@@ -330,7 +337,7 @@ struct StarSlider: NSViewRepresentable {
     func updateNSView(_ v: StarSliderView, context: Context) { update(v) }
     private func update(_ v: StarSliderView) {
         v.minValue = range.lowerBound; v.maxValue = range.upperBound
-        v.step = step; v.keyStep = keyStep; v.tint = tint; v.endSign = endSign
+        v.step = step; v.keyStep = keyStep; v.keyed = keyed; v.tint = tint; v.endSign = endSign
         v.name = label; v.spoken = spoken
         v.onChange = onChange; v.onHold = onHold
         v.moves = level > .still

@@ -93,6 +93,7 @@ struct PopoverView: View {
             }
             .disabled(model.checking)
             details
+            ExpertRow(expert: model.expert)
         }
         .padding(14)
         .frame(width: width)
@@ -357,8 +358,7 @@ struct PopoverView: View {
                     .help("Memory in use. The memory itself is using \(s.dramPowerW.watts) right now.")
             }
         case .fans:
-            let rpm = s.fanRPM.max() ?? 0
-            stat("fanblades.fill", .secondary, rpm < 1 ? "off" : String.localizedStringWithFormat("%.0f rpm", rpm), rpm < 1 ? "Fan" : "", name)
+            FanNow(sample: s) { f in stat("fanblades.fill", .secondary, f.words, f.turns > 0 ? "" : "Fan", name, fan: f, read: s.date) }
         case .battery:
             stat(s.batteryCharging ? "battery.100percent.bolt" : "battery.75percent", .secondary,
                  String.localizedStringWithFormat("%.0f %%", s.batteryPercent * 100), s.batteryCharging ? "charging" : s.onAC && !short ? "plugged in" : "", name, more: s.batteryCharging ? "charging" : s.onAC ? "plugged in" : "")
@@ -366,16 +366,16 @@ struct PopoverView: View {
         }
     }
     /// `name` and `more` are for VoiceOver, which is told what the short row leaves out.
-    private func stat(_ symbol: String, _ color: Color, _ value: String, _ label: String, _ name: String, more: String = "") -> some View {
+    private func stat(_ symbol: String, _ color: Color, _ value: String, _ label: String, _ name: String, more: String = "", fan: FanTurning? = nil, read: Date? = nil) -> some View {
         HStack(spacing: 4) {
-            Image(systemName: symbol).foregroundStyle(color).scaledFont(.system(size: 10))
+            if let fan { FanRotor(turning: fan, side: 11, ink: color, read: read) } else { Image(systemName: symbol).foregroundStyle(color).scaledFont(.system(size: 10)) }
             Text(value).scaledFont(.system(size: 11, weight: .semibold).monospacedDigit())
                 .lineLimit(1).minimumScaleFactor(0.75)
             if !label.isEmpty { Text(label).scaledFont(.system(size: 10)).foregroundStyle(Ink.muted).lineLimit(1).fixedSize() }
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(name)
-        .accessibilityValue(more.isEmpty ? value : value + ", " + more)
+        .accessibilityValue(fan == .unknown ? "no reading" : more.isEmpty ? value : value + ", " + more)
     }
 
     private var details: some View {

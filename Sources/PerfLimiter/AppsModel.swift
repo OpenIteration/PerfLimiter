@@ -35,6 +35,11 @@ struct ManagedApp: Equatable {
     struct Before: Equatable { var budget: CPUBudget?; var alert: MemoryAlertRule?; var seconds: Double? }
     /// The rule the helper last took. After a refusal this one is still in force.
     var accepted: AppRule?
+    /// When the budget in force ends, by this app's clock.
+    var endsAt: Double?
+    /// A rule that took over the rest of an earlier one's time, and the time that was chosen for it then.
+    var chosen: Chosen?
+    struct Chosen: Equatable { var rule: UUID; var seconds: Double }
     var hasBudget: Bool { rule != nil }
     /// Asked for, but the helper cannot hold it at the moment.
     var isFailing: Bool { rule != nil && status?.state == .failed }
@@ -75,10 +80,13 @@ final class AppsModel: ObservableObject {
     @Published private(set) var saved: [String: SavedApp] = [:]
     @Published var searchWanted = 0
     @Published private(set) var now = 0.0
-    var menuVisible = false { didSet { if menuVisible != oldValue { visibilityChanged(menuVisible) } } }
-    var windowVisible = false { didSet { if windowVisible != oldValue { visibilityChanged(windowVisible); app.activityChanged() } } }
-    /// The pointer is over a list: rows stay where they are.
-    var hovering = false
+    var menuVisible = false { didSet { if menuVisible != oldValue { if !menuVisible { quick.gone(.menu) }; visibilityChanged(menuVisible) } } }
+    var windowVisible = false { didSet { if windowVisible != oldValue { if !windowVisible { quick.gone(.window) }; visibilityChanged(windowVisible); app.activityChanged() } } }
+    /// The pointer is over a list, or the card of a row is open: rows stay where they are.
+    var hovering: Bool { get { pointed || quick.isOpen } set { pointed = newValue } }
+    private var pointed = false
+    /// The small card beside a row.
+    lazy var quick = QuickCard(apps: self)
 
     let logicalCPUs = ProcessInfo.processInfo.activeProcessorCount
     let installed = ProcessInfo.processInfo.physicalMemory
@@ -115,7 +123,8 @@ final class AppsModel: ObservableObject {
         for n in [NSWorkspace.didLaunchApplicationNotification, NSWorkspace.didTerminateApplicationNotification] {
             tokens.append(c.addObserver(forName: n, object: nil, queue: .main) { [weak self] note in
                 let started = n == NSWorkspace.didLaunchApplicationNotification ? (note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?.processIdentifier : nil
-                MainActor.assumeIsolated { self?.catalogAt = -.infinity; if let started { self?.launched(started) } }
+                let ended = n == NSWorkspace.didTerminateApplicationNotification ? (note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?.processIdentifier : nil
+                MainActor.assumeIsolated { self?.catalogAt = -.infinity; if let started { self?.launched(started) }; if let ended { self?.quick.ended(pid: ended) } }
             })
         }
         tokens.append(c.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
@@ -165,6 +174,7 @@ final class AppsModel: ObservableObject {
     /// Once a second from the app's own timer.
     func tick() {
         ticks += 1; if example { return }
+        quick.tick()
         let visible = menuVisible || windowVisible
         if visible || (monitoring && ticks % 3 == 0) { look() } else if alertCount > 0, ticks % 2 == 0 { look() }
         if session != 0, managed.values.contains(where: { $0.rule != nil }), ticks % (visible ? 1 : 3) == 0 { askHelper() }
@@ -205,6 +215,7 @@ final class AppsModel: ObservableObject {
         catalog = list.filter { e in !roots.contains { e.instance.bundlePath != $0 && e.instance.bundlePath.hasPrefix($0 + "/") } }
         let alive = Set(catalog.map(\.instance.main))
         for id in managed.keys where !alive.contains(id) { forget(id) }
+        quick.keep(alive)
         if let s = selected, !alive.contains(s) { selected = nil }
         history = history.filter { alive.contains($0.key) }
         let used = Set(catalog.map(\.instance.bundlePath)); icons = icons.filter { used.contains($0.key) }
@@ -216,7 +227,7 @@ final class AppsModel: ObservableObject {
     }
 
     private func look() {
-        guard !example, !looking else { return }
+        guard !example, !pretended, !looking else { return }
         refreshCatalog(); looking = true; lookNumber += 1
         let number = lookNumber, entries = catalog, wanted = selected, excluded = app.config.excludedApps, background = windowVisible && filter == .background
         let sampler = sampler
@@ -268,6 +279,7 @@ final class AppsModel: ObservableObject {
     // MARK: choosing and editing
 
     func select(_ id: ProcessIdentity?) {
+        quick.close()
         guard id != selected else { return }
         selected = id; parts = []; loadDraft(); if id != nil { look() }
     }
@@ -289,14 +301,20 @@ final class AppsModel: ObservableObject {
         draft.cpuOn = true; draft.cpuUnit = .cores; draft.cpuText = AppText.number(cores); draft.seconds = 900
     }
 
-    private func loadDraft() {
-        guard let id = selected else { baseDraft = AppDraft(); draft = baseDraft; return }
+    private func loadDraft() { baseDraft = freshDraft(); draft = baseDraft }
+    private func freshDraft() -> AppDraft {
+        guard let id = selected else { return AppDraft() }
         let m = managed[id]
-        baseDraft = AppDraft(budget: m?.rule?.budget, alert: m?.alert, seconds: m?.seconds)
+        var d = AppDraft(budget: m?.rule?.budget, alert: m?.alert, seconds: m?.seconds)
         if m?.alert == nil, let f = item(id)?.footprint {                     // a sensible number to start from; still switched off
-            baseDraft.memoryText = AppText.number(max(500, (Double(f) * 1.5 / 5e8).rounded(.up) * 500))
+            d.memoryText = AppText.number(max(500, (Double(f) * 1.5 / 5e8).rounded(.up) * 500))
         }
-        draft = baseDraft
+        return d
+    }
+    /// The quick card changed the budget under the editor: what is typed there stays, only what Cancel goes back to is new.
+    private func budgetChangedBeside(_ id: ProcessIdentity) {
+        guard selected == id else { return }
+        if isDirty { baseDraft = freshDraft() } else { loadDraft() }
     }
     func cancelEdit() { draft = baseDraft }
     func togglePin(_ i: AppListItem) {
@@ -335,12 +353,12 @@ final class AppsModel: ObservableObject {
         if budget != nil, m.rule == nil, budgetCount >= AppRuleBook.maxRules { m.note = Self.full; managed[i.id] = m; mark(); return false }
         m.before = undoable ? .init(budget: m.rule?.budget, alert: m.alert, seconds: m.seconds) : nil
         m.note = nil; m.last = nil; m.seconds = seconds
-        let had = m.rule
+        let had = m.rule, hadSeconds = had.flatMap { r in m.chosen?.rule == r.id ? m.chosen?.seconds : r.seconds }
         if had == nil, budget != nil { m.coresBefore = history[i.id]?.mean(last: 30)?.cores }
         if let budget {
             // A new choice gets a new id, so its time starts now and a late answer to the old one cannot be mistaken for it.
-            if had?.budget != budget || had?.seconds != seconds || m.status?.state.isLive == false { m.rule = AppRule(target: m.target, budget: budget, seconds: seconds); m.status = nil; m.sending = true }
-        } else { m.rule = nil; m.status = nil; m.sending = had != nil }
+            if had?.budget != budget || hadSeconds != seconds || m.status?.state.isLive == false { m.rule = AppRule(target: m.target, budget: budget, seconds: seconds); m.status = nil; m.sending = true; m.endsAt = seconds.map { Self.clock() + $0 }; m.chosen = nil }
+        } else { m.rule = nil; m.status = nil; m.sending = had != nil; m.endsAt = nil; m.chosen = nil }
         if m.alert != alert {
             if let alert, m.alert != nil { m.alertState.thresholdChanged(to: alert, installed: installed, current: i.footprint) } else { m.alertState = MemoryAlertState() }
         }
@@ -352,21 +370,38 @@ final class AppsModel: ObservableObject {
         if had != m.rule { push(automatic: automatic) } else { drop(i.id) }
         return true
     }
+    /// The budget of the quick card. It changes the CPU budget of this one running copy and nothing else: a memory alert keeps its
+    /// limit, its time and its warning, and time that was already running goes on. The new rule, or nil when nothing was sent.
+    func setQuick(_ i: AppListItem, budget: CPUBudget, endsAt: Double? = nil, chosen: Double? = nil) -> AppRule? {
+        if example { return nil }
+        var m = managed[i.id] ?? ManagedApp(target: AppTarget(main: i.id, bundleID: i.bundleID), name: i.name, path: i.path)
+        if m.rule == nil, budgetCount >= AppRuleBook.maxRules { m.note = Self.full; managed[i.id] = m; mark(); return nil }
+        if m.rule == nil { m.coresBefore = history[i.id]?.mean(last: 30)?.cores }
+        let r = AppRule(target: m.target, budget: budget, seconds: endsAt.map { max(1, $0 - Self.clock()) })
+        m.before = nil; m.note = nil; m.last = nil; m.status = nil; m.sending = true
+        m.rule = r; m.endsAt = endsAt; m.seconds = endsAt == nil ? nil : chosen; m.chosen = r.seconds.map { .init(rule: r.id, seconds: chosen ?? $0) }
+        managed[i.id] = m; ruleChangedAt[i.id] = Self.clock(); mark(); push(); budgetChangedBeside(i.id)
+        UserDefaults.standard.set(true, forKey: "apps.warned")
+        return r
+    }
     private static let full = "At most \(AppRuleBook.maxRules) apps can have a budget at the same time. Release one first. Nothing was applied."
     func undo(_ id: ProcessIdentity) { if let b = managed[id]?.before, let i = item(id), b.budget == nil || b.budget == managed[id]?.rule?.budget || helperCanBudget { set(i, budget: b.budget, alert: b.alert, seconds: b.seconds, undoable: false); if selected == id { loadDraft() } } }
     func retry(_ id: ProcessIdentity) {
         guard let i = item(id), i.lock == nil, helperCanBudget, let r = managed[id]?.last ?? managed[id]?.rule else { return }
         if managed[id]!.rule == nil, budgetCount >= AppRuleBook.maxRules { managed[id]!.note = Self.full; mark(); return }
         managed[id]!.rule = AppRule(target: r.target, budget: r.budget, seconds: r.seconds); managed[id]!.sending = true; managed[id]!.note = nil; managed[id]!.last = nil; managed[id]!.status = nil
+        managed[id]!.endsAt = r.seconds.map { Self.clock() + $0 }; managed[id]!.chosen = nil
         ruleChangedAt[id] = Self.clock(); mark(); push(); if selected == id { loadDraft() }
     }
     /// Ends the budget of one app; its alert and every other app stay.
-    func release(_ id: ProcessIdentity) {
+    func release(_ id: ProcessIdentity, keepingEdits: Bool = false) {
+        quick.released(id)
         guard managed[id]?.rule != nil else { return }
-        managed[id]!.rule = nil; managed[id]!.status = nil; managed[id]!.sending = true; managed[id]!.note = nil; managed[id]!.before = nil
-        mark(); push(); if selected == id { loadDraft() }
+        managed[id]!.rule = nil; managed[id]!.status = nil; managed[id]!.sending = true; managed[id]!.note = nil; managed[id]!.before = nil; managed[id]!.endsAt = nil; managed[id]!.chosen = nil
+        mark(); push(); if keepingEdits { budgetChangedBeside(id) } else if selected == id { loadDraft() }
     }
     func releaseAllBudgets() {
+        for id in managed.keys { quick.released(id) }
         for id in managed.keys where managed[id]!.rule != nil { managed[id]!.rule = nil; managed[id]!.status = nil; managed[id]!.sending = true; managed[id]!.note = nil }
         // Nothing to undo either: it would switch an older budget on.
         for id in managed.keys { managed[id]!.before = nil; drop(id) }
@@ -446,7 +481,7 @@ final class AppsModel: ObservableObject {
         for id in managed.keys {
             guard let r = managed[id]!.rule else { continue }
             let st = s.rules.first { $0.id == r.id } ?? { var x = AppRuleStatus(id: r.id, target: r.target, state: .refused); x.note = "The helper no longer holds this budget."; return x }()
-            if st.state.isLive || st.state == .failed { if managed[id]!.status != st { managed[id]!.status = st } }
+            if st.state.isLive || st.state == .failed { if managed[id]!.status != st { managed[id]!.status = st; managed[id]!.endsAt = st.secondsLeft.map { Self.clock() + $0 } } }
             else {
                 var note = st.note
                 if st.state == .expired {
@@ -484,10 +519,21 @@ final class AppsModel: ObservableObject {
     func isSaved(_ i: AppListItem) -> SavedApp? { saved[i.bundleID] }
     func save(_ i: AppListItem) {
         guard !i.bundleID.isEmpty, case .success(let c) = draft.check(logicalCPUs: logicalCPUs, installed: installed), c.budget != nil || c.alert != nil else { return }
-        let old = saved[i.bundleID], req = example ? "x" : Self.requirement(of: i.id.pid)
-        saved[i.bundleID] = SavedApp(bundleID: i.bundleID, name: i.name, path: i.path, requirement: req, budget: c.budget, alert: c.alert, seconds: draft.seconds, automatic: old?.requirement == req && req != nil && old?.automatic == true)
+        keep(i, budget: c.budget, alert: c.alert, seconds: draft.seconds)
+    }
+    /// Only the CPU budget that is in force: a saved alert stays with its time, and nothing is switched on.
+    func saveBudget(_ i: AppListItem) -> Bool {
+        guard !i.bundleID.isEmpty, let m = managed[i.id], let r = m.rule, m.accepted == r, !m.sending else { return false }
+        keep(i, budget: r.budget, alert: saved[i.bundleID]?.alert, seconds: saved[i.bundleID]?.seconds)
+        return true
+    }
+    private func keep(_ i: AppListItem, budget: CPUBudget?, alert: MemoryAlertRule?, seconds: Double?) {
+        let old = saved[i.bundleID], req = example ? "x" : requirementOf(i.id.pid)
+        saved[i.bundleID] = SavedApp(bundleID: i.bundleID, name: i.name, path: i.path, requirement: req, budget: budget, alert: alert, seconds: seconds, automatic: old?.requirement == req && req != nil && old?.automatic == true)
         store()
     }
+    /// The tests put another answer here: a made-up app has no signature.
+    lazy var requirementOf: (pid_t) -> String? = { Self.requirement(of: $0) }
     func removeSaved(_ bundleID: String) { saved[bundleID] = nil; store() }
     func setAutomatic(_ bundleID: String, _ on: Bool) { guard saved[bundleID]?.requirement != nil || !on else { return }; saved[bundleID]?.automatic = on; store() }
     func loadSaved(_ i: AppListItem) { if let s = saved[i.bundleID] { draft = AppDraft(budget: s.budget, alert: s.alert, seconds: s.seconds) } }
@@ -526,6 +572,7 @@ final class AppsModel: ObservableObject {
     // MARK: the window
 
     func openWindow(_ id: ProcessIdentity? = nil) {
+        quick.close()
         if let id { filter = .running; search = ""; if item(id)?.background == true { filter = .background }; select(id) }
         if window == nil {
             let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 860, height: 560), styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: true)
@@ -536,6 +583,9 @@ final class AppsModel: ObservableObject {
         NSApp.activate(ignoringOtherApps: true); window!.makeKeyAndOrderFront(nil)
     }
 
+    private var pretended = false
+    /// Made-up apps over a pretend helper, for the tests: from then on nothing is read from this Mac.
+    func pretend(_ items: [AppListItem]) { precondition(HelperClient.readOnly); pretended = true; self.items = items; reorder() }
     /// Used only for pictures and view tests.
     func fill(items: [AppListItem], managed: [ProcessIdentity: ManagedApp], warnings: [MemoryWarning], history: [ProcessIdentity: AppHistory], parts: [(id: ProcessIdentity, name: String, cores: Double?, bytes: UInt64?, controllable: Bool)], now: Double, selected: ProcessIdentity?) {
         precondition(example); self.items = items; self.managed = managed; self.warnings = warnings; self.history = history; self.parts = parts; self.now = now

@@ -18,6 +18,8 @@ struct HoneyCell: Identifiable {
     var estimated = false
     let spoken: String
     var name: String? = nil
+    /// A fan has a wheel that turns as fast as the fan, in place of the sign.
+    var fan: FanTurning? = nil, read: Date? = nil
     var id: PanelReading { reading }
 }
 
@@ -64,8 +66,10 @@ extension HoneyCell {
                 return HoneyCell(reading: .small(r), symbol: "laptopcomputer", title: "Mac use", value: s.systemPowerW.watts, color: .gray, ink: Ink.muted, spoken: "\(s.systemPowerW.watts), \(from), \(s.quality(of: .system, now: now).word). This is power used, not charging.", name: r.title)
             case .memory: return pinned.contains(.memory) ? nil : memory(.small(r))
             case .fans:
-                let rpm = s.fanRPM.max() ?? 0, words = rpm < 1 ? "off" : String.localizedStringWithFormat("%.0f rpm", rpm)
-                return HoneyCell(reading: .small(r), symbol: "fanblades.fill", title: rpm < 1 ? "Fan" : "rpm", value: rpm < 1 ? "off" : String.localizedStringWithFormat("%.0f", rpm), color: FanInk.fan, ink: FanInk.fan, spoken: words, name: r.title)
+                let f = model.fanTurning(s, now: now)
+                var title = "Fan", value = f.words
+                if case .turning(let rpm, _) = f { title = "rpm"; value = String.localizedStringWithFormat("%.0f", rpm) }
+                return HoneyCell(reading: .small(r), symbol: "fanblades.fill", title: title, value: value, color: FanInk.fan, ink: FanInk.fan, spoken: f.spoken, name: r.title, fan: f, read: s.date)
             case .battery:
                 let state = s.batteryCharging ? "charging" : s.onAC ? "plugged in" : "on battery"
                 return HoneyCell(reading: .small(r), symbol: s.batteryCharging ? "battery.100percent.bolt" : "battery.75percent", title: "Battery", value: percent(s.batteryPercent), note: s.batteryCharging ? "charging" : "",
@@ -133,6 +137,7 @@ private struct HoneyLayout: Layout {
 @MainActor private final class CellHover: ObservableObject { @Published var on = false }
 
 struct Honeycomb: View {
+    @EnvironmentObject var model: AppModel
     let cells: [HoneyCell]
     var wide = false
     @StateObject private var risen = Risen()
@@ -142,7 +147,7 @@ struct Honeycomb: View {
         let up = risen.up || level == .still
         HoneyLayout(wide: wide, scale: textScale) {
             ForEach(Array(cells.enumerated()), id: \.element.id) { i, cell in
-                HoneyButton(cell: cell)
+                HoneyButton(cell: cell, expert: model.expert)
                     .scaleEffect(up ? 1 : 0.7).opacity(up ? 1 : 0)
                     .animation(level > .still ? Feel.pop.animation.delay(Double(i) * 0.03) : nil, value: up)
             }
@@ -155,10 +160,11 @@ struct Honeycomb: View {
 private struct HoneyButton: View {
     @EnvironmentObject var model: AppModel
     let cell: HoneyCell
+    @ObservedObject var expert: ExpertDesk
     var body: some View {
-        let opens = cell.reading.opens(hasFan: model.chip.fanCount > 0, hasGPUCap: model.chip.hasGPUPowerCap)
+        let opens = expert.on ? "Opens it in the map of this Mac." : cell.reading.opens(hasFan: model.chip.fanCount > 0, hasGPUCap: model.chip.hasGPUPowerCap)
         Button { model.open(cell.reading) } label: { HoneyWords(cell: cell) }
-            .buttonStyle(HoneyStyle(cell: cell))
+            .buttonStyle(HoneyStyle(cell: cell) { [expert, reading = MachineReading(cell.reading)] lit in if expert.on || !lit { expert.hover(reading, lit) } })
             .help("\(cell.name ?? cell.title): \(cell.spoken)\n\(opens)")
             .accessibilityLabel(cell.name ?? cell.title).accessibilityValue(cell.spoken).accessibilityHint(opens)
             .contextMenu { ReadingMenu(reading: cell.reading) }
@@ -169,7 +175,11 @@ struct HoneyWords: View {
     let cell: HoneyCell
     var body: some View {
         VStack(spacing: 1) {
-            Image(systemName: cell.symbol).scaledFont(.system(size: 13, weight: .semibold)).foregroundStyle(cell.ink).frame(height: 15)
+            Group {
+                if let fan = cell.fan { FanRotor(turning: fan, side: 14, ink: cell.ink, read: cell.read) }
+                else { Image(systemName: cell.symbol).scaledFont(.system(size: 13, weight: .semibold)).foregroundStyle(cell.ink) }
+            }
+            .frame(height: 15)
             Text(cell.value).scaledFont(.system(size: 14, weight: .bold, design: .rounded).monospacedDigit()).contentTransition(.numericText()).lineLimit(1).minimumScaleFactor(0.6)
             Text(cell.note.isEmpty ? cell.title : "\(cell.title) · \(cell.note)").scaledFont(.system(size: 9, weight: .medium)).foregroundStyle(Ink.muted).lineLimit(1).minimumScaleFactor(0.75)
         }
@@ -180,9 +190,11 @@ struct HoneyWords: View {
 
 private struct HoneyStyle: ButtonStyle {
     let cell: HoneyCell
-    func makeBody(configuration: Configuration) -> some View { Cell(configuration: configuration, cell: cell) }
+    /// The pointer or the keyboard is on it.
+    let looked: (Bool) -> Void
+    func makeBody(configuration: Configuration) -> some View { Cell(configuration: configuration, cell: cell, looked: looked) }
     private struct Cell: View {
-        let configuration: Configuration, cell: HoneyCell
+        let configuration: Configuration, cell: HoneyCell, looked: (Bool) -> Void
         @StateObject private var hover = CellHover()
         @Environment(\.isFocused) private var focused
         @Environment(\.feelLevel) private var level
@@ -192,6 +204,7 @@ private struct HoneyStyle: ButtonStyle {
                 .background { HoneyPlate(cell: cell, lit: lit, pressed: configuration.isPressed, focused: focused) }
                 .contentShape(HexShape())
                 .onHover { [hover] in hover.on = $0 }
+                .onChange(of: hover.on || focused) { _, on in looked(on) }
                 .animation(level > .still ? Feel.pop.animation : nil, value: lit)
                 .animation(level > .still ? Feel.down : nil, value: configuration.isPressed)
         }

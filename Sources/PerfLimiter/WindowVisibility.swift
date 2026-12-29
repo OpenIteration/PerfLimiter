@@ -24,13 +24,15 @@ struct OnlyChanges {
 }
 
 struct WindowVisibilityReader: NSViewRepresentable {
+    /// The window was closed, not only covered.
+    var closed: (() -> Void)? = nil
     let onChange: (Bool) -> Void
 
-    func makeNSView(context: Context) -> Tracker { let v = Tracker(); v.onChange = onChange; return v }
-    func updateNSView(_ v: Tracker, context: Context) { v.onChange = onChange }
+    func makeNSView(context: Context) -> Tracker { let v = Tracker(); v.onChange = onChange; v.closed = closed; return v }
+    func updateNSView(_ v: Tracker, context: Context) { v.onChange = onChange; v.closed = closed }
 
     final class Tracker: NSView {
-        var onChange: ((Bool) -> Void)?
+        var onChange: ((Bool) -> Void)?, closed: (() -> Void)?
         private var tokens: [NSObjectProtocol] = []
         private var changes = OnlyChanges()
 
@@ -54,6 +56,7 @@ struct WindowVisibilityReader: NSViewRepresentable {
             let key = name == NSWindow.didBecomeKeyNotification || name == NSWindow.didBecomeMainNotification
             report(WindowShownRule.shown(closing: name == NSWindow.willCloseNotification, becameKey: key, isVisible: w.isVisible,
                                          occlusionVisible: w.occlusionState.contains(.visible)))
+            if name == NSWindow.willCloseNotification, let closed { DispatchQueue.main.async(execute: closed) }
         }
 
         private func report(_ v: Bool) {

@@ -61,6 +61,21 @@ private extension View {
         c.mouse(.leftMouseDown, x + 11); c.mouse(.leftMouseUp, x + 11)
         #expect(out.isEmpty && abs(s.knobX - x) < 0.5)
     }
+    /// Slim to look at, with the room of before for the hand.
+    @Test func slimButAsEasyToTake() throws {
+        #expect(StarSize.track == 10 && StarSize.knob == 16 && StarSize.height == 28 && StarSize.grab == 24)
+        #expect(Star.all.allSatisfy { ($0.large ? $0.size * 1.45 : $0.size * 1.25) <= StarSize.track }, "a star that twinkles stays in the track")
+        for off in [-11.5, 11.5] as [CGFloat] {
+            var out: [Int] = []
+            let c = Case(level(50) { out.append($0) }.lively()), s = try #require(c.slider), x = StarSize.x(share: 0.5, width: s.bounds.width)
+            #expect(s.bounds.height == 28)
+            c.mouse(.leftMouseDown, x + off); #expect(s.held && abs(s.knobX - x) < 0.5)
+            c.mouse(.leftMouseDragged, x + off + 6); #expect(abs(s.knobX - x - 6) < 0.5, "it goes on from where it was taken"); c.mouse(.leftMouseUp, x + off)
+            #expect(out.isEmpty)
+        }
+        let c = Case(level(50).lively()), s = try #require(c.slider), x = StarSize.x(share: 0.5, width: s.bounds.width)
+        c.mouse(.leftMouseDown, x + 20); #expect(abs(s.knobX - x - 20) < 0.5, "beside it the knob comes to the pointer"); c.mouse(.leftMouseUp, x + 20)
+    }
     @Test func aClickBesideTheKnobGoesThere() throws {
         var out: [Int] = []
         let c = Case(level(90) { out.append($0) }.lively()), s = try #require(c.slider)

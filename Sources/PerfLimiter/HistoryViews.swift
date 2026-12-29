@@ -264,7 +264,7 @@ struct ChargeReminderSection: View {
                 }
             }
             if let t = model.reminderText { ReminderBanner(text: t) }
-            Text("This is a reminder, not a charge limit: PerfLimiter does not stop charging and never drains the battery. You are reminded once, and again only after the charge has dropped to \(Int(cfg.rearmAt)) % or lower. While the Mac sleeps or the lid is closed no reminder is sent — PerfLimiter does not keep the Mac awake for it — so you get it at the next wake if the level was passed. To have macOS itself hold the charge, use Apple's Charge Limit (80–100 %) in System Settings → Battery → Charging, if your macOS offers it.")
+            Text("This is a reminder, not a charge limit: it does not stop charging and never drains the battery. You are reminded once, and again only after the charge has dropped to \(Int(cfg.rearmAt)) % or lower. While the Mac sleeps or the lid is closed no reminder is sent — PerfLimiter does not keep the Mac awake for it — so you get it at the next wake if the level was passed. To have macOS itself hold the charge, use Apple's Charge Limit (80–100 %) in System Settings → Battery → Charging, if your macOS offers it.")
                 .scaledFont(.caption).foregroundStyle(Ink.muted)
         } header: { Text("Charge reminder").spot(.chargeReminder) }
     }

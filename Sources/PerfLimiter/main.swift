@@ -16,7 +16,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         // Tell the helper this is a normal quit, not a crash.
         // The comparison first: its setting must reach the helper while it still listens to this app.
-        MainActor.assumeIsolated { Shared.model.trials.quitting(); Shared.model.goals.quitting(); Shared.model.endKeepAwake(.released); Shared.model.rememberOptimizeForRestart(); Shared.model.extraBrightness.stop(); Shared.model.restoreUserControls(reason: "quit"); Shared.model.flushHistory(quitting: true); Shared.model.helper.sayGoodbye()
+        MainActor.assumeIsolated { Shared.model.apps.quick.quitting(); Shared.model.trials.quitting(); Shared.model.goals.quitting(); Shared.model.endKeepAwake(.released); Shared.model.rememberOptimizeForRestart(); Shared.model.extraBrightness.stop(); Shared.model.restoreUserControls(reason: "quit"); Shared.model.flushHistory(quitting: true); Shared.model.helper.sayGoodbye()
             Shared.model.historyFiles.finish()             // after the goodbye: giving the Mac back never waits for a file
             if Shared.model.settingsRemoved { Shared.model.removeSavedSettings() } }
     }
