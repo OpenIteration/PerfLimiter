@@ -72,6 +72,25 @@ private func read(_ json: String) -> AssistantReply { AssistantReader.read(block
         }
         #expect(AssistantReader.visible("Use `top` for that.") == "Use `top` for that.")
     }
+    @Test func theNumberOfThePersonCounts() {
+        func h(_ a: AssistantAction, _ t: String) -> AssistantAction? { AssistantIntent.holding(a, to: t).action }
+        #expect(h(.chargeLimit(65), "What happens if I limit charging to 67%?") == .chargeLimit(67)); #expect(AssistantIntent.holding(.chargeLimit(65), to: "limit it to 67 percent").note?.contains("65") == true)
+        #expect(AssistantIntent.holding(.chargeLimit(67), to: "limit it to 67 %").note == nil); #expect(h(.fans(rpm: 2000), "fans at 3000 rpm") == .fans(rpm: 3000)); #expect(h(.gpuMemory(gigabytes: 24), "at most 30 GB for the GPU") == .gpuMemory(gigabytes: 30))
+        #expect(h(.keepAwake(minutes: 60), "awake for 90 minutes") == .keepAwake(minutes: 90)); #expect(h(.appCPU(app: "A", cores: 1, minutes: 5), "hold A to 2.5 cores") == .appCPU(app: "A", cores: 2.5, minutes: 5))
+        // What the control cannot take is not rounded to something near.
+        let no = AssistantIntent.holding(.cpuLevel(60), to: "set the CPU to 63 %"); #expect(no.action == nil && no.note?.contains("63 %") == true && no.note?.contains("60 %") == true, "\(no)")
+        #expect(h(.chargeLimit(20), "limit charging to 10 %") == nil)
+        // Not clear what is meant: the model's value stands on the card, where it can be seen.
+        #expect(h(.chargeLimit(80), "keep it between 60 % and 70 %") == .chargeLimit(80)); #expect(h(.chargeLimit(80), "it is at 60 % and should go to 70 %") == .chargeLimit(70)); #expect(h(.chargeReminder(85), "Remind me when the battery reaches 80%.") == .chargeReminder(80)); #expect(h(.cpuLevel(60), "My battery is at 67 %, save power") == .cpuLevel(60)); #expect(h(.goal(.quiet, minutes: 120), "quieter for two hours") == .goal(.quiet, minutes: 120))
+        #expect(h(.goal(.quiet, minutes: 60), "quieter for two hours") == .goal(.quiet, minutes: 120)); #expect(h(.keepAwake(minutes: 60), "awake for 1 hour and 30 minutes") == .keepAwake(minutes: 60))
+        #expect(h(.appCPU(app: "A", cores: 0.4, minutes: nil), "limit A to two cores") == .appCPU(app: "A", cores: 2, minutes: nil)); #expect(h(.fans(rpm: nil), "3000 rpm is too loud") == .fans(rpm: nil))
+    }
+    @Test func theExamplesAreOnOfferAndCanBeRead() {
+        for e in AssistantBook.entries { #expect(AssistantReader.read("{\"kind\":\"proposal\"," + e.sample + "}").actions.count == 1, "\(e.sample)") }
+        for t in AssistantTopic.allCases {
+            let on = AssistantBook.entries.filter { $0.topic == t }, f = AssistantPrompt.format(on); #expect(on.contains { f.contains($0.sample) } && !f.contains("VALUE"), "\(t)")
+        }
+    }
     @Test func askingIsNotWishing() {
         for q in ["What happens if I limit charging to 67%?", "What does the CPU level do?", "Is it safe to limit charging to 60%?", "How hot is my Mac?", "Why is Chrome so slow?", "Can you explain what happens at 50%?"] { #expect(AssistantIntent.onlyAsks(q), "\(q)") }
         for q in ["Do it.", "Limit Chrome to one CPU core for 15 minutes.", "Make my Mac quieter for two hours.", "Can you limit charging to 80%?", "Please set the fans to 2500 rpm", "yes", "Could you make it cooler?"] { #expect(!AssistantIntent.onlyAsks(q), "\(q)") }

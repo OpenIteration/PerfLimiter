@@ -76,7 +76,7 @@ extension AssistantHands {
         var out = [AssistantOffer("setCPULevel", now: level(e.cpu), blocked: hold), AssistantOffer("setGPULevel", now: level(e.gpu), blocked: s.gpuUnavailable ?? hold)]
         if l.on, app.goals.run == nil, !app.optimizeOn { out.append(AssistantOffer("removeLimits", blocked: helper)) }
         if let r = app.gpuMemoryRange {
-            out.append(AssistantOffer("setGPUMemory", now: ExpertControl.gpuMemory.words(app.config.gpuMemoryMB), values: ["gigabytes": "\(Int((Double(r.minMB) / 1024).rounded(.up))) to \(r.maxMB / 1024)"], blocked: app.expert.block(.gpuMemory, handingBack: false)?.why))
+            out.append(AssistantOffer("setGPUMemory", now: ExpertControl.gpuMemory.words(app.config.gpuMemoryMB), values: ["gigabytes": "any whole number from \(Int((Double(r.minMB) / 1024).rounded(.up))) to \(r.maxMB / 1024)"], blocked: app.expert.block(.gpuMemory, handingBack: false)?.why))
             if app.config.gpuMemoryMB != nil { out.append(AssistantOffer("automaticGPUMemory", blocked: app.expert.block(.gpuMemory, handingBack: true)?.why)) }
         }
         if app.chip.fanCount > 0 {
@@ -116,8 +116,8 @@ extension AssistantHands {
         case .cannot(let why): out.append(AssistantOffer("setChargeLimit", blocked: why + " The Battery page shows what can be set up."))
         case .ready(let route):
             let list = c.choices, ready: [Int] = { if case .shortcuts(let made) = route { return list.filter { made.contains($0) } }; return list }()
-            let words = list.count > 8 ? "\(list.first!) to \(list.last!)" : list.map(String.init).joined(separator: ", ")
-            out.append(AssistantOffer("setChargeLimit", now: c.batt.map { ChargeLimitModel.words($0.limit) } ?? "not known", values: ["percent": "only " + words + (ready.count < list.count ? " (ready now: \(ready.isEmpty ? "none" : ready.map(String.init).joined(separator: ", ")); the others need a shortcut the user makes on the Battery page)" : "")],
+            let words = list.count > 8 && list.last! - list.first! == list.count - 1 ? "any whole number from \(list.first!) to \(list.last!), also \(list.first! + 3) or \(list.first! + 47)" : list.map(String.init).joined(separator: ", ")
+            out.append(AssistantOffer("setChargeLimit", now: c.batt.map { ChargeLimitModel.words($0.limit) } ?? "not known", values: ["percent": words + (ready.count < list.count ? " (ready now: \(ready.isEmpty ? "none" : ready.map(String.init).joined(separator: ", ")); the others need a shortcut the user makes on the Battery page)" : "")],
                                       owner: c.isBatt ? "the tool batt" : "a shortcut of the user", blocked: list.isEmpty ? "No value can be set." : nil))
             if c.isBatt {
                 if c.canStop(simulated: false) { out.append(AssistantOffer("stopCharging")) }

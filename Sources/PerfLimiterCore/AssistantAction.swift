@@ -41,7 +41,9 @@ public struct AssistantField: Equatable, Sendable {
     public init(_ name: String, _ kind: Kind, needed: Bool = true) { self.name = name; self.kind = kind; self.needed = needed }
     var words: String {
         switch kind {
-        case .whole(let r, let step): return "\(name): \(r.lowerBound) to \(r.upperBound)" + (step == 1 ? "" : " in steps of \(step)")
+        case .whole(let r, let step):
+            // A small model reads a short list better than a rule.
+            return "\(name): " + (step == 1 ? "any whole number from \(r.lowerBound) to \(r.upperBound)" : stride(from: r.lowerBound, through: r.upperBound, by: step).map(String.init).joined(separator: ", "))
         case .decimal(let r): return "\(name): \(r.lowerBound.formatted(.number.locale(Locale(identifier: "en_US_POSIX")))) to \(r.upperBound.formatted(.number.grouping(.never).locale(Locale(identifier: "en_US_POSIX"))))"
         case .choice(let c): return "\(name): " + c.map { "\"\($0)\"" }.joined(separator: " or ")
         case .name: return "\(name): the exact name"
@@ -59,6 +61,17 @@ public struct AssistantEntry: Sendable, Identifiable {
     public let experimental: ExperimentalControl?
     public let effect: String, tradeoff: String, lasts: String, recovery: String
     let make: @Sendable (AssistantFields) -> AssistantAction?
+    /// The inside of a proposal of this kind, with a value for each field that is needed.
+    var sample: String {
+        "\"action\":\"\(id)\"" + fields.filter(\.needed).map { f in
+            switch f.kind {
+            case .whole(let r, _): return ",\"\(f.name)\":\(min(max(["percent": 60, "rpm": 3000, "minutes": 90, "gigabytes": 24][f.name] ?? r.lowerBound, r.lowerBound), r.upperBound))"
+            case .decimal(let r): return ",\"\(f.name)\":\(Int(min(max(2, r.lowerBound), r.upperBound)))"
+            case .choice(let c): return ",\"\(f.name)\":\"\(c[0])\""
+            case .name: return ",\"\(f.name)\":\"exact name\""
+            }
+        }.joined()
+    }
 }
 
 /// The fields of one proposal after they were checked.
@@ -176,7 +189,7 @@ public enum AssistantReader {
 
     /// The words that may be shown while the model is still writing: nothing from the beginning of the data on.
     public static func visible(_ raw: String) -> String {
-        var s = raw
+        var s = raw.replacingOccurrences(of: "\u{FFFD}", with: "")      // a letter the model did not finish
         if let r = start(of: s) { s = String(s[..<r]) }
         else {
             // The beginning of a fence that is not complete yet.
@@ -193,6 +206,7 @@ public enum AssistantReader {
     }
 
     public static func read(_ raw: String) -> AssistantReply {
+        let raw = raw.replacingOccurrences(of: "\u{FFFD}", with: "")
         guard let at = start(of: raw) else { return AssistantReply(text: raw.trimmingCharacters(in: .whitespacesAndNewlines)) }
         let text = String(raw[..<at]).trimmingCharacters(in: .whitespacesAndNewlines)
         var rest = String(raw[at...])
@@ -327,6 +341,44 @@ extension AssistantAction {
 /// Which of the two a message is. Asking what something would do is no wish to have it done: a proposal that comes with such an answer is
 /// kept folded until the person asks for it.
 public enum AssistantIntent {
+    /// The one number the user wrote for this field, like the 67 in "limit it to 67 %". nil when there is none, or more than one.
+    public static func wished(_ field: String, in text: String) -> Double? {
+        let number = #"(\d{1,5}(?:[.,]\d{1,2})?)"#
+        var text = text
+        for (n, w) in ["one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"].enumerated() { text = text.replacingOccurrences(of: "\\b\(w)\\b", with: "\(n + 1)", options: [.regularExpression, .caseInsensitive]) }
+        let p: String; var each = 1.0
+        switch field {
+        // "It is at 60 %" tells and does not ask.
+        case "percent": p = #"(?<!\b(?:is|am|are|was|now|currently)\s)(?<!\b(?:is|am|are|was|now|currently) at\s)\b"# + number + #"\s*(?:%|percent)"#
+        case "rpm": p = number + #"\s*(?:rpm|turns)"#
+        case "gigabytes": p = number + #"\s*(?:gb|gigabytes?)\b"#
+        case "minutes":
+            if text.range(of: #"\bhours?\b"#, options: [.regularExpression, .caseInsensitive]) != nil { guard text.range(of: #"\d\s*min"#, options: .regularExpression) == nil else { return nil }; p = number + #"\s*hours?\b"#; each = 60 } else { p = number + #"\s*(?:min|minutes?)\b"# }
+        case "cores": p = number + #"\s*(?:cpu )?cores?\b"#
+        default: return nil
+        }
+        guard let r = try? NSRegularExpression(pattern: p, options: .caseInsensitive) else { return nil }
+        let all = r.matches(in: text, range: NSRange(text.startIndex..., in: text)).compactMap { m in Range(m.range(at: 1), in: text).flatMap { Double(text[$0].replacingOccurrences(of: ",", with: ".")) } }
+        return all.count == 1 ? all[0] * each : nil
+    }
+    /// The model's action with the number the user wrote, where the model wrote another one, and the sentence that says so. A number this field
+    /// cannot have is not rounded: then the action is dropped, with the reason.
+    public static func holding(_ a: AssistantAction, to text: String) -> (action: AssistantAction?, note: String?) {
+        for f in a.entry.fields {
+            guard let mine = a.number(f.name), let theirs = wished(f.name, in: text), mine != theirs else { continue }
+            func w(_ v: Double) -> String { v.formatted(.number.precision(.fractionLength(0...2)).grouping(.never)) }
+            let unit = ["percent": " %", "rpm": " rpm", "gigabytes": " GB", "minutes": " minutes", "cores": theirs == 1 ? " core" : " cores"][f.name] ?? ""
+            let takes: Bool
+            switch f.kind {
+            case .whole(let r, let step): takes = theirs == theirs.rounded() && r.contains(Int(theirs)) && (Int(theirs) - r.lowerBound) % step == 0
+            case .decimal(let r): takes = r.contains(theirs)
+            default: takes = false
+            }
+            guard takes else { return (nil, "\(a.entry.title): you wrote \(w(theirs))\(unit), which is not available. The model offered \(w(mine))\(unit) instead, so nothing is proposed. Possible is \(f.words).") }
+            return (a.turning(f.name, to: theirs), "The model wrote \(w(mine))\(unit). The card has the \(w(theirs))\(unit) you wrote.")
+        }
+        return (a, nil)
+    }
     private static let asking = #"^\s*(what|why|how|when|which|who|where|is|are|does|do|did|can|could|should|would|will|explain|tell me|describe|compare)\b"#
     /// "Can you limit…", "could you make…": a request in the shape of a question.
     private static let request = #"\b(can|could|would|will) you\b|\bplease\b|\bdo it\b|\bgo ahead\b"#
@@ -352,6 +404,19 @@ public struct AssistantKnob: Equatable, Sendable, Identifiable {
     public init(id: String, title: String, unit: String, value: Double, range: ClosedRange<Double>, step: Double, only: [Double]? = nil) { self.id = id; self.title = title; self.unit = unit; self.value = value; self.range = range; self.step = step; self.only = only }
 }
 extension AssistantAction {
+    /// The number in a field of this action.
+    func number(_ field: String) -> Double? {
+        switch (self, field) {
+        case (.cpuLevel(let p), "percent"), (.gpuLevel(let p), "percent"), (.chargeLimit(let p), "percent"): return Double(p)
+        case (.chargeReminder(let p), "percent"), (.brightness(let p), "percent"): return p.map(Double.init)
+        case (.gpuMemory(let g), "gigabytes"): return g.map(Double.init)
+        case (.appMemory(_, let g), "gigabytes"): return g
+        case (.fans(let r), "rpm"): return r.map(Double.init)
+        case (.appCPU(_, let c, _), "cores"): return c
+        case (.appCPU(_, _, let m), "minutes"), (.keepAwake(let m), "minutes"), (.goal(_, let m), "minutes"): return m.map(Double.init)
+        default: return nil
+        }
+    }
     /// The same action with one number changed. The preview then checks it like the first one.
     public func turning(_ knob: String, to v: Double) -> AssistantAction {
         let n = Int(v.rounded())

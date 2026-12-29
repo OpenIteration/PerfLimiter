@@ -242,7 +242,7 @@ struct AssistantUsagePage: View {
         }
         .formStyle(.grouped)
     }
-    private func row(_ n: String, _ v: String) -> some View { LabeledContent(n) { Text(v).monospacedDigit() }.scaledFont(.callout) }
+    private func row(_ n: String, _ v: String) -> some View { LabeledContent(n) { Text(v).monospacedDigit().foregroundStyle(Ink.muted) }.scaledFont(.callout) }
 }
 
 struct AssistantPreferencesPage: View {

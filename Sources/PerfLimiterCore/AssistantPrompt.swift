@@ -76,20 +76,24 @@ public enum AssistantPrompt {
     If something is unsupported, explain the limitation honestly and suggest an available alternative.
     Keep responses concise unless the user requests a detailed explanation.
     """
-    static let format = """
+    /// The examples are made of actions that are on offer for this question. A small model copies the shape it sees, and leaves the value out
+    /// where the example has none.
+    static func format(_ offered: [AssistantEntry]) -> String {
+        // Never one that is not on offer: a small model would take it.
+        let all = offered.sorted { ($0.fields.count == 1 ? 0 : 1) < ($1.fields.count == 1 ? 0 : 1) }.map(\.sample)
+        guard let one = all.first else { return "No change can be proposed for this now. Say why, from the list above, and write no block." }
+        let several = all.count < 2 ? "" : "\nSeveral changes at once:\n```perflimiter\n{\"kind\":\"proposal\",\"actions\":[{\(one)},{\(all[1])}]}\n```"
+        return """
     HOW TO PROPOSE A CHANGE
     Only when the user wants something changed: write one or two sentences about the effect and the tradeoff, then this block, once, at the end:
     ```perflimiter
-    {"kind":"proposal","action":"setCPULevel","percent":60}
-    ```
-    Several changes at once:
-    ```perflimiter
-    {"kind":"proposal","actions":[{"action":"setCPULevel","percent":70},{"action":"setFanMode","mode":"automatic"}]}
-    ```
-    Use only the actions and fields listed under ACTIONS, with numbers as numbers. PerfLimiter then shows a card; the user decides there. So write "I suggest" or "this would", never "I have set".
+    {"kind":"proposal",\(one)}
+    ```\(several)
+    Use only the actions and fields listed under ACTIONS, always with each field and its number. When the user names a number, use exactly that number. PerfLimiter then shows a card; the user decides there. So write "I suggest" or "this would", never "I have set".
     When the user only asks what something is, does or would do, explain it and write no block. When the user then says "do it" or "yes", write the block for what you explained.
     If the exact value is not available on this Mac, say so and name the values that are. Never use another value in its place without saying it.
     """
+    }
 
     // MARK: what a question is about
 
@@ -145,9 +149,7 @@ public enum AssistantPrompt {
             out.append("ACTIONS\n" + (offers.isEmpty ? "None now." : offers.map { line($0.0, $0.1) }.joined(separator: "\n")))
             let rest = AssistantTopic.allCases.filter { !topics.contains($0) }
             if !rest.isEmpty { out.append("There are also actions for: \(rest.map(\.rawValue).joined(separator: ", ")). Ask what the user wants there, and they are shown to you.") }
-            // The examples name only what may be proposed here.
-            out.append(offers.contains { $0.0.id == "setCPULevel" } ? format : format.replacingOccurrences(of: #""action":"setCPULevel","percent":60"#, with: #""action":"NAME","FIELD":VALUE"#)
-                .replacingOccurrences(of: #"{"action":"setCPULevel","percent":70},{"action":"setFanMode","mode":"automatic"}"#, with: #"{"action":"NAME","FIELD":VALUE},{"action":"NAME","FIELD":VALUE}"#))
+            out.append(format(offers.filter { $0.1.blocked == nil }.map(\.0)))
         } else { out.append("This model only explains. Propose nothing and write no block; say that the change can be made on the pages of PerfLimiter.") }
         out.append("NOT POSSIBLE ON ANY APPLE SILICON MAC: " + AssistantBook.impossible.map { "\($0.what) (\($0.why); closest: \($0.instead))" }.joined(separator: "; ") + ".")
         return out.joined(separator: "\n\n")
