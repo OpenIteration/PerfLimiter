@@ -105,7 +105,7 @@ final class HeldDefaults: UserDefaults, @unchecked Sendable {
     init(allowed: [ExperimentalControl] = ExperimentalControl.allCases) {
         SliderMemory().defaults.removeObject(forKey: SliderMemory.key); UserDefaults.standard.removeObject(forKey: "apps.saved")
         m = AppModel(helper: helper).onPretendMac(); m.stopMonitoring()
-        m.helperInstalled = true; m.helperReachable = true; m.helperOutdated = false; m.helperStatus = helper.status; m.config = LimitConfig()
+        m.helperInstalled = true; m.helperReachable = true; m.helperOutdated = false; m.helperRead = true; m.helperStatus = helper.status; m.config = LimitConfig()
         m.consent = ExperimentalConsent(saved: allowed.map(\.rawValue))
         m.fans = (0..<2).map { FanInfo(index: $0, minRPM: 1350, maxRPM: 5777, actualRPM: 2000, targetRPM: 2000, mode: 0) }
         m.battery.facts.hasBattery = true; m.battery.takenAt = Date()

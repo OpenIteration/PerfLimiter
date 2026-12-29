@@ -95,10 +95,10 @@ final class AssistantProgram: AssistantPipe, @unchecked Sendable {
 
 /// Questions and answers over one pipe.
 @MainActor final class AssistantLink {
-    private struct Waiting { var done: CheckedContinuation<Data, Error>, event: (Data) -> Void, until: Date? }
+    private struct Waiting { var done: CheckedContinuation<Data, Error>, event: (Data) -> Void, left: Double? }
     private var pipe: AssistantPipe?, waiting: [String: Waiting] = [:], number = 0, run = 0, why: AssistantFault?
     private let start: AssistantStart
-    private var clock: Timer?
+    private var clock: Timer?, looked = Date()
     /// The program ended without being asked to.
     var ended: (AssistantFault) -> Void = { _ in }
     init(start: @escaping AssistantStart = { try AssistantProgram($0, line: $1, end: $2) }) { self.start = start }
@@ -121,7 +121,7 @@ final class AssistantProgram: AssistantPipe, @unchecked Sendable {
         guard let pipe else { throw why ?? AssistantFault("DENBOX AI is not connected.", code: "ended") }
         let id = id ?? next(), line = try AssistantWire.request(id, op, fields)
         return try await withCheckedThrowingContinuation { c in
-            waiting[id] = Waiting(done: c, event: event, until: op.takesLong ? nil : Date().addingTimeInterval(op.patience))
+            waiting[id] = Waiting(done: c, event: event, left: op.takesLong ? nil : op.patience)
             watch(); pipe.send(line)
         }
     }
@@ -150,11 +150,12 @@ final class AssistantProgram: AssistantPipe, @unchecked Sendable {
     /// Only while something is waited for.
     private func watch() {
         guard clock == nil else { return }
-        clock = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.late() } }
+        looked = Date(); clock = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.late() } }
     }
-    private func late() {
-        let now = Date()
-        for (id, w) in waiting { if let u = w.until, u < now { waiting[id] = nil; w.done.resume(throwing: AssistantFault("DENBOX AI did not answer in time. Try again.", code: "slow")) } }
+    /// Time in which this app could not listen, because the Mac slept or stood still, is not held against the answer: one look counts two seconds at most.
+    func late(now: Date = Date()) {
+        let passed = min(max(now.timeIntervalSince(looked), 0), 2); looked = now
+        for (id, w) in waiting { if let l = w.left { waiting[id]?.left = l - passed; if l <= passed { waiting[id] = nil; w.done.resume(throwing: AssistantFault("DENBOX AI did not answer in time. Try again.", code: "slow")) } } }
         if waiting.isEmpty { clock?.invalidate(); clock = nil }
     }
 }
