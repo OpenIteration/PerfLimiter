@@ -68,6 +68,16 @@ public enum ChargeLimitPlan {
         case .shortcuts(let made): return made.contains(percent) ? (shortcuts, ["run", shortcutName(percent)]) : nil
         }
     }
+    /// Where charging stops at once: the highest limit this Mac takes that is not above the charge. nil under 20 %, and when the limit in force holds it already.
+    public static func stop(_ s: BattStatus) -> Int? {
+        guard s.canLimit, let c = s.charge, let v = s.offered.last(where: { $0 <= c }), v >= lowest, v < s.limit else { return nil }
+        return v
+    }
+    /// batt's command for one of the exact values it offers.
+    public static func exact(_ percent: Int, _ s: BattStatus, batt: String?) -> (tool: String, words: [String])? {
+        guard s.canLimit, s.offered.contains(percent), (lowest...highest).contains(percent) else { return nil }
+        return batt.map { ($0, ["limit", String(percent)]) }
+    }
     /// What a tool said, short enough to show: its last line with text, without control characters.
     public static func said(_ out: String) -> String {
         let line = out.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }.last { !$0.isEmpty } ?? ""

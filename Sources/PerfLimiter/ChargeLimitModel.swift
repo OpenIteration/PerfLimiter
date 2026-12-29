@@ -55,6 +55,8 @@ struct RealChargeRunner: ChargeRunner {
     }
     enum Step: Equatable { case idle, asking(Int), set(Int), asked(Int), failed(String) }
     struct Asked: Codable, Equatable { var percent: Int, at: Date }
+    /// Charging was stopped with one press: the limit that did it, and the one from before.
+    struct Stopped: Codable, Equatable { var at: Int, before: Int }
 
     @Published private(set) var found = Found.looking
     @Published private(set) var batt: BattStatus?
@@ -67,12 +69,16 @@ struct RealChargeRunner: ChargeRunner {
 
     private let runner: ChargeRunner, defaults: UserDefaults, offered: Bool
     private var turn = 0
-    static let key = "charge.lastAsked"
+    static let key = "charge.lastAsked", stoppedKey = "charge.stopped"
+    @Published private(set) var stopped: Stopped? {
+        didSet { if stopped != oldValue { if let s = stopped, let d = try? JSONEncoder().encode(s) { defaults.set(d, forKey: Self.stoppedKey) } else { defaults.removeObject(forKey: Self.stoppedKey) } } }
+    }
 
     init(runner: ChargeRunner = RealChargeRunner(), defaults: UserDefaults = .standard, version: OperatingSystemVersion = ProcessInfo.processInfo.operatingSystemVersion) {
         self.runner = runner; self.defaults = defaults
         offered = AppleChargeLimit.offered(major: version.majorVersion, minor: version.minorVersion)
         lastAsked = defaults.data(forKey: Self.key).flatMap { try? JSONDecoder().decode(Asked.self, from: $0) }.flatMap { ChargeLimitPlan.apple.contains($0.percent) ? $0 : nil }
+        stopped = defaults.data(forKey: Self.stoppedKey).flatMap { try? JSONDecoder().decode(Stopped.self, from: $0) }
     }
 
     private var tool: String? { ChargeLimitPlan.battPlaces.first(where: runner.has) }
@@ -103,6 +109,29 @@ struct RealChargeRunner: ChargeRunner {
         chosen = 100; await set(simulated: simulated)
     }
 
+    /// Charging can be stopped where it is, also on the power adapter. Only batt can do that.
+    func canStop(simulated: Bool) -> Bool { !simulated && !busy && isBatt && batt?.calibrating == false && batt.flatMap(ChargeLimitPlan.stop) != nil }
+    /// One press: the charge is read again, and the limit goes to it. The Mac goes on running from the adapter.
+    func stop(simulated: Bool) async {
+        guard canStop(simulated: simulated), let from = batt.flatMap(ChargeLimitPlan.stop) else { return }
+        await press(from) { ChargeLimitPlan.stop($0) } then: { [weak self] v, was in if self?.batt?.limit == v { self?.stopped = Stopped(at: v, before: was.limit) } }
+    }
+    func canGoOn(simulated: Bool) -> Bool { !simulated && !busy && isBatt && stopped != nil && batt?.calibrating == false }
+    /// Back to the limit from before the stop, unless another one was chosen since.
+    func goOn(simulated: Bool) async {
+        guard canGoOn(simulated: simulated), let s = stopped else { return }
+        await press(s.before) { $0.limit == s.at ? s.before : nil }
+    }
+    /// Busy from the first moment, so that a second press or a look at the page cannot come between the reading and the request.
+    private func press(_ shown: Int, _ level: (BattStatus) -> Int?, then: (Int, BattStatus) -> Void = { _, _ in }) async {
+        guard let tool else { return }
+        turn += 1; step = .asking(shown)
+        let a = await runner.run(tool, ["status", "--json"], within: 5)
+        guard a.good, let s = BattStatus(json: Data(a.out.utf8)), !s.calibrating, let v = level(s), let k = ChargeLimitPlan.exact(v, s, batt: tool) else { step = .idle; await look(); return }
+        await send(v, k, batt: true)
+        then(v, s)
+    }
+
     /// Reads, and changes nothing.
     func look() async {
         guard !busy else { return }
@@ -117,6 +146,7 @@ struct RealChargeRunner: ChargeRunner {
                 return
             }
             batt = s; readAt = Date()
+            if let p = stopped, p.at != s.limit { stopped = nil }           // somebody chose another limit since
             let steps = ChargeLimitPlan.steps(offered: s.offered)
             if s.canLimit, !steps.isEmpty {
                 found = .ready(.batt(steps))
@@ -136,10 +166,13 @@ struct RealChargeRunner: ChargeRunner {
     /// One press, one request. Afterwards batt is read again; a shortcut only says that it ran.
     func set(simulated: Bool) async {
         guard canSet(simulated: simulated), let c = chosen, case .ready(let route) = found, let k = ChargeLimitPlan.command(c, route, batt: tool) else { return }
+        await send(c, k, batt: isBatt)
+    }
+    private func send(_ c: Int, _ k: (tool: String, words: [String]), batt viaBatt: Bool) async {
         turn += 1; step = .asking(c)
         let a = await runner.run(k.tool, k.words, within: 30)
         let said = a.errors + "\n" + a.out
-        if case .batt = route {
+        if viaBatt {
             step = .idle
             await look()
             if a.good { step = batt?.limit == c ? .set(c) : .failed(batt.map { "batt took the request but reports \(Self.words($0.limit)). Nothing more was tried." } ?? "batt took the request, but what it holds now could not be read.") }
@@ -182,7 +215,7 @@ struct MaximumChargeSection: View {
             switch limit.found {
             case .looking: note("Looking for a way to set it…")
             case .cannot(let why): note(why, warn: true); below80
-            case .ready: control
+            case .ready: control; if limit.isBatt { stopping }
             }
             state
             HStack {
@@ -227,6 +260,25 @@ struct MaximumChargeSection: View {
             } else { note("Runs your shortcut “\(ChargeLimitPlan.shortcutName(at))” once. macOS does not tell PerfLimiter which limit is set.") }
             below80
         }
+    }
+    /// Stop charging where it is, with the adapter in.
+    private var stopping: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack {
+                Text("Stop charging while plugged in"); Spacer()
+                if let s = limit.stopped { Button(s.before >= 100 ? "Charge again" : "Charge again, up to \(s.before) %") { Task { await limit.goOn(simulated: simulated) } }.disabled(!limit.canGoOn(simulated: simulated)) }
+                else { Button("Stop charging now") { Task { await limit.stop(simulated: simulated) } }.disabled(!limit.canStop(simulated: simulated)) }
+            }
+            note(stopWords)
+        }
+    }
+    private var stopWords: String {
+        guard let b = limit.batt else { return "" }
+        if let s = limit.stopped { return "Stopped at \(s.at) %. It stays stopped, also when PerfLimiter is closed, until you charge again or set another limit." }
+        guard let c = b.charge else { return "batt does not report the charge now, so there is no level to stop at." }
+        if c < ChargeLimitPlan.lowest { return "The battery is below \(ChargeLimitPlan.lowest) %. It can be stopped from there on." }
+        if b.limit <= c { return "The limit of \(b.limit) % holds it already." }
+        return "Sets the limit to the charge of now, \(c) %. The Mac goes on running from the adapter."
     }
     private var below80: some View {
         Label("20 to 75 %: Apple offers no limit below 80 %. It opens here when the free tool batt is installed and running.", systemImage: "lock.fill")

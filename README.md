@@ -134,7 +134,7 @@ an open app keeps it until it quits.
 - **Quick card:** point at a running app's sign and name for two seconds and change its CPU budget right there. **Reset** goes back,
   **Save CPU** keeps it. The GPU limit in it is for the whole Mac and appears only if you ask for it.
 - **Maximum charge** in **Settings → Battery:** 20 to 100 % through the free tool `batt` if you installed it, or 80 to 100 % through a
-  shortcut you make with Apple's own action.
+  shortcut you make with Apple's own action. With `batt` you can also stop charging at once while plugged in.
 - **Expert Mode**, the last row of the panel: every reading leads to its part of the Mac and to what can be set there. What nothing can set
   stands locked, with the reason.
 - Slimmer star sliders, and a fan sign that turns as fast as the fan is measured to turn.

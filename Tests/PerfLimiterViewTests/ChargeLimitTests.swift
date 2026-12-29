@@ -13,7 +13,7 @@ private final class PretendTools: ChargeRunner, @unchecked Sendable {
     private var said: [[String]] = []
     var asked: [[String]] { lock.withLock { said } }
     var changes: [[String]] { asked.filter { $0[1] == "limit" || $0[1] == "run" } }
-    var tools: Set<String> = [], limit = 80, offered = Array(10...100), names = "", answer: ChargeAnswer?, takes = true, control = true, phase = "Idle", broken = false, slow = 0.0
+    var tools: Set<String> = [], limit = 80, charge = 80, offered = Array(10...100), names = "", answer: ChargeAnswer?, takes = true, control = true, phase = "Idle", broken = false, slow = 0.0
     func has(_ tool: String) -> Bool { tools.contains(tool) }
     func run(_ tool: String, _ words: [String], within seconds: Double) async -> ChargeAnswer {
         lock.withLock { said.append([(tool as NSString).lastPathComponent] + words) }
@@ -22,7 +22,7 @@ private final class PretendTools: ChargeRunner, @unchecked Sendable {
         case "status":
             if broken { return ChargeAnswer(end: .exit(1), errors: "batt daemon is not running") }
             return ChargeAnswer(end: .exit(0), out: """
-            {"charging":{"chargeLimitPending":false},"battery":{"currentChargePercent":80,"state":"notCharging"},"configuration":{"enabled":\(limit < 100),"upperLimitPercent":\(limit)},
+            {"charging":{"chargeLimitPending":false},"battery":{"currentChargePercent":\(charge),"state":"notCharging"},"configuration":{"enabled":\(limit < 100),"upperLimitPercent":\(limit)},
              "calibration":{"phase":"\(phase)"},"compatibility":{"chargingControl":\(control),"supportedLimits":\(offered)}}
             """)
         case "list": return answer.flatMap { $0.end == .notStarted ? $0 : nil } ?? ChargeAnswer(end: .exit(0), out: names)
@@ -58,6 +58,26 @@ private let brew = "/opt/homebrew/bin/batt"
         await m.free(simulated: false); #expect(t.changes == [["batt", "limit", "100"]] && m.step == .set(100) && !m.canFree(simulated: false)); await m.free(simulated: false); #expect(t.changes.count == 1)
         let u = PretendTools(); u.names = "PerfLimiter Charge 80"; var (n, _) = model(u); await n.look(); await n.free(simulated: false); #expect(u.changes.isEmpty && !n.canFree(simulated: false), "its shortcut is not made yet")
         u.names += "\nPerfLimiter Charge 100"; (n, _) = model(u); await n.look(); await n.free(simulated: false); #expect(u.changes == [["shortcuts", "run", "PerfLimiter Charge 100"]] && n.step == .asked(100))
+    }
+    @Test func chargingStopsWhereItIsAndGoesOn() async {
+        let t = PretendTools(); t.tools = [brew]; t.limit = 90; t.charge = 62; let (m, d) = model(t); #expect(!m.canStop(simulated: false)); await m.look()
+        await m.stop(simulated: true); #expect(t.changes.isEmpty && m.canStop(simulated: false) && !m.canGoOn(simulated: false))
+        t.charge = 63                                                         // it charged on since the page was read
+        async let a: Void = m.stop(simulated: false); async let b: Void = m.stop(simulated: false); _ = await (a, b)
+        #expect(t.changes == [["batt", "limit", "63"]] && m.batt?.limit == 63 && m.stopped == .init(at: 63, before: 90) && !m.canStop(simulated: false))
+        // Remembered over a restart of the app, and nothing is sent by that.
+        let n = ChargeLimitModel(runner: t, defaults: d, version: os(27, 3)); await n.look(); #expect(n.stopped?.before == 90 && t.changes.count == 1)
+        await n.goOn(simulated: false); #expect(t.changes.last == ["batt", "limit", "90"] && n.batt?.limit == 90 && n.stopped == nil && t.changes.count == 2)
+        // Another limit, from here or from somewhere else, ends it: there is nothing to go back to.
+        await n.stop(simulated: false); n.chosen = 70; await n.set(simulated: false); #expect(n.stopped == nil && !n.canGoOn(simulated: false) && t.limit == 70)
+        await n.stop(simulated: false); t.limit = 95; await n.look(); #expect(n.stopped == nil)
+    }
+    @Test func whenThereIsNothingToStop() async {
+        func can(_ set: (PretendTools) -> Void) async -> Bool { let t = PretendTools(); t.tools = [brew]; t.limit = 100; t.charge = 50; set(t); let (m, _) = model(t); await m.look(); let c = m.canStop(simulated: false); await m.stop(simulated: false); #expect(t.changes.count == (c ? 1 : 0)); return c }
+        #expect(await can { _ in }); #expect(await !can { $0.charge = 19 }, "under 20 %"); #expect(await !can { $0.limit = 50 }, "held already"); #expect(await !can { $0.limit = 40 })
+        #expect(await !can { $0.phase = "Charging" }, "batt calibrates"); #expect(await !can { $0.offered = [80, 85, 90, 95, 100] }, "no such level on this Mac"); #expect(await !can { $0.tools = [] }, "without batt")
+        let t = PretendTools(); t.tools = [brew]; t.limit = 100; t.charge = 50; t.takes = false; let (m, _) = model(t); await m.look(); await m.stop(simulated: false)
+        #expect(m.stopped == nil && t.changes.count == 1); if case .failed = m.step {} else { Issue.record("\(m.step)") }
     }
     @Test func whatTheBatteryDoesNow() {
         var b = BatteryReading.notYet; #expect(b.chargingWords == nil)
@@ -121,11 +141,12 @@ private let brew = "/opt/homebrew/bin/batt"
         #expect(ChargeLimitPlan.said("a\u{1b}[31m\n\n").contains("\u{1b}") == false && ChargeLimitPlan.said(String(repeating: "x", count: 900)).count == 181)
     }
     @Test func whatThePageSays() async {
-        let t = PretendTools(); t.tools = [brew]; t.limit = 60; let (m, _) = model(t); await m.look()
+        let t = PretendTools(); t.tools = [brew]; t.limit = 60; t.charge = 72; let (m, _) = model(t); await m.look()
         let s = spoken(Form { MaximumChargeSection(limit: m, charge: 72, status: "Not charging, on the power adapter", openBatterySettings: {}) }.formStyle(.grouped), width: 600, height: 500).map { "\($0.label) \($0.value) \($0.said)" }.joined(separator: "\n")
-        for w in ["Charge now", "72 %", "Limit in force", "60 %", "Set Limit", "Return to 100 %", "Not charging", "Open Battery Settings"] { #expect(s.contains(w), "\(w) in \(s)") }
+        for w in ["Charge now", "72 %", "Limit in force", "60 %", "Set Limit", "Return to 100 %", "Not charging", "Stop charging now", "holds it already", "Open Battery Settings"] { #expect(s.contains(w), "\(w) in \(s)") }
         guard folder != nil else { return }
-        m.chosen = 45; picture(Form { MaximumChargeSection(limit: m, charge: 72, status: "Not charging, on the power adapter", openBatterySettings: {}) }.formStyle(.grouped), "charge-batt", width: 620, dark: true, pointer: .away)
+        m.chosen = 45; picture(Form { MaximumChargeSection(limit: m, charge: 72, status: "Not charging, on the power adapter", openBatterySettings: {}) }.formStyle(.grouped).appAccessibility(.standard), "charge-batt", width: 620, dark: true, pointer: .away)
+        t.limit = 90; await m.look(); await m.stop(simulated: false); picture(Form { MaximumChargeSection(limit: m, charge: 72, status: "Not charging, on the power adapter", openBatterySettings: {}) }.formStyle(.grouped).appAccessibility(.standard), "charge-stopped", width: 620, dark: true, pointer: .away)
         let u = PretendTools(); u.names = "PerfLimiter Charge 80"; let (n, _) = model(u); await n.look(); n.chosen = 90
         picture(Form { MaximumChargeSection(limit: n, charge: 72, status: "Not charging, on the power adapter", openBatterySettings: {}) }.formStyle(.grouped), "charge-apple", width: 620, dark: false, pointer: .away)
     }
