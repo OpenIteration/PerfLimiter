@@ -122,6 +122,17 @@ struct RealChargeRunner: ChargeRunner {
         guard canGoOn(simulated: simulated), let s = stopped else { return }
         await press(s.before) { $0.limit == s.at ? s.before : nil }
     }
+    /// To 100 % one time, by batt: it goes back to the limit by itself.
+    func canChargeOnce(simulated: Bool) -> Bool { !simulated && !busy && isBatt && batt.map { $0.canLimit && !$0.calibrating && !$0.once && $0.limit < 100 && ($0.charge ?? 0) < 100 } ?? false }
+    func canCancelOnce(simulated: Bool) -> Bool { !simulated && !busy && isBatt && batt?.once == true && batt?.calibrating == false }
+    func chargeOnce(_ on: Bool, simulated: Bool) async {
+        guard on ? canChargeOnce(simulated: simulated) : canCancelOnce(simulated: simulated), let tool, let was = batt else { return }
+        turn += 1; step = .asking(on ? 100 : was.limit)
+        let a = await runner.run(tool, ["charge", on ? "full" : "cancel"], within: 30)
+        step = .idle; await look()
+        if !a.good { step = .failed(why(a, a.errors + "\n" + a.out)) }
+        else if batt?.once != on { step = .failed(batt == nil ? "batt took the request, but what it does now could not be read." : "batt took the request, but reports that it is \(on ? "not charging to 100 %" : "still charging to 100 %").") }
+    }
     /// Busy from the first moment, so that a second press or a look at the page cannot come between the reading and the request.
     private func press(_ shown: Int, _ level: (BattStatus) -> Int?, then: (Int, BattStatus) -> Void = { _, _ in }) async {
         guard let tool else { return }
@@ -215,7 +226,7 @@ struct MaximumChargeSection: View {
             switch limit.found {
             case .looking: note("Looking for a way to set it…")
             case .cannot(let why): note(why, warn: true); below80
-            case .ready: control; if limit.isBatt { stopping }
+            case .ready: control; if limit.isBatt { stopping; fullOnce }
             }
             state
             HStack {
@@ -243,6 +254,9 @@ struct MaximumChargeSection: View {
                 Text("\(Int(low)) %").scaledFont(.caption).foregroundStyle(Ink.muted).accessibilityHidden(true)
                 if low < high { slider(low, high, at) }
                 Text("\(Int(high)) %").scaledFont(.caption).foregroundStyle(Ink.muted).accessibilityHidden(true)
+                if low < high {
+                    Stepper("Maximum charge", onIncrement: { nudge(1) }, onDecrement: { nudge(-1) }).labelsHidden().controlSize(.small).disabled(limit.busy).accessibilityValue("\(at) percent")
+                }
                 Button("Set Limit") { Task { await limit.set(simulated: simulated) } }.disabled(!limit.canSet(simulated: simulated))
             }
             note(ChargeLimitPlan.meaning(at, charge: charge))
@@ -276,19 +290,47 @@ struct MaximumChargeSection: View {
         guard let b = limit.batt else { return "" }
         if let s = limit.stopped { return "Stopped at \(s.at) %. It stays stopped, also when PerfLimiter is closed, until you charge again or set another limit." }
         guard let c = b.charge else { return "batt does not report the charge now, so there is no level to stop at." }
+        if b.once { return "The battery charges to 100 % once now. Cancel that first." }
         if c < ChargeLimitPlan.lowest { return "The battery is below \(ChargeLimitPlan.lowest) %. It can be stopped from there on." }
         if b.limit <= c { return "The limit of \(b.limit) % holds it already." }
         return "Sets the limit to the charge of now, \(c) %. The Mac goes on running from the adapter."
     }
+    /// One full charge, for a day away from the adapter.
+    private var fullOnce: some View {
+        let on = limit.batt?.once == true, l = limit.batt?.limit ?? 100
+        return VStack(alignment: .leading, spacing: 5) {
+            HStack {
+                Text("Charge to 100 % once"); Spacer()
+                if on { Button("Cancel") { Task { await limit.chargeOnce(false, simulated: simulated) } }.disabled(!limit.canCancelOnce(simulated: simulated)).accessibilityLabel("Cancel charging to 100 % once") }
+                else { Button("Charge full once") { Task { await limit.chargeOnce(true, simulated: simulated) } }.disabled(!limit.canChargeOnce(simulated: simulated)) }
+            }
+            note(on ? "Charging to 100 % now. After that the limit of \(l) % applies again." : l >= 100 ? "There is no limit, so it charges fully anyway." : "Afterwards the limit of \(l) % applies again by itself.")
+        }
+    }
     private var below80: some View {
-        Label("20 to 75 %: Apple offers no limit below 80 %. It opens here when the free tool batt is installed and running.", systemImage: "lock.fill")
-            .scaledFont(.caption).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
+        VStack(alignment: .leading, spacing: 5) {
+            Label("20 to 79 %, and stopping at once: Apple offers no limit below 80 %. They open here when the free tool batt is installed and running. With Homebrew, enter this in Terminal yourself; it asks for your password:", systemImage: "lock.fill")
+                .scaledFont(.caption).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
+            HStack {
+                Text(ChargeLimitPlan.battInstall).scaledFont(.system(size: 11, design: .monospaced)).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                Button("Copy") { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(ChargeLimitPlan.battInstall, forType: .string) }.controlSize(.small).accessibilityLabel("Copy the command")
+            }
+        }
+    }
+    /// To the next value there is.
+    private func nudge(_ way: Int) {
+        let all = limit.choices
+        guard let c = limit.chosen, let i = all.firstIndex(of: c), all.indices.contains(i + way) else { return }
+        limit.chosen = all[i + way]
     }
     private func slider(_ low: Double, _ high: Double, _ at: Int) -> some View {
         let limit = limit, all = limit.choices, pick: (Double) -> Void = { if let v = ChargeLimitPlan.nearest($0, in: all), v != limit.chosen { limit.chosen = v } }
+        // With every percent on offer it slides freely; with a few values it stops at each.
+        let gap = all.count > 1 ? (high - low) / Double(all.count - 1) : 1, step: Double? = gap >= 5 ? gap : nil
         return Group {
-            if lively { StarSlider(label: "Maximum charge", spoken: at >= 100 ? "100 percent, no limit" : "\(at) percent", value: Double(at), range: low...high, step: Double(ChargeLimitPlan.step), keyStep: Double(ChargeLimitPlan.step), tint: .fan, onChange: pick) }
-            else { Slider(value: Binding(get: { Double(at) }, set: pick), in: low...high, step: Double(ChargeLimitPlan.step)).labelsHidden().accessibilityLabel("Maximum charge").accessibilityValue("\(at) percent") }
+            if lively { StarSlider(label: "Maximum charge", spoken: at >= 100 ? "100 percent, no limit" : "\(at) percent", value: Double(at), range: low...high, step: step, keyStep: gap, tint: .fan, onChange: pick) }
+            else if let step { Slider(value: Binding(get: { Double(at) }, set: pick), in: low...high, step: step).labelsHidden().accessibilityLabel("Maximum charge").accessibilityValue("\(at) percent") }
+            else { Slider(value: Binding(get: { Double(at) }, set: pick), in: low...high).labelsHidden().accessibilityLabel("Maximum charge").accessibilityValue("\(at) percent") }
         }
         .disabled(limit.busy)
     }

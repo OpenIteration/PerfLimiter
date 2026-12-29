@@ -13,12 +13,14 @@ public struct BattStatus: Equatable, Sendable {
     public var canLimit: Bool
     public var offered: [Int]
     public var calibrating: Bool
+    /// Charging to 100 % once now; the limit applies again after that.
+    public var once: Bool
 
     public init?(json: Data) {
         struct Raw: Decodable {
-            struct Charging: Decodable { var chargeLimitPending: Bool? }
+            struct Charging: Decodable { var chargeLimitPending: Bool?, chargingToFullOverride: Bool? }
             struct Battery: Decodable { var currentChargePercent: Int? }
-            struct Configuration: Decodable { var enabled: Bool?, upperLimitPercent: Int }
+            struct Configuration: Decodable { var enabled: Bool?, upperLimitPercent: Int, chargeOnceTargetPercent: Int? }
             struct Calibration: Decodable { var phase: String? }
             struct Compatibility: Decodable { var chargingControl: Bool?, supportedLimits: [Int]? }
             var charging: Charging?, battery: Battery?, configuration: Configuration, calibration: Calibration?, compatibility: Compatibility?
@@ -27,6 +29,7 @@ public struct BattStatus: Equatable, Sendable {
         limit = r.configuration.enabled == false ? 100 : r.configuration.upperLimitPercent
         charge = r.battery?.currentChargePercent.flatMap { (0...100).contains($0) ? $0 : nil }
         pending = r.charging?.chargeLimitPending ?? false
+        once = r.configuration.chargeOnceTargetPercent != nil || r.charging?.chargingToFullOverride == true
         canLimit = r.compatibility?.chargingControl ?? false
         offered = Set(r.compatibility?.supportedLimits ?? []).filter { (1...100).contains($0) }.sorted()
         calibrating = !["", "idle"].contains((r.calibration?.phase ?? "").lowercased())
@@ -41,14 +44,17 @@ public enum ChargeLimitRoute: Equatable, Sendable {
 }
 
 public enum ChargeLimitPlan {
-    public static let lowest = 20, highest = 100, step = 5
+    public static let lowest = 20, highest = 100
     public static let apple = [80, 85, 90, 95, 100]
     public static let battPlaces = ["/opt/homebrew/bin/batt", "/usr/local/bin/batt"]
     public static let shortcuts = "/usr/bin/shortcuts"
     public static let battURL = "https://github.com/charlie0129/batt"
 
-    /// From 20 to 100 in steps of five, and of those only what the tool reports for this Mac.
-    public static func steps(offered: [Int]) -> [Int] { stride(from: lowest, through: highest, by: step).filter(offered.contains) }
+    /// For the Terminal, by the person's own hand: PerfLimiter installs nothing.
+    public static let battInstall = "brew install batt && sudo brew services start batt"
+
+    /// Every percent from 20 to 100, and of those only what the tool reports for this Mac.
+    public static func steps(offered: [Int]) -> [Int] { (lowest...highest).filter(Set(offered).contains) }
     public static func choices(_ r: ChargeLimitRoute) -> [Int] {
         switch r { case .batt(let v): return v; case .shortcuts: return apple }
     }
@@ -70,7 +76,7 @@ public enum ChargeLimitPlan {
     }
     /// Where charging stops at once: the highest limit this Mac takes that is not above the charge. nil under 20 %, and when the limit in force holds it already.
     public static func stop(_ s: BattStatus) -> Int? {
-        guard s.canLimit, let c = s.charge, let v = s.offered.last(where: { $0 <= c }), v >= lowest, v < s.limit else { return nil }
+        guard s.canLimit, !s.once, let c = s.charge, let v = s.offered.last(where: { $0 <= c }), v >= lowest, v < s.limit else { return nil }
         return v
     }
     /// batt's command for one of the exact values it offers.

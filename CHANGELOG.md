@@ -20,9 +20,10 @@ carries the new version number, so the app asks for **Update Helper…** (one ad
   its CPU budget. A change goes out at once; **Reset** goes back to what was there, **Save CPU** keeps it. The GPU limit of the whole Mac can be
   moved from it too, if you ask for it, and goes back when the app quits. A tag says whether the budget is **Temporary** or **Saved**.
   **Make a profile…** writes the levels of now down as a profile for that app; it does nothing until you switch profiles on.
-- **Maximum charge**, in **Settings → Battery**: 20 to 100 % through the free tool `batt` if you installed it, or 80 to 100 % through a shortcut
+- **Maximum charge**, in **Settings → Battery**: every percent from 20 to 100 through the free tool `batt` if you installed it, or 80 to 100 % through a shortcut
   you make with Apple's own action. With `batt`, **Stop charging now** holds the
-  battery where it is while the Mac runs from the adapter, until **Charge again**. Nothing is asked for before you press a button.
+  battery where it is while the Mac runs from the adapter, until **Charge again**, and **Charge full once**
+  goes to 100 % one time. Nothing is asked for before you press a button.
 - **Expert Mode**, the last row of the panel: every reading leads to its part of the Mac, what it is connected to, and what can be set there.
   Before the first change a warning comes, and nothing is set before **Apply**.
 
