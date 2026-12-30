@@ -104,6 +104,7 @@ node web/scene/cards.mjs         # path-traced close-ups for the chapter plates,
 - `mode.js` also keeps the size limits of the tour. Each one has a test ("words fit"). A phone's sliding browser bars never change the view.
 - The measured example keeps its space while its figures load, so a shared link lands once. `demo.js` holds the only request for `benchmarks.json`.
 - Visitors get the simple view when they choose it, ask for reduced motion or less data, have a small or low window, or lack hardware 3D. It has the same words and controls with the matching pictures. A model that can't load or a lost graphics context leads there too, at the same chapter.
+- **The wave.** On the first screen rings of light run over the table: the instrument turns into lines, a white model, flat colour and itself again (`intro` in `timeline.js`, once per visit), and later a see-through sweep passes now and then (`sweep`). `WAVE` in `world.js` holds the shader part that every material shares; without `wave` in a view each material draws exactly what it drew before. The lines come from the model itself and are made in small steps (`lines`). Scrolling, a chosen part, the pause button, a hidden tab, a film and an open window end it, and reduced motion or the simple view never start it. The words don't move or wait. After a change measure flashes (WCAG 2.3.1): on 29 December 2026 at most 2% of a 341 × 256 window flashed more than three times in a second, and the limit is 25%.
 - There is no analytics and no live hardware reading. The tour changes only the page.
 
 ## Film

@@ -1,7 +1,7 @@
 /* Draws the instrument. It knows nothing about scrolling or measurements: the page hands it one complete view and it draws one frame. */
 import {
-  AmbientLight, BoxGeometry, BufferAttribute, BufferGeometry, CanvasTexture, Color, DirectionalLight, DoubleSide, FogExp2, Group, InstancedMesh, LineSegments, Matrix4, Mesh, MeshBasicMaterial,
-  MeshStandardMaterial, NeutralToneMapping, NoColorSpace, PCFShadowMap, PerspectiveCamera, PlaneGeometry, PMREMGenerator, PointLight, Points, Quaternion, Raycaster, RepeatWrapping, Scene, ShaderMaterial, SRGBColorSpace, TextureLoader, Vector2, Vector3, WebGLRenderer, WebGLRenderTarget,
+  AmbientLight, BoxGeometry, BufferAttribute, BufferGeometry, CanvasTexture, Color, DirectionalLight, DoubleSide, EdgesGeometry, FogExp2, Group, InstancedMesh, LineSegments, Matrix4, Mesh, MeshBasicMaterial,
+  MeshStandardMaterial, NeutralToneMapping, NoColorSpace, PCFShadowMap, PerspectiveCamera, PlaneGeometry, PMREMGenerator, PointLight, Points, Quaternion, Raycaster, RepeatWrapping, Scene, ShaderMaterial, SRGBColorSpace, TextureLoader, Vector2, Vector3, Vector4, WebGLRenderer, WebGLRenderTarget,
 } from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 
@@ -86,6 +86,21 @@ async function loadModel(url) {
   return new GLTFLoader().parseAsync(buffer, '');
 }
 
+/* The wave: rings of light that run over the table from under the instrument. Between them it stands as lines, as a plain white model, in flat colour, and as itself.
+   r: how far the four rings have come. x: how far the one of the see-through sweep has come, how wide it is and how strong. With "on" at 0 every material draws exactly what it always drew. */
+const WAVE = `
+uniform float wOn, wT; uniform vec4 wR; uniform vec3 wX; varying vec3 vWave;
+float waveAt(vec3 q){ float a = atan(q.y, q.x), r = length(q.xy), k = min(r * .055, 1.); return r + max(q.z, 0.) * .5 + k * (.5 * sin(a * 3. + wT * 1.1) + .34 * sin(a * 7. - wT * 1.7 + r * .35) + .2 * sin(a * 15. + wT * 2.3)); }
+float ring(float e, float core, float soft){ return exp(-pow(e / core, 2.)) * 1.7 + (e > 0. ? exp(-e / soft) * .75 : exp(e / (soft * .22)) * .5); }
+vec3 waveLight(float d){ vec4 far = exp(-wR * .05) * smoothstep(0., 1.2, wR), e = d - wR; vec3 c = vec3(0.);
+  if (wR.x > 0.) c += vec3(.16, .5, .72) * ring(e.x, .1, .5) * far.x; if (wR.y > 0.) c += vec3(.72, .9, 1.) * ring(e.y, .16, 1.5) * far.y;
+  if (wR.z > 0.) c += vec3(.8, .86, .9) * ring(e.z, .08, .4) * far.z; if (wR.w > 0.) c += vec3(1., .62, .2) * ring(e.w, .09, .7) * far.w;
+  if (wX.x > 0.) c += vec3(.2, .62, .74) * ring(d - wX.x, .06, .42) * exp(-wX.x * .06) * wX.z; return c; }
+/* 0 lines, 1 white model, 2 flat colour, 3 as it is */
+float waveStep(float d){ return d < wR.w ? 3. : d < wR.z ? 2. : d < wR.y ? 1. : d < wR.x ? 0. : 3.; }
+float waveBand(float d){ return wX.x > 0. ? wX.z * smoothstep(wX.x, wX.x - .25, d) * smoothstep(wX.x - wX.y, wX.x - wX.y * .45, d) : 0.; }`;
+const NIGHT = 'vec3(.0035, .0065, .015)';
+
 export async function createWorld(canvas, { base, menu, lost, words = (level) => (level === 100 ? 'LIMITS OFF' : `GPU ${level}%`) }) {
   const renderer = new WebGLRenderer({ canvas, antialias: true, alpha: false, powerPreference: 'default', stencil: false });
   canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); lost?.(); });
@@ -93,7 +108,7 @@ export async function createWorld(canvas, { base, menu, lost, words = (level) =>
   const [gltf, plateShade, tableShade, menuMap] = await Promise.all([
     loadModel(`${base}instrument.bin`), loadTexture(`${base}shade-plate.webp`), loadTexture(`${base}shade-table.webp`), loadTexture(menu.src, true)]);
   const scene = new Scene(); scene.background = new Color(INK); scene.environment = studio(renderer); scene.environmentIntensity = 0.86; scene.fog = new FogExp2(PALE, 0);
-  const ink = new Color(INK), pale = new Color(PALE);
+  const ink = new Color(INK), pale = new Color(PALE), night = new Color('#05070b'), tone = new Color();
   const lines = brushed(512, false), rings = brushed(1024, true); lines.repeat.set(1, 1);
   const metal = (color, roughness, metalness = 1, extra = {}) => new MeshStandardMaterial({ color, roughness, metalness, vertexColors: true, ...extra });
   const M = {
@@ -106,6 +121,45 @@ export async function createWorld(canvas, { base, menu, lost, words = (level) =>
     Path: strip('#fff4e2', { dim: 0.6, base: 1.25 }),
   };
   // Flat plate: planar coordinates for its baked shade and turning lines.
+  const wave = { wOn: { value: 0 }, wT: { value: 0 }, wR: { value: new Vector4() }, wX: { value: new Vector3() } }; let kinds = 0;
+  /* Teaches one of three's own materials the wave. shade: where its baked shade stands. floor: the table, which carries the grid and the measuring circle. */
+  const waved = (m, { shade = '1.', floor = false, clear = false } = {}) => {
+    const before = m.onBeforeCompile, id = `wave${kinds++}`; m.customProgramCacheKey = () => id;
+    m.onBeforeCompile = (sh, r) => {
+      before.call(m, sh, r); Object.assign(sh.uniforms, wave);
+      sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vWave;').replace('#include <project_vertex>', '#include <project_vertex>\nvec4 wp = vec4(transformed, 1.);\n#ifdef USE_INSTANCING\nwp = instanceMatrix * wp;\n#endif\nvWave = (modelMatrix * wp).xyz;');
+      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>\n${WAVE}`).replace('#include <opaque_fragment>', `#include <opaque_fragment>
+        if (wOn > .5) {
+          float wd = waveAt(vWave), wk = waveStep(wd), wb = waveBand(wd), ws = ${shade};
+          #ifdef STANDARD
+            vec3 wn = normalize((vec4(normal, 0.) * viewMatrix).xyz);
+          #else
+            vec3 wn = vec3(0., 0., 1.);
+          #endif
+          float up = .5 + .5 * wn.z, sun = max(dot(wn, vec3(-.46, .3, .835)), 0.), crease = ${floor ? '0.' : 'smoothstep(.25, 1.1, length(fwidth(wn)))'};
+          if (wk < .5) gl_FragColor = vec4(${NIGHT}, ${clear ? '.12' : '1.'});
+          else if (wk < 1.5) gl_FragColor = vec4(vec3(.72, .75, .78) * ${floor ? 'pow(ws, 1.6) * .24' : 'mix(.2, 1., ws) * (.1 + .26 * up + .78 * sun) * (1. - .85 * crease)'}, ${clear ? '.1' : '1.'});
+          else if (wk < 2.5) gl_FragColor = vec4(diffuseColor.rgb * ${floor ? '1.5' : '(.3 + .5 * up + .35 * sun) * (1. - .35 * crease)'}, ${clear ? '.12' : 'gl_FragColor.a'});
+          else gl_FragColor.rgb = mix(gl_FragColor.rgb, gl_FragColor.rgb * ${floor ? '.55' : '.2'} + ${NIGHT}, wb);
+          ${floor ? `vec2 g = abs(fract(vFlat / 1.6 - .5) - .5) / fwidth(vFlat / 1.6); float net = 1. - min(min(g.x, g.y), 1.), r = length(vFlat), a = atan(vFlat.y, vFlat.x) / 6.2831853 * 72.;
+          gl_FragColor.rgb += vec3(.05, .19, .27) * net * (wk < .5 ? 1. : wb * .8);
+          float line = 1. - min(abs(r - 9.4) / fwidth(r), 1.), tick = step(abs(fract(a) - .5), .035) * step(9.4, r) * step(r, mod(floor(a), 6.) < .5 ? 10.1 : 9.75);
+          gl_FragColor.rgb += vec3(.1, .62, .6) * max(line, tick) * max(wb, wk < .5 ? .5 : 0.);` : ''}
+          gl_FragColor.rgb += waveLight(wd) * ${floor ? '1.' : '.6'};
+        }`);
+    };
+    m.needsUpdate = true;
+  };
+  /* The same for a material written here. "flat" is what it shows before its colours have come. */
+  const wavedOwn = (m, flat, lines = NIGHT) => {
+    Object.assign(m.uniforms, wave); m.vertexShader = m.vertexShader.replace('void main(){', `varying vec3 vWave; void main(){ vWave = (modelMatrix * vec4(position, 1.)).xyz;`);
+    m.fragmentShader = m.fragmentShader.replace('void main(){', `${WAVE}\nvoid main(){`).replace(/\}\s*$/, `if (wOn > .5) { float wd = waveAt(vWave), wk = waveStep(wd); if (wk < 1.5) gl_FragColor.rgb = wk < .5 ? ${lines} : ${flat}; gl_FragColor.rgb += waveLight(wd) * .35; } }`);
+  };
+  /* The lines of every part, drawn over it. Only there while a wave runs. */
+  const wires = [], wire = (color, strong) => new ShaderMaterial({ wireframe: !strong, transparent: true, depthWrite: false, uniforms: { ...wave, color: { value: new Color(color) }, open: { value: 0 }, full: { value: strong ? 0.78 : 0.075 } },
+    vertexShader: 'varying vec3 vWave; void main(){ vWave = (modelMatrix * vec4(position, 1.)).xyz; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); gl_Position.z -= .0004 * gl_Position.w; }',
+    fragmentShader: `${WAVE}\nuniform vec3 color; uniform float open, full; void main(){ float d = waveAt(vWave), a = full * (waveStep(d) < .5 ? 1. : waveBand(d) * mix(1., .62, open)); if (a < .004) discard; gl_FragColor = vec4(color + waveLight(d) * .5, a);\n#include <colorspace_fragment>\n}` });
+  const WIRE = { cool: wire('#2f9fd0'), warm: wire('#ff9a2e'), edge: wire('#8fdcf5', true), glow: wire('#ffb04a', true) };
   const planar = (span, bump, amount) => (sh) => {
     sh.uniforms.shade = { value: bump.shade }; sh.uniforms.lines = { value: bump.lines };
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec2 vFlat;').replace('#include <begin_vertex>', `#include <begin_vertex>\nvFlat = (modelMatrix * vec4(position, 1.0)).xy;`);
@@ -118,15 +172,26 @@ export async function createWorld(canvas, { base, menu, lost, words = (level) =>
   root.traverse((o) => { part[o.name] = o; if (!o.isMesh) return; const n = o.material.name; o.material = M[n] ?? M.Dark; o.castShadow = !['Engrave', 'Light', 'Path', 'Lamp', 'Glass', 'Dark', 'Halo'].includes(n); o.receiveShadow = !['Path', 'Light', 'Lamp', 'Glass', 'Halo'].includes(n); });
   // The blades have their own steel, so that the studio strip can pick them out while they are far away and in the shade of the wheel.
   M.Blade = M.Steel.clone(); M.Blade.envMap = scene.environment; for (const n of ['RotorA', 'RotorB']) part[n].traverse((o) => { if (o.material === M.Steel) o.material = M.Blade; });
+  root.traverse((o) => { if (o.isMesh && !['Engrave', 'Path'].includes(Object.keys(M).find((k) => M[k] === o.material))) wires.push(o); });
+  // Two sets: every triangle, very faint, and the edges of the shape, clear. Shapes used twice share their lines.
+  const sharp = new Map(), bare = wires.splice(0), dress = () => {
+    const o = bare.pop(), was = wires.length;
+    const hot = o.material === M.Warm || o.material === M.Lamp; if (!sharp.has(o.geometry)) sharp.set(o.geometry, new EdgesGeometry(o.geometry, 24));
+    for (const w of [new Mesh(o.geometry, hot ? WIRE.warm : WIRE.cool), new LineSegments(sharp.get(o.geometry), hot ? WIRE.glow : WIRE.edge)]) { w.renderOrder = 8; w.visible = false; w.raycast = () => {}; o.add(w); wires.push(w); }
+    return wires.slice(was);
+  };
   part.Panes.children[0].renderOrder = 5; part.OpticGlass.children[0].renderOrder = 4;
 
+  const ground = [0.051, 0.055, 0.055], horizon = { value: new Vector3(...ground) };           // what the table fades into, as it is on the screen
   const table = new Mesh(new PlaneGeometry(64, 64), new MeshStandardMaterial({ color: '#191a19', roughness: 0.62, metalness: 0.1, envMapIntensity: 0.55 }));
   table.material.onBeforeCompile = (sh) => {
     planar(64, { shade: tableShade, lines, scale: 0.09 }, 0.3)(sh);
-    sh.uniforms.ink = { value: new Color(INK) }; sh.fragmentShader = sh.fragmentShader.replace('uniform sampler2D shade', 'uniform vec3 ink; uniform sampler2D shade')
-      .replace('#include <colorspace_fragment>', '#include <colorspace_fragment>\ngl_FragColor.rgb = mix(gl_FragColor.rgb, vec3(.051, .055, .055), smoothstep(13.0, 27.0, length(vFlat)));');
+    sh.uniforms.ink = horizon; sh.fragmentShader = sh.fragmentShader.replace('uniform sampler2D shade', 'uniform vec3 ink; uniform sampler2D shade')
+      .replace('#include <colorspace_fragment>', '#include <colorspace_fragment>\ngl_FragColor.rgb = mix(gl_FragColor.rgb, ink, smoothstep(13.0, 27.0, length(vFlat)));');
   };
   table.receiveShadow = true; scene.add(table);
+  for (const [n, m] of Object.entries(M)) if (n !== 'Path') waved(m, { shade: n === 'Plate' ? 'sh' : m.vertexColors ? 'vColor.r' : '1.', clear: n === 'Glass' });
+  waved(table.material, { shade: 'sh', floor: true }); wavedOwn(M.Path, 'vec3(.6)');
 
   // The lid turns as one piece and carries the app's own picture of its menu.
   const lid = new Group(); lid.position.set(0, 8, 2.8); scene.add(lid);
@@ -138,6 +203,7 @@ export async function createWorld(canvas, { base, menu, lost, words = (level) =>
     fragmentShader: `varying vec2 v; uniform sampler2D map; uniform float on; uniform vec2 s; void main(){ float k = s.x / 720.; vec2 q = abs((v - .5) * s) - s * .5 + 26. * k; float d = length(max(q, 0.)) - 26. * k, px = fwidth(d);
       vec3 c = texture2D(map, v).rgb; c += (.1 + .3 * smoothstep(.2, 1., v.y)) * (1. - smoothstep(0., 1.2 * px, abs(d + 1.2 * px)));
       gl_FragColor = vec4(mix(vec3(.02), c, on), 1. - smoothstep(-px, 0., d));\n#include <colorspace_fragment>\n}` }));
+  wavedOwn(panel.material, 'vec3(.47, .485, .5) + (dot(c, vec3(.3, .6, .1)) - .1) * .22', `${NIGHT} + vec3(.2, .62, .78) * ((1. - smoothstep(0., 1.6 * px, abs(d + 2. * px))) * .8 + smoothstep(.16, .5, dot(c, vec3(.4))) * .55)`);
   // Inside of the lid faces down when it is closed; the picture's top edge is away from the hinge.
   lid.add(panel); const deg = Math.PI / 180;
   function sheet(t) { const [x, y, z, w] = rest.map((a, i) => lerp(a, out[i], t)); panel.position.set(x, y, 0.375 - z); panel.scale.set(w, w, 1); panel.rotation.set(Math.PI + turn[0] * deg * t, turn[1] * deg * t, turn[2] * deg * t); panel.renderOrder = t > 0 ? 9 : 0; }
@@ -155,7 +221,7 @@ export async function createWorld(canvas, { base, menu, lost, words = (level) =>
 
   // Marks that slide along the two rails behind the glass.
   const N = 26, mark = new PlaneGeometry(0.06, 0.27), rail = { read: new InstancedMesh(mark, new MeshBasicMaterial(), N), write: new InstancedMesh(mark, new MeshBasicMaterial(), N) };
-  for (const r of Object.values(rail)) { r.rotation.x = Math.PI / 2; r.frustumCulled = false; scene.add(r); }
+  for (const r of Object.values(rail)) { r.rotation.x = Math.PI / 2; r.frustumCulled = false; scene.add(r); waved(r.material); }
   const sx = 1.0 - 0.425, sy = -5.1 + 1.92, m4 = new Matrix4();
   function marks(r, z, t, share) { for (let i = 0; i < N; i++) { const u = (((i / N + t) % 1) + 1) % 1, on = u < share ? 1 : 0; m4.makeScale(on, on, on); m4.setPosition(-1.4 + u * 2.8, z, 0); r.setMatrixAt(i, m4); } r.position.set(sx, sy, 0); r.instanceMatrix.needsUpdate = true; }
 
@@ -256,8 +322,10 @@ export async function createWorld(canvas, { base, menu, lost, words = (level) =>
     rail.read.material.color.copy(silver).lerp(warm, s.aiOwn ?? 1).multiplyScalar(1.7); rail.write.material.color.copy(rail.read.material.color); marks(rail.read, 1.66, s.readAt, s.read); marks(rail.write, 1.28, s.writeAt, s.write);
     grains.visible = s.grain > 0 && s.grain < 1; grains.material.uniforms.t.value = s.grain; grains.material.uniforms.size.value = (H * renderer.getPixelRatio()) / (2 * Math.tan((s.cam.fov * Math.PI) / 360));
     M.Path.uniforms.spot.value = s.spot; M.Path.uniforms.glow.value = s.path;
+    const w = s.wave; wave.wOn.value = w ? 1 : 0; if (w) while (bare.length) dress(); for (const o of wires) o.visible = !!w;
+    if (w) { wave.wT.value = w.t; wave.wR.value.set(...w.r); wave.wX.value.set(...w.x); for (const m of Object.values(WIRE)) { m.uniforms.open.value = w.x[2]; m.depthTest = !w.x[2]; } }
     // Inside the dial the air turns pale for a moment: one continuous change from the dark table to the lit wall.
-    const h = s.haze ?? 0; scene.fog.density = 0.16 * h * h; scene.background.copy(ink).lerp(pale, h * 0.92); wash.intensity = 1.5 * h; M.Halo.color.set('#fff6e6').multiplyScalar(0.5 + 1.1 * Math.max(h, st));
+    const h = s.haze ?? 0; scene.fog.density = 0.16 * h * h; scene.background.copy(ink).lerp(pale, h * 0.92); if (w) scene.background.lerp(night, w.dark); if (w) { tone.copy(scene.background).convertLinearToSRGB(); horizon.value.set(tone.r, tone.g, tone.b); } else horizon.value.set(...ground); wash.intensity = 1.5 * h; M.Halo.color.set('#fff6e6').multiplyScalar(0.5 + 1.1 * Math.max(h, st));
     plan.material.uniforms.k.value = lidPlan.material.uniforms.k.value = s.section ?? 0; plan.visible = lidPlan.visible = (s.section ?? 0) > 0.001;
     room.intensity = 3.4 * s.room + 5 * h; const near = Object.entries(s.hover ?? {}).reduce((a, b) => (b[1] > a[1] ? b : a), ['', 0]);
     if (near[1] > 0.01) { const [x, y, z] = spots[near[0]]; glint.intensity = 26 * near[1]; glint.position.set(x - 1.2 + (s.sweep ?? 0), y - 1.6, z + 2.2); }
@@ -276,6 +344,12 @@ export async function createWorld(canvas, { base, menu, lost, words = (level) =>
     turn(a) { blades(a); renderer.render(scene, cam); },
     /* Asks the browser to prepare the shaders beside the page, so that the first picture doesn't hold up a scroll. */
     async warm(s) { set(s); await renderer.compileAsync(scene, cam); },
+    /* Makes the lines of the wave ready in small steps, so that the page answers in between. */
+    async lines(s) {
+      const pause = () => new Promise((ok) => setTimeout(ok)); let mine = [], t = performance.now(); set(s); wave.wOn.value = 1; wave.wR.value.set(99, 0, 0, 0);
+      const flush = async () => { for (const o of wires) o.visible = mine.includes(o); wave.wOn.value = 1; renderer.render(scene, cam); for (const o of wires) o.visible = false; wave.wOn.value = 0; mine = []; await pause(); t = performance.now(); };
+      while (bare.length) { mine.push(...dress()); if (performance.now() - t > 12) await flush(); } await flush();
+    },
     /* Whether the picture just drawn is really there. An empty buffer is pure black; the darkest part of the scene is not. Call it in the same task as draw(). */
     real() { const g = renderer.getContext(), w = g.drawingBufferWidth, h = g.drawingBufferHeight, px = new Uint8Array(4); if (g.isContextLost() || w < 2 || h < 2) return false; for (const [x, y] of [[0.5, 0.5], [0.72, 0.42], [0.3, 0.3], [0.7, 0.75]]) { g.readPixels(Math.floor(w * x), Math.floor(h * y), 1, 1, g.RGBA, g.UNSIGNED_BYTE, px); if (px[0] + px[1] + px[2] > 6) return true; } return false; },
     /* Draws the view behind a plate once. While the plate travels to the lens it shows exactly this picture, so the last frame of the move is the first of the chapter. */

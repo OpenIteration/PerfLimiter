@@ -94,6 +94,16 @@ const versus = { on: false, k: 0, at: 0.62 };
 const book = { on: false, flat: false, open: 0, want: 0, sel: 0, at: 0, id: -1, go: 0, reach: 0, from: 0, away: false, over: -1, glow: [0, 0, 0, 0, 0] };
 /* A long jump: the next chapter arrives on its own plate, which crosses the lens once. */
 let trip = null;
+/* The wave on the first screen: the intro once, after it a see-through sweep now and then. Nothing starts it but time on the first screen, and scrolling, a chosen part, the pause button or a hidden tab ends it. */
+const wave = { kind: '', t: 0, seen: false, clock: 0 };
+function waves(p, dt) {
+  const here = p < 0.02 && !trip && !book.on && near === null;
+  if (!wave.kind) { if (wave.seen) return null; wave.seen = true; if (!here || !moving() || !view.untouched()) return null; wave.kind = 'intro'; wave.t = 0; root.dataset.wave = 'intro'; }
+  if (!moving() || p > 0.1) { rested(); return null; }
+  wave.t += dt * (here ? 1 : 5); if (wave.t < line.WAVE[wave.kind]) return line[wave.kind](wave.t); rested(); return null;
+}
+const rested = () => { wave.kind = ''; wave.t = 0; delete root.dataset.wave; clearTimeout(wave.clock); wave.clock = setTimeout(sweep, line.WAVE.rest * 1000); };
+function sweep() { if (!live() || !world || !awake || !moving() || !root.dataset.scene || last > 0.02 || book.on || trip || slow > 1) { wave.clock = 0; return; } wave.kind = 'sweep'; wave.t = 0; root.dataset.wave = 'sweep'; ask(); }
 const EXHIBITS = line.CHAPTERS.slice(1), GO = 0.66, OPEN = 0.72, JUMP = 0.52;
 
 const setting = (kind, p) => hold[kind] ?? (bench || kind === 'fans' ? line.stepAt(kind, p) : FEATURED[kind]);
@@ -115,7 +125,7 @@ function tick(now) {
   // A slow computer gets fewer pixels. The pause between two pictures of resting fans is meant and doesn't count.
   if (then && now - then < 200) { frames.push(now - then - waited); if (frames.length > 40) { frames.sort((a, b) => a - b); if (slow < 2 && frames[20] > 26) { slow++; sized = `${W}x${H}@${ratio()}`; world.resize(W, H, ratio()); tick.done = false; } frames = []; } }
   // Nobody asked for this frame but the fans: move the blades on and leave the rest as it is.
-  if (only && turn.on && !book.on && !trip && scrollY === turn.y && moving()) { fan(last, turn.at, dt, real); world.turn(turn.a); then = now; tick.count++; again(rest()); return; }
+  if (only && !wave.kind && turn.on && !book.on && !trip && scrollY === turn.y && moving()) { fan(last, turn.at, dt, real); world.turn(turn.a); then = now; tick.count++; again(rest()); return; }
   if (book.on && !book.flat) { then = now; tick.count = (tick.count ?? 0) + 1; if (pages(dt)) ask(); else then = 0; if (book.on) return; }
   const p = place(scrollY), moved = last < 0 ? 0 : Math.abs(p - last); let busy = false;
   then = now; last = p;
@@ -151,8 +161,9 @@ function tick(now) {
     trip.t = Math.min(1, trip.t + dt / JUMP); if (!trip.ready) { trip.ready = true; snap(p); world.behind(settled(p, true)); }
     if (trip.t < 1) { world.draw({ ...trip.view, cards: { go: trip.t, id: trip.id, slide: trip.side } }); busy = true; } else { trip = null; root.classList.remove('jumping'); world.forget(); tick.done = false; }
   }
+  const over = waves(p, dt); if (over) busy = true; else if (p < 0.02 && !wave.clock && wave.seen) rested();
   // At the end the picture itself shrinks, so the last stretch needs no drawing.
-  if (!trip && p < 0.994 && !(p >= 0.971 && tick.done)) world.draw({ cam, ...m, grain: slow > 1 ? 0 : m.grain, power: eased.power, work: eased.work, level: gpu, chosen: eased.own, fan: turn.a, read: eased.read, write: eased.write, aiOwn: eased.ai, readAt: flow.r, writeAt: flow.w, compare: versus.k, divider: versus.at, hover: glow, px: tall ? 0 : mouse.x, py: tall ? 0 : mouse.y });
+  if (!trip && p < 0.994 && !(p >= 0.971 && tick.done)) world.draw({ cam, ...m, wave: over, grain: slow > 1 ? 0 : m.grain, power: eased.power, work: eased.work, level: gpu, chosen: eased.own, fan: turn.a, read: eased.read, write: eased.write, aiOwn: eased.ai, readAt: flow.r, writeAt: flow.w, compare: versus.k, divider: versus.at, hover: glow, px: tall ? 0 : mouse.x, py: tall ? 0 : mouse.y });
   tick.done = p >= 0.971; tick.count = (tick.count ?? 0) + 1;
   words(p, at, { gpu, cpu, fans, llm }); labels(p, cam); landing(trip ? 0 : p);
   if (busy) ask(); else if (turn.on) again(rest()); else then = 0;
@@ -438,6 +449,7 @@ async function load() {
       const w = await createWorld(canvas, { base: './assets/scene/', menu: { src: './assets/img/panel-hero.webp', ...line.SHEET }, lost });
       if (!live()) { loading = null; w.dispose(); return; }
       measure(); await w.warm(settled(place(scrollY), true)).catch(() => { /* prepared with the first picture */ });
+      if (place(scrollY) < 0.02 && moving() && view.untouched()) await w.lines(settled(0)).catch(() => { /* made with the first picture of the wave */ });
       if (!live()) { loading = null; w.dispose(); return; }
       world = w; sized = ''; $('.popover img').decode().catch(() => { /* drawn when needed */ }); show();
     } catch (e) { console.info(`3D tour unavailable: ${e.message}`); view.fail(); }
@@ -447,6 +459,7 @@ async function load() {
 function show(tries = 0) {
   if (!world || !live()) return; if (book.on && !book.flat) { setTimeout(show, 100); return; }
   measure(); const p = place(scrollY); if (last < 0 || Math.abs(p - last) > 0.0005) snap(p);
+  const first = !wave.seen && p < 0.02 && moving() && view.untouched(); if (first) world.draw({ ...settled(p, true), wave: line.intro(0) });   // the lines are made ready while the poster still stands in front
   world.draw({ ...settled(p, true), cam: line.cameraAt(p, tall, W / H) });
   if (!world.real()) { if (tries < 8) setTimeout(show, 120, tries + 1); else { console.info('3D tour unavailable: nothing was drawn'); view.fail(); } return; }
   tick.done = false; canvas.classList.remove('lost'); canvas.classList.add('ready'); root.dataset.scene = 'ready'; ask();
@@ -510,4 +523,4 @@ header();
 window.perflimiterTour = {
   /* For the tests: the end of a plate's move and the first frame of its chapter, drawn one after the other. */
   handoff(id, grab) { const c = line.CHAPTERS.find((x) => x.id === id), i = EXHIBITS.indexOf(c), v = settled(c.stop); world.behind(v); world.draw({ ...settled(0), cam: line.COLLECTION[tall ? 'tall' : 'wide'], cards: { open: 1, at: i, id: i, go: 1 } }); const a = grab(); world.draw(v); return [a, grab()]; },
-  book: () => ({ ...book, plate: world?.plate(book.sel) }), versus: () => ({ ...versus }), place: () => place(scrollY), depth, setting: (k) => shown[k], drawn: () => tick.count ?? 0, fan: () => turn.a, turning: () => ({ on: turn.on, v: turn.on ? turn.now.v : 0, boost: turn.now?.boost ?? 0 }), picture: () => pictured };
+  book: () => ({ ...book, plate: world?.plate(book.sel) }), versus: () => ({ ...versus }), place: () => place(scrollY), depth, setting: (k) => shown[k], drawn: () => tick.count ?? 0, fan: () => turn.a, wave: () => ({ kind: wave.kind, t: wave.t }), sweep, turning: () => ({ on: turn.on, v: turn.on ? turn.now.v : 0, boost: turn.now?.boost ?? 0 }), picture: () => pictured };
