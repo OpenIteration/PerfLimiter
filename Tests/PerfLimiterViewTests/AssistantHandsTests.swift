@@ -161,12 +161,12 @@ extension WholeApp { @MainActor @Suite(.serialized, .enabled(if: isolated)) stru
     }
     @Test func changedSinceThePreview() async {
         let d = await AssistantDummy.ready(), p = await d.hands.propose([.cpuLevel(60)])
-        d.m.setCPU(40); d.m.setEnabled(true); await d.wait(0.4); let n = d.helper.sent.count
+        d.m.setCPU(40); d.m.setEnabled(true); await d.wait(0.4); await d.m.hasSent(); let n = d.helper.sent.count
         let (o, after) = await d.hands.perform(p.one); #expect(o.isFailure && after == nil && d.helper.sent.count == n && d.helper.config.cpuLevel == 40, "\(o)")
     }
     @Test func aNewerChoiceIsNotWrittenOver() async {
         let d = await AssistantDummy.ready(), (_, o, r) = await d.go(.fans(rpm: 2500)); #expect(good(o) && d.helper.config.fanRPM == 2500, "\(o)")
-        d.m.setFanRPM(3000); await d.wait(0.4)
+        d.m.setFanRPM(3000); await d.wait(0.4); await d.m.hasSent()
         let (p, b) = await d.back(r); #expect(p.steps.isEmpty && b.isEmpty && p.why.contains("changed since") && d.helper.config.fanRPM == 3000)
     }
     @Test func fansAndMemoryInTheirRange() async {

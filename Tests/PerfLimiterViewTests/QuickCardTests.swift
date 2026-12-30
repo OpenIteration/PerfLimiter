@@ -93,7 +93,7 @@ private final class RuleHelper: HelperClient {
     /// Half a second and more is meant to outlast the pause before a change is sent. A busy Mac sends it later, so this goes on until it has gone out.
     func wait(_ s: Double = 0.05) async {
         try? await Task.sleep(nanoseconds: UInt64(s * 1e9))
-        if s >= 0.5 { for _ in 0..<500 where model.applyWork != nil || model.applying { try? await Task.sleep(nanoseconds: 10_000_000) } }
+        if s >= 0.5 { await model.hasSent() }
     }
     func cores(_ i: AppListItem) -> Double? { apps.managed[i.id]?.rule?.budget.cores(logicalCPUs: n) }
     func inspector(_ i: AppListItem, _ cores: Double, alert: MemoryAlertRule? = nil, seconds: Double? = nil) async {

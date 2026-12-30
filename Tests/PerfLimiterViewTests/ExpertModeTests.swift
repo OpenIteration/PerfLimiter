@@ -46,7 +46,7 @@ private final class PretendAdapters: HelperClient {
         m.fans = (0..<fans).map { FanInfo(index: $0, minRPM: 1350, maxRPM: 5777, actualRPM: 2000, targetRPM: 2000, mode: 0) }
         m.expert.patience = (6, 0.1)
     }
-    func wait(_ s: Double = 0.1) async { try? await Task.sleep(nanoseconds: UInt64(s * 1e9)) }
+    func wait(_ s: Double = 0.1) async { try? await Task.sleep(nanoseconds: UInt64(s * 1e9)); if s >= 0.5 { await m.hasSent() } }
     func limiting() async { await wait(0.2); m.setCPU(70); m.setEnabled(true); await wait(0.5); m.refreshStatus(); await wait() }
     func finish() async { for _ in 0..<40 where x.busy { await wait() } }
 }

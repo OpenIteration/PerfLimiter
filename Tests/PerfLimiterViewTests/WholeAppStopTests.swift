@@ -233,7 +233,7 @@ extension WholeApp {
             let (h, m) = await app()
             if beside == "memory" { m.setGPUMemory(40_960) }
             if beside == "fans" { m.setFanRPM(3000) }
-            await wait(0.6)
+            await wait(0.6); await m.hasSent(answered: false)
             await limitsOn(m)
             #expect(m.heldAlone == (beside != "nothing"))
             h.silent = true
@@ -461,8 +461,8 @@ extension WholeApp {
         @Test func aLostAnswerThatWasNoOffSwitchesNothingOff() async {
             let (h, m) = await app()
             m.startOverclock(fullFans: false, moreGPUMemory: false); await settle(m)
-            m.setFanRPM(3000); await wait(0.6)
-            h.silent = true; m.setFanRPM(nil); await wait(0.6)
+            m.setFanRPM(3000); await wait(0.6); await m.hasSent(answered: false)
+            h.silent = true; m.setFanRPM(nil); await wait(0.6); await m.hasSent(answered: false)
             h.silent = false; await settle(m); await settle(m)
             #expect(m.overclockOn && h.held.contains("sustained") && !h.log.contains("releaseAll"), "\(h.log)")
             m.restoreEverything(); await wait()
@@ -474,7 +474,7 @@ extension WholeApp {
             h.silent = true; m.stopOverclock(); await wait(0.1)
             h.silent = false; await settle(m); await settle(m)
             #expect(!m.overclockOn && h.held.isEmpty, "\(h.log)")
-            m.setFanRPM(3000); await wait(0.6); m.startOverclock(fullFans: false, moreGPUMemory: false); await settle(m)
+            m.setFanRPM(3000); await wait(0.6); await m.hasSent(answered: false); m.startOverclock(fullFans: false, moreGPUMemory: false); await settle(m)
             h.silent = true; m.stopOverclock(); await wait(0.1)
             h.silent = false; await settle(m); await settle(m)
             #expect(!m.overclockOn && h.held == ["fans"], "\(h.log)")
@@ -482,14 +482,14 @@ extension WholeApp {
             h.silent = true; m.setEnabled(false); await wait(0.1)
             h.silent = false; await settle(m); await settle(m)
             #expect(!m.config.enabled && m.fanCustom && h.held == ["fans"], "\(h.log)")
-            h.silent = true; m.setFanRPM(nil); await wait(0.6)
+            h.silent = true; m.setFanRPM(nil); await wait(0.6); await m.hasSent(answered: false)
             h.silent = false; await settle(m); await settle(m)
             #expect(!m.fanCustom && h.held.isEmpty, "\(h.log)")
         }
         /// The helper is known to be silent and a GPU memory size is held as well: this Off was neither sent nor remembered.
         @Test func sustainedPerformanceSwitchedOffInSilenceStaysOff() async {
             let (h, m) = await app()
-            m.setGPUMemory(40_960); await wait(0.6); m.startOverclock(fullFans: false, moreGPUMemory: false); await settle(m)
+            m.setGPUMemory(40_960); await wait(0.6); await m.hasSent(answered: false); m.startOverclock(fullFans: false, moreGPUMemory: false); await settle(m)
             #expect(m.overclockOn && h.held.isSuperset(of: ["sustained", "gpu.memory"]), "\(h.held)")
             h.silent = true; await settle(m); await settle(m)
             #expect(!m.helperReachable && m.overclockOn)
@@ -564,7 +564,7 @@ extension WholeApp {
         @Test func offByHandIsNotCalledExpired() async {
             let (h, m) = await app()
             await limitsOn(m); h.expire(); await settle(m)
-            m.setGPUMemory(40_960); await wait(0.6)
+            m.setGPUMemory(40_960); await wait(0.6); await m.hasSent(answered: false)
             m.setEnabled(true); await settle(m); m.setEnabled(false); await settle(m)
             #expect(h.event.hasPrefix("No PerfLimiter client") && !Recovery.plan(m.recoveryFacts).items.contains { $0.stage == .expired })
             m.restoreEverything(); await wait()
