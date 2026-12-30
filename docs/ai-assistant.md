@@ -3,13 +3,13 @@
 **Settings → Advanced → AI Assistant.** You write in your own words what you want from your Mac, and a language model that runs on this Mac
 answers. It can explain readings and propose changes. It cannot change anything: that takes your click on a card.
 
-**State: not released.** It is on a branch, together with the part DENBOX AI needs. Everything that changes a Mac was tested with invented
+**State: new in 2.9.0.** Nobody has yet applied a change through it on a real Mac. Everything that changes a Mac was tested with invented
 readings, a pretend helper and a pretend `batt`. The model and the connection were tried for real, see [What was checked](#what-was-checked).
 
 ## What you need
 
 - PerfLimiter with this page, macOS 14 or newer, Apple silicon.
-- [DENBOX AI](https://openiteration.github.io/DENBOX-AI-Website/) with the link for the assistant. 0.19.0 does not have it; PerfLimiter then says
+- [DENBOX AI](https://openiteration.github.io/DENBOX-AI-Website/) 0.19.1 or newer, opened once after installing. With an older one PerfLimiter says
   that your DENBOX AI is too old. PerfLimiter never installs or updates DENBOX AI by itself.
 - A model that fits your Mac. The smallest that worked well here takes about 3 GB on the disk and 3.6 GB of memory.
 

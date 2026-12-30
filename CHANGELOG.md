@@ -6,11 +6,30 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [2.9.0] — 2026-12-29
+
+Ask your Mac in your own words. The new AI Assistant explains readings and proposes changes, and nothing changes before you press
+**Apply Changes**.
+
+**Read this first.** Nobody has yet applied a change through the assistant on a real Mac. Its proposals, changes and **Undo** were tested with
+invented readings, a pretend helper and a pretend `batt`; a real small model answered over the real connection. A small model can be wrong, so
+read the card before you apply it. The helper does the same as in 2.8.0 but carries the new version number, so the app asks for
+**Update Helper…** (one administrator password).
+[How to update, and how to go back](https://github.com/OpenIteration/PerfLimiter/blob/main/docs/upgrade.md).
+
 ### Added
 
-- **AI Assistant** (**Settings → Advanced**, off until you switch it on): ask in your own words, and a language model on this Mac explains readings and proposes changes. Nothing changes
-  before you press **Apply Changes** on its card; afterwards the value is read back and can be undone. It uses the models and the engine of DENBOX AI, which needs a version with the new link.
-  Every change was tested with invented hardware only. [How it works, what it costs, and what was not tried](docs/ai-assistant.md).
+- **AI Assistant**, in **Settings → Advanced**, off until you switch it on. Ask “Why is my Mac warm?” or “Limit the CPU to 80 %”, and a language
+  model that runs on this Mac answers. A change comes as a card with the value now, the value after, what it costs and how to go back. After
+  **Apply Changes** the value is read back, and **Undo** takes it back unless you changed it yourself meanwhile.
+- It uses the models of [DENBOX AI](https://openiteration.github.io/DENBOX-AI-Website/), a free app you install separately, version 0.19.1 or
+  newer. Open DENBOX AI once, then press **Connect** on the assistant's page. PerfLimiter brings no model and downloads none by itself.
+- No account and no cloud model. Questions, answers and readings stay on this Mac. Hugging Face is contacted only when you search there or
+  download a model.
+- While it writes an answer it is a heavy load: 120 W for the whole chip on the M4 Max it was measured on, for a few seconds. Off, or with the
+  page closed, no model program runs.
+
+[How it works, what it costs, and what was not tried](https://github.com/OpenIteration/PerfLimiter/blob/main/docs/ai-assistant.md).
 
 ## [2.8.0] — 2026-12-29
 

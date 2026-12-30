@@ -88,7 +88,7 @@ listed [below](#where-things-are-kept).
 
 ## AI Assistant
 
-Not released yet. [The guide](ai-assistant.md) says what was tried with a real model and what was only simulated.
+Since 2.9.0. [The guide](ai-assistant.md) says what was tried with a real model and what was only simulated.
 
 | What it does | Where | Code | Works on | Kept in | Checked by | State |
 |---|---|---|---|---|---|---|
