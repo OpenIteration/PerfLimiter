@@ -5,6 +5,16 @@ export const smooth = (a, b, x) => { const t = clamp((x - a) / (b - a)); return 
 const lerp = (a, b, t) => a + (b - a) * t;
 
 /* from, to: share of the tour. hold: until here the text stays in place; from hold to to it makes room for the next. stop: where a link lands. */
+/* The wave of the first screen, t in seconds. At the start the picture is the finished one; a ring turns it into lines, then into a white model, into flat colour, and into the instrument again.
+   r: how far each of the four rings has come from the middle, in centimetres; nought is not yet begun. x: the see-through sweep: place, width, strength. dark: how far the room is dimmed. */
+const FAR = 44, run = (t, from, long) => { const u = clamp((t - from) / long); return u <= 0 ? 0 : FAR * u * u * (0.42 + 0.58 * u) + 0.01; };
+export const WAVE = { intro: 5.4, sweep: 4.6, rest: 9 };
+export function intro(t) {
+  const r = [run(t, 0, 1.05), run(t, 1.35, 1.35), run(t, 2.55, 1.35), run(t, 3.75, 1.6)];
+  return { t, r, x: [0, 1, 0], dark: smooth(0, 0.7, t) * (1 - smooth(4, 5.2, t)) };
+}
+export function sweep(t) { const u = clamp(t / WAVE.sweep); return { t, r: [0, 0, 0, 0], x: [36 * u * (0.35 + 0.65 * u) + 0.01, 9, smooth(0, 0.08, u) * (1 - smooth(0.86, 1, u))], dark: 0 }; }
+
 export const CHAPTERS = [
   { id: 'top', n: '', title: 'All controls', from: 0, hold: 0, to: 0.1, stop: 0 },
   { id: 'gpu', n: '01', title: 'GPU', from: 0.1, hold: 0.352, to: 0.38, stop: 0.137 },

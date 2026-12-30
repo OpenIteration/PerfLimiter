@@ -193,6 +193,9 @@ html:not(.live) .versus { margin-top: 18px; }
 .pause { position: absolute; z-index: 1; right: 5vw; bottom: 16px; pointer-events: auto; cursor: pointer; transition: background .18s, color .18s, opacity .2s, visibility .2s; }
 .pause svg { width: 20px; height: 20px; } .pause.off { visibility: hidden; opacity: 0; }
 .live .rail { right: calc(5vw + 58px); } .live .cue { right: calc(5vw + 62px); }
+/* While the wave makes the picture behind them bright, the small words at the lower edge get a dark ground. */
+.live .cue, .live .pick h2 { border-radius: 8px; transition: background-color .4s, box-shadow .4s, opacity .16s; }
+[data-wave=intro].live .cue, [data-wave=intro].live .pick h2 { background-color: rgb(13 14 14 / .82); box-shadow: 0 0 0 8px rgb(13 14 14 / .82); color: var(--text); }
 .rail.day { color: #161716; --text: #161716; --bg: #fbfaf6; --edge: #7b7b74; --warm: #8a5a12; }
 
 /* chapters: words and list stay still, the instrument behind them opens. The canvas moves in here while the collection is open. */

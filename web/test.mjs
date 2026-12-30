@@ -164,7 +164,7 @@ for (const [name, type, opts] of [['chrome', chromium, { channel: 'chrome' }], [
         is(y[0] > -10 && (y[0] < 260 || y[3]) && y[1] > 0, `old link #${h}`, y.join()); await t.done();
       }
       t = await open('guide.html');
-      for (const [id, words] of [['without-helper', ['Works right away', 'Needs the helper', 'Install Helper…', 'estimate marked ≈']], ['charge-limit', ['doesn’t stop charging', '26.4 or later', '80 to 100%', 'only a notification']]]) {
+      for (const [id, words] of [['without-helper', ['Works right away', 'Needs the helper', 'Install Helper…', 'estimate marked ≈']], ['charge-limit', ['doesn’t write to the battery itself', '26.4 or later', '80 to 100%', 'only a notification']]]) {
         const text = await t.p.textContent(`#${id}`);
         is(await t.p.locator(`#contents a[href="#${id}"]`).count() === 1 && words.every((w) => text.includes(w)), `guide section #${id}`);
       }
@@ -650,6 +650,22 @@ async function tour() {
       await t.go(0.6, 500); const p1 = await t.place(); await t.p.setViewportSize({ width: 1180, height: 760 }); await t.p.waitForTimeout(500); is(Math.abs(await t.place() - p1) < 0.02 && await t.p.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'tour: resizing keeps the place', `${p1} ${await t.place()}`); await t.done('resting');
     },
     /* The fans turn by themselves from the first picture on, follow the page's speed, never turn back and rest where nobody sees them. */
+    async wave() {
+      const kind = (t) => t.p.evaluate(() => document.documentElement.dataset.wave ?? ''), over = (t) => t.p.waitForFunction(() => !document.documentElement.dataset.wave, null, { timeout: 9000 }).then(() => true, () => false);
+      const shot = (t) => t.p.screenshot({ clip: { x: 720, y: 120, width: 600, height: 600 } });
+      await Promise.all([async () => {
+        // Untouched: once, from the finished picture to the finished picture, and a sweep later. The words stand still and can be read all the time.
+        const t = await open(''); is(await kind(t) === 'intro', 'wave: the first screen builds itself up', await kind(t)); const words = await t.p.locator('.hero-copy').boundingBox(); await t.p.waitForTimeout(1500); const lines = await shot(t); is(JSON.stringify(await t.p.locator('.hero-copy').boundingBox()) === JSON.stringify(words), 'wave: words stand still');
+        is(await over(t), 'wave: the intro ends by itself'); const done = await shot(t); is(!done.equals(lines), 'wave: it was seen'); is(await kind(t) === '' && await t.p.evaluate(() => window.perflimiterTour.wave().t) === 0, 'wave: rests'); await t.p.waitForFunction(() => document.documentElement.dataset.wave === 'sweep', null, { timeout: 12000 }).then(() => is(true, ''), () => is(false, 'wave: a sweep follows')); is(await over(t), 'wave: the sweep ends by itself'); await t.done('wave');
+      }, async () => {
+        // A visitor who goes on is never held up, and the pause button ends it at once and for good.
+        const t = await open(''); await t.p.waitForTimeout(300); await t.p.mouse.move(700, 450); for (let i = 0; i < 12; i++) await t.p.mouse.wheel(0, 120); await t.p.waitForTimeout(700); is(await kind(t) === '' && await t.place() > 0.05, 'wave: gives way to scrolling', `${await kind(t)} ${await t.place()}`); await t.done('wave, scrolled');
+        const q = await open(''); await q.p.waitForTimeout(500); await q.p.click('#pause'); await q.p.waitForTimeout(120); is(await kind(q) === '', 'wave: the pause button ends it'); await q.p.evaluate(() => window.perflimiterTour.sweep()); await q.p.waitForTimeout(200); is(await kind(q) === '', 'wave: none while paused'); await q.done('wave, paused');
+      }, async () => {
+        const t = await open('#gpu'); await t.p.waitForTimeout(500); is(await kind(t) === '', 'wave: a shared chapter opens as it is'); await t.done('wave, chapter');
+        const r = await open('', { wait: false, ctx: { reducedMotion: 'reduce' } }); await r.p.waitForTimeout(900); is(await kind(r) === '', 'wave: none with reduced motion'); await r.done('wave, reduced');
+      }].map((f) => f()));
+    },
     async turning() {
       const fans = (t) => t.p.evaluate(() => ({ a: window.perflimiterTour.fan(), ...window.perflimiterTour.turning(), n: window.perflimiterTour.drawn() }));
       const share = (p, A, B, box) => p.evaluate(async ([a, b, x]) => { const px = async (s) => { const i = new Image(); i.src = `data:image/png;base64,${s}`; await i.decode(); const c = new OffscreenCanvas(i.width, i.height), g = c.getContext('2d'); g.drawImage(i, 0, 0); return g.getImageData(...x).data; }; const m = await px(a), n = await px(b); let c = 0; for (let i = 0; i < m.length; i += 4) if (Math.abs(m[i] - n[i]) + Math.abs(m[i + 1] - n[i + 1]) + Math.abs(m[i + 2] - n[i + 2]) > 24) c++; return c; }, [A.toString('base64'), B.toString('base64'), box]);
@@ -659,6 +675,7 @@ async function tour() {
         const s = await c.newCDPSession(p); await s.send('Network.setCacheDisabled', { cacheDisabled: true }); const start = Date.now(); await p.goto(base + url, { waitUntil: 'commit' });
         for (const sec of [1, 5, 10]) {
           await p.waitForTimeout(Math.max(0, sec * 1000 - (Date.now() - start))); if (sec === 1) await p.waitForFunction(() => document.documentElement.dataset.scene === 'ready', null, { timeout: 8000 }).then(() => p.waitForTimeout(550));
+          await p.waitForFunction(() => !document.documentElement.dataset.wave, null, { timeout: 9000 });   // the wave moves everything, and has its own checks
           const x = await fans(t), A = await p.screenshot(); await p.waitForTimeout(300); const B = await p.screenshot(), y = await fans(t), moved = await share(p, A, B, blades), rest = await share(p, A, B, calm);
           is(y.a > x.a && moved > 60, `turning: untouched after ${sec} s ${label}`, `${moved} pixels, ${(y.a - x.a).toFixed(2)} rad`); is(rest === 0, `turning: other parts stand still ${label}`, `${rest} pixels`);
         }
@@ -721,7 +738,7 @@ async function tour() {
         const t = await open(''); await t.p.mouse.move(900, 450); const bad = [], ids = new Set(); const H = await t.p.evaluate(() => window.perflimiterTour.depth(1));
         for (const sign of [1, -1]) for (let i = 0; i < 40; i++) { await t.p.mouse.wheel(0, sign * Math.ceil(H / 38)); await t.p.waitForTimeout(40); if (i % 4 === 0) { const s = await t.p.evaluate(() => ({ p: window.perflimiterTour.place(), id: document.querySelector('#here-t').textContent, off: getComputedStyle(document.querySelector('#scene')).visibility })); ids.add(s.id); if (s.p < 0.97) { const n = (await t.p.screenshot({ clip: { x: 720, y: 120, width: 600, height: 600 } })).length; if (n < 9000 || s.off !== 'visible') bad.push(`${s.p.toFixed(2)}:${n}`); } } }
         is(!bad.length && ids.size === 6, 'first: a full first pass, down and up', `${bad.join(' ')} ${[...ids]}`);
-        await t.p.waitForTimeout(5500); const rate = await t.p.evaluate(async () => { const a = window.perflimiterTour.drawn(), s = performance.now(); await new Promise((ok) => setTimeout(ok, 1000)); return ((window.perflimiterTour.drawn() - a) * 1000) / (performance.now() - s); }); is(rate > 15 && rate < 40, 'first: a single slow loop at rest', `${rate.toFixed(0)} a second`); await t.done('first pass');
+        await t.p.waitForTimeout(5500); await t.p.waitForFunction(() => !document.documentElement.dataset.wave, null, { timeout: 9000 }); const rate = await t.p.evaluate(async () => { const a = window.perflimiterTour.drawn(), s = performance.now(); await new Promise((ok) => setTimeout(ok, 1000)); return ((window.perflimiterTour.drawn() - a) * 1000) / (performance.now() - s); }); is(rate > 15 && rate < 40, 'first: a single slow loop at rest', `${rate.toFixed(0)} a second`); await t.done('first pass');
       }, async () => {
         // From the shared link upwards: the scene must be there on the very first way up. Input before the figures arrive is never undone.
         const t = await open(D); await t.p.mouse.move(900, 450); await t.p.waitForTimeout(500); await t.p.evaluate(() => scrollBy({ top: document.querySelector('.tour').getBoundingClientRect().bottom - innerHeight * 1.7, behavior: 'instant' })); await t.p.waitForTimeout(500); is(await t.p.evaluate(() => getComputedStyle(document.querySelector('#scene')).visibility === 'visible' && window.perflimiterTour.place() < 0.99) && (await t.p.screenshot({ clip: { x: 720, y: 120, width: 600, height: 600 } })).length > 9000, 'first: the first way up from the results'); await t.done('upwards');
@@ -759,6 +776,6 @@ async function tour() {
   };
   const part = process.env.PART, run = (list) => Promise.all(list.filter((k) => !part || part.split(',').includes(k)).map((k) => parts[k]().catch((e) => is(false, `tour ${k} stopped`, e.message.split('\n').slice(0, 4).join(' ')))));
   // First visits and turning fans are timed, and one browser can only draw so many 3D pages at once. They run after the others.
-  const timed = ['turning', 'first']; await run(Object.keys(parts).filter((k) => !timed.includes(k))); for (const k of timed) await run([k]);
+  const timed = ['wave', 'turning', 'first']; await run(Object.keys(parts).filter((k) => !timed.includes(k))); for (const k of timed) await run([k]);
   console.log(`tour in chrome ${browser.version()}: ${passed - was[0]} passed, ${failed - was[1]} failed`); await browser.close();
 }
