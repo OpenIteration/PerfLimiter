@@ -98,7 +98,9 @@ final class AssistantProgram: AssistantPipe, @unchecked Sendable {
     private struct Waiting { var done: CheckedContinuation<Data, Error>, event: (Data) -> Void, left: Double? }
     private var pipe: AssistantPipe?, waiting: [String: Waiting] = [:], number = 0, run = 0, why: AssistantFault?
     private let start: AssistantStart
-    private var clock: Timer?, looked = Date()
+    /// Looks once a second. A test that brings its own time stops it, or the two clocks would mix.
+    private(set) var clock: Timer?
+    private var looked = Date()
     /// The program ended without being asked to.
     var ended: (AssistantFault) -> Void = { _ in }
     init(start: @escaping AssistantStart = { try AssistantProgram($0, line: $1, end: $2) }) { self.start = start }

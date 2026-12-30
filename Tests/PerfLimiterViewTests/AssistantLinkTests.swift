@@ -71,6 +71,7 @@ import Foundation
         let l = AssistantLink(start: { _, _, _ in Silent() }), place = AssistantEngine.Place(app: URL(fileURLWithPath: "/Example"), data: URL(fileURLWithPath: "/Example"), version: "1"); try l.open(place)
         let asked = Task { @MainActor () -> String in do { _ = try await l.ask(.status); return "answer" } catch { return (error as? AssistantFault)?.code ?? "?" } }
         while !l.isWorking { await Task.yield() }
+        l.clock?.invalidate()
         var t = Date().addingTimeInterval(3600); l.late(now: t); #expect(l.isWorking, "one look after an hour")
         for _ in 0..<15 { t += 1; l.late(now: t) }; #expect(l.isWorking); for _ in 0..<5 { t += 1; l.late(now: t) }; #expect(!l.isWorking); #expect(await asked.value == "slow")
     }
