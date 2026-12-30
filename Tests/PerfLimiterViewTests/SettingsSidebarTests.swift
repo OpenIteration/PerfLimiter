@@ -11,8 +11,13 @@ import Foundation
         #expect(SettingsPage.from("profiles") == .profiles)           // added since
         #expect(SettingsPage.from("goals") == .goals)
         #expect(SettingsPage.from("replay") == .replay)
-        #expect(SettingsPage.allCases.count == oldTags.count + 3)
+        #expect(SettingsPage.from("assistant") == .assistant)
+        #expect(SettingsPage.allCases.count == oldTags.count + 4)
         #expect(SettingsPage.from("removed long ago") == .general)
+    }
+    @Test func theAssistantIsUnderAdvancedAndIsFound() {
+        #expect(SettingsPage.assistant.group == .advanced && SettingsGroup.allCases.last == .advanced && SettingsPage.listed(.advanced, search: "") == [.assistant])
+        for w in ["assistant", "chat", "DENBOX", "language model"] { #expect(SettingsPage.listed(.advanced, search: w) == [.assistant], "\(w)") }
     }
     @Test func everyPageIsListedExactlyOnce() {
         let listed = SettingsGroup.allCases.flatMap { SettingsPage.listed($0, search: "") }

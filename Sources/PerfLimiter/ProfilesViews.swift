@@ -311,7 +311,6 @@ struct ProfileMenu: View {
     }
 }
 
-private extension String { var nonEmpty: String? { isEmpty ? nil : self } }
 
 /// Settings → Profiles.
 struct ProfilesPage: View {

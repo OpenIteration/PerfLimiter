@@ -176,7 +176,7 @@ extension GoalPlanner {
     }
 
     /// What setting the limits from `before` to `after` changes, in the order it is shown.
-    static func levelChanges(from before: Levels, to after: Levels, _ s: GoalSituation) -> [GoalChange] {
+    public static func levelChanges(from before: Levels, to after: Levels, _ s: GoalSituation) -> [GoalChange] {
         var out: [GoalChange] = []
         let now = before.effective, then = after.effective
         func words(_ v: Int) -> String { v >= 100 ? "no limit" : "\(v) %" }
@@ -191,6 +191,12 @@ extension GoalPlanner {
             if s.extraBrightness { out.append(GoalChange("Extra brightness", "on", "off, because of the ceiling. It does not come back by itself")) }
         }
         return out
+    }
+
+    /// With these settings a CPU level pauses nothing and asks for no Low Power Mode.
+    public static func cpuLevelDoesNothing(_ level: Int, _ s: GoalSituation) -> Bool {
+        let rule = s.rule(Levels(on: true, cpu: level, gpu: 100))
+        return !rule.pausesApps && !rule.asksForLowPowerMode
     }
 
     public static func plan(_ wanted: Goal, _ s: GoalSituation) -> GoalPlan {

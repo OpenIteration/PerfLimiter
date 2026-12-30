@@ -8,10 +8,11 @@ enum SettingsGroup: String, CaseIterable {
     case control = "Controls"
     case watch = "Records"
     case app = "Settings"
+    case advanced = "Advanced"
 }
 
 enum SettingsPage: String, CaseIterable, Identifiable {
-    case general, limits, profiles, goals, ai, optimize, battery, history, replay, hardware, monitor, check, helper, about, support
+    case general, limits, profiles, goals, ai, optimize, battery, history, replay, hardware, monitor, check, helper, about, support, assistant
 
     var id: String { rawValue }
 
@@ -37,6 +38,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         case .helper: return "Helper"
         case .about: return "How it works"
         case .support: return "Support"
+        case .assistant: return "AI Assistant"
         }
     }
     var symbol: String {
@@ -56,6 +58,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         case .helper: return "lock.shield"
         case .about: return "info.circle"
         case .support: return "mug.fill"
+        case .assistant: return "bubble.left.and.text.bubble.right"
         }
     }
     var group: SettingsGroup {
@@ -64,6 +67,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         case .limits, .profiles, .optimize, .ai, .battery: return .control
         case .history, .check: return .watch
         case .general, .helper, .about, .support: return .app
+        case .assistant: return .advanced
         }
     }
     /// Words somebody might look for that are on the page but not in its title.
@@ -84,6 +88,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         case .helper: return ["install", "update", "administrator", "daemon", "powermetrics"]
         case .about: return ["controls", "catalog", "tradeoff", "reset", "real", "approximate", "experimental", "version", "licence", "source"]
         case .support: return ["beer", "donate", "tip"]
+        case .assistant: return ["ask", "chat", "assistant", "denbox", "language model", "question", "advanced"]
         }
     }
 

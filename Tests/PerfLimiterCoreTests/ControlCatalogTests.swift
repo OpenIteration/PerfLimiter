@@ -54,4 +54,14 @@ import Foundation
         #expect(e.activation.contains("Dim the built-in display while limits are on") && e.activation.contains("Optimize"))
         #expect(e.reset.contains("switch the dimming off"))
     }
+    /// What the assistant may propose and what this list explains must not drift apart.
+    @Test func whatTheAssistantProposesIsExplainedHere() {
+        for e in AssistantBook.entries {
+            if let c = e.catalog { #expect(ControlCatalog.entries.contains { $0.id == c }, "\(e.id): \(c)") }
+            #expect(!e.effect.isEmpty && !e.tradeoff.isEmpty && !e.lasts.isEmpty && !e.recovery.isEmpty && !e.purpose.isEmpty, "\(e.id)")
+        }
+        // Nothing that is only read, or not there at all, can be proposed.
+        // The battery is read-only for the helper; its limit goes through batt or a shortcut of the person, as its entry says.
+        let closed = Set(ControlCatalog.entries.filter { ["READ-ONLY", "N/A"].contains($0.badge) && !$0.how.contains("through batt or your own shortcut") }.map(\.id)); #expect(closed == ["ane"]); #expect(AssistantBook.entries.allSatisfy { $0.catalog.map { !closed.contains($0) } ?? true })
+    }
 }

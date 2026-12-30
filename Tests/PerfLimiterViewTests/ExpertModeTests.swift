@@ -46,7 +46,7 @@ private final class PretendAdapters: HelperClient {
         m.fans = (0..<fans).map { FanInfo(index: $0, minRPM: 1350, maxRPM: 5777, actualRPM: 2000, targetRPM: 2000, mode: 0) }
         m.expert.patience = (6, 0.1)
     }
-    func wait(_ s: Double = 0.1) async { try? await Task.sleep(nanoseconds: UInt64(s * 1e9)) }
+    func wait(_ s: Double = 0.1) async { try? await Task.sleep(nanoseconds: UInt64(s * 1e9)); if s >= 0.5 { await m.hasSent() } }
     func limiting() async { await wait(0.2); m.setCPU(70); m.setEnabled(true); await wait(0.5); m.refreshStatus(); await wait() }
     func finish() async { for _ in 0..<40 where x.busy { await wait() } }
 }
@@ -135,6 +135,14 @@ extension WholeApp { @MainActor @Suite(.serialized, .enabled(if: isolated)) stru
         e.m.settingsVisible = true; x.open(.gpuTarget); x.hover(.battery, true); x.draft = 50
         e.m.settingsVisible = false; #expect(x.on && x.node == .gpuTarget && x.draft == nil && x.preview == nil, "covered by another window: only what was half chosen is gone")
         x.leave(); #expect(!x.on && x.node == nil); e.m.open(.small(.battery)); #expect(e.m.settingsTab == "battery")
+        #expect(e.helper.sent.isEmpty)
+    }
+    /// The assistant and Expert Mode refuse a control for the same reason, in the same words.
+    @Test func theAssistantIsHeldBackLikeExpertMode() async {
+        let e = Expedition(), h = AssistantHands(app: e.m); e.m.helperReachable = false
+        for (c, a) in [(ExpertControl.gpuLevel, AssistantAction.gpuLevel(50)), (.gpuMemory, .gpuMemory(gigabytes: 30)), (.fans, .fans(rpm: 3000))] {
+            let p = await h.propose([a]); #expect(p.steps.isEmpty && !p.refused.isEmpty && e.x.block(c, handingBack: false) != nil, "\(c): \(p.refused)")
+        }
         #expect(e.helper.sent.isEmpty)
     }
     @Test func theWayBackAndThePin() {

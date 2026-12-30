@@ -90,7 +90,11 @@ private final class RuleHelper: HelperClient {
         card.clock = time.clock; card.stage = stage; card.runs = { [weak self] in self?.gone.contains($0) != true }
     }
     func menu(_ i: AppListItem) -> CardTarget { CardTarget(id: i.id, place: .menu) }
-    func wait(_ s: Double = 0.05) async { try? await Task.sleep(nanoseconds: UInt64(s * 1e9)) }
+    /// Half a second and more is meant to outlast the pause before a change is sent. A busy Mac sends it later, so this goes on until it has gone out.
+    func wait(_ s: Double = 0.05) async {
+        try? await Task.sleep(nanoseconds: UInt64(s * 1e9))
+        if s >= 0.5 { await model.hasSent() }
+    }
     func cores(_ i: AppListItem) -> Double? { apps.managed[i.id]?.rule?.budget.cores(logicalCPUs: n) }
     func inspector(_ i: AppListItem, _ cores: Double, alert: MemoryAlertRule? = nil, seconds: Double? = nil) async {
         guard case .success(let b) = CPUBudget.make(cores, .cores, logicalCPUs: n) else { return }
@@ -102,6 +106,18 @@ private final class RuleHelper: HelperClient {
 }
 
 extension WholeApp { @MainActor @Suite(.serialized, .enabled(if: isolated)) struct WholeAppQuickCard {
+    // MARK: the assistant sets the same budget
+
+    @Test func aBudgetOfTheAssistantIsTheBudgetOfTheCard() async {
+        let d = Desk(), h = AssistantHands(app: d.model); h.patience = (30, 0.05); await d.wait(0.2)
+        let p = await h.propose([.appCPU(app: "Kiln", cores: 1, minutes: nil)]); #expect(p.steps.count == 1 && d.held(d.other) == nil, "\(p.refused)")
+        guard let step = p.steps.first else { return }; let (o, after) = await h.perform(step)
+        #expect(!o.isFailure && after != nil && d.cores(d.other) == 1 && d.held(d.other) == 1 && d.held(d.one) == nil, "\(o)")
+        // The person moves it by hand afterwards: that stays, whatever is undone.
+        await d.inspector(d.other, 2); await d.wait(0.2); let back = await h.undoing([AssistantRecord(at: Date(), title: "", words: "", before: step.before, after: after ?? step.before)])
+        #expect(back.steps.isEmpty && d.held(d.other) == 2, "\(back)")
+    }
+
     // MARK: opening and closing
 
     @Test func itOpensAfterTwoSecondsAndNotBefore() {

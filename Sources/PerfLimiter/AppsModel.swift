@@ -226,6 +226,19 @@ final class AppsModel: ObservableObject {
         let i = NSWorkspace.shared.icon(forFile: path); i.size = NSSize(width: 32, height: 32); icons[path] = i; return i
     }
 
+    /// For somebody who is not looking at a list: the apps as they are now. Two looks, because use is measured between them.
+    func lookTwice() async {
+        guard !example, !pretended else { return }
+        let shown = menuVisible || windowVisible
+        for n in 0..<2 {
+            if n == 1 || !shown { look() }
+            for _ in 0..<40 where looking { try? await Task.sleep(nanoseconds: 25_000_000) }
+            if shown { return }                       // read every second already
+            if n == 0 { try? await Task.sleep(nanoseconds: 400_000_000) }
+        }
+    }
+    var isPretended: Bool { pretended }
+
     private func look() {
         guard !example, !pretended, !looking else { return }
         refreshCatalog(); looking = true; lookNumber += 1
@@ -385,6 +398,18 @@ final class AppsModel: ObservableObject {
         return r
     }
     private static let full = "At most \(AppRuleBook.maxRules) apps can have a budget at the same time. Release one first. Nothing was applied."
+    /// The memory alert alone: a budget of the same app keeps its size, its time and its place with the helper.
+    func setAlert(_ i: AppListItem, _ alert: MemoryAlertRule?) {
+        if example { return }
+        var m = managed[i.id] ?? ManagedApp(target: AppTarget(main: i.id, bundleID: i.bundleID), name: i.name, path: i.path)
+        guard m.alert != alert else { return }
+        if let alert, m.alert != nil { m.alertState.thresholdChanged(to: alert, installed: installed, current: i.footprint) } else { m.alertState = MemoryAlertState() }
+        m.alert = alert; m.alertEnds = nil; m.before = nil
+        managed[i.id] = m
+        if alert == nil || !m.alertState.isWarning { clearWarning(i.id) }
+        if alert != nil { ReminderNotifier.shared.request { [weak self] s in self?.app.notificationStatus = s } }
+        mark(); drop(i.id); if selected == i.id { loadDraft() }
+    }
     func undo(_ id: ProcessIdentity) { if let b = managed[id]?.before, let i = item(id), b.budget == nil || b.budget == managed[id]?.rule?.budget || helperCanBudget { set(i, budget: b.budget, alert: b.alert, seconds: b.seconds, undoable: false); if selected == id { loadDraft() } } }
     func retry(_ id: ProcessIdentity) {
         guard let i = item(id), i.lock == nil, helperCanBudget, let r = managed[id]?.last ?? managed[id]?.rule else { return }

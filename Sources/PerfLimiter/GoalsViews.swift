@@ -47,7 +47,7 @@ private struct Caution: View {
 }
 
 /// "CPU limit   no limit → 60 %", in one line where it fits.
-private struct ChangeRow: View {
+struct ChangeRow: View {
     let change: GoalChange
     /// What it is now, and what it was before, once the goal is on.
     var body: some View {

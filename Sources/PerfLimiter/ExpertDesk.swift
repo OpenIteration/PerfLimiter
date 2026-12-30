@@ -189,6 +189,9 @@ struct ExpertChange: Equatable { let control: ExpertControl, before: Int?, after
 }
 
 extension AppModel {
+    enum LimitWords {
+        static let linked = "CPU and GPU are linked, so one would move the other as well.", off = "Limits are switched off, so a level would only be noted down, not applied."
+    }
     /// Why a level for the whole Mac cannot be moved without changing something else as well.
     var limitBlock: QuickCard.GPUBlock? {
         if !helperReachable { return .init(why: helperInstalled ? "The helper is not answering." : "Needs the helper.", button: "Helper", page: "helper") }
@@ -197,8 +200,8 @@ extension AppModel {
         if goals.run != nil { return .init(why: "A goal is running and may set the limits.", button: "Open Goals", page: "goals") }
         if let p = profiles.current { return .init(why: "The profile “\(p.name)” sets the limits now.", button: "Open Profiles", page: "profiles") }
         if optimizeOn { return .init(why: "Optimize is on. Moving a level here would switch it off.", button: "Open Optimize", page: "optimize") }
-        if config.linked { return .init(why: "CPU and GPU are linked, so one would move the other as well.", button: "Open Limits", page: "limits") }
-        if !config.enabled { return .init(why: "Limits are switched off, so a level would only be noted down, not applied.", button: "Open Limits", page: "limits") }
+        if config.linked { return .init(why: LimitWords.linked, button: "Open Limits", page: "limits") }
+        if !config.enabled { return .init(why: LimitWords.off, button: "Open Limits", page: "limits") }
         return nil
     }
     /// From the panel into the map.

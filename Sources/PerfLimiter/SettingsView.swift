@@ -64,6 +64,7 @@ struct SettingsView: View {
         case .helper: HelperTab()
         case .about: AboutTab()
         case .support: SupportView(donation: model.donation)
+        case .assistant: AssistantPage(desk: model.assistant)
         }
     }
 }

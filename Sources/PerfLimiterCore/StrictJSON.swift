@@ -117,7 +117,7 @@ enum StrictJSON: Equatable {
 
 extension String {
     /// A piece of somebody else's file inside a message: short, on one line, no control characters.
-    var shown: String {
+    public var shown: String {
         let clean = unicodeScalars.filter { !CharacterSet.controlCharacters.contains($0) && $0.properties.generalCategory != .format }
         let s = String(String.UnicodeScalarView(clean))
         return s.count > 40 ? s.prefix(40) + "…" : s

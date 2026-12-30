@@ -54,6 +54,9 @@ proven. For an older version see [Go back](#go-back-to-the-version-before).
 - [ ] After a macOS update too: run **Settings → Check**. It takes about a minute, puts load on the Mac and changes settings
       while it runs, then puts them back. Save your work first.
 
+What is different in 2.9.0: **Settings → Advanced → AI Assistant** is new and off. It does nothing until you switch it on and connect it to DENBOX AI
+0.19.1 or newer. The helper does the same as in 2.8.0 and only its version number changed.
+
 What is different in 2.8.0: pointing at a running app for two seconds opens a card with its CPU budget, the panel has a last row
 **Expert Mode**, and **Settings → Battery** can ask for a maximum charge. None of them changes anything until you do. The helper does the same as
 in 2.7.0 and only its version number changed. A maximum charge set through `batt` or Apple's shortcut belongs to them, so it stays when PerfLimiter goes.

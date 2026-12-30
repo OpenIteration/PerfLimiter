@@ -166,4 +166,14 @@ private let brew = "/opt/homebrew/bin/batt"
         let u = PretendTools(); u.names = "PerfLimiter Charge 80"; let (n, _) = model(u); await n.look(); n.chosen = 90
         picture(Form { MaximumChargeSection(limit: n, charge: 72, status: "Not charging, on the power adapter", openBatterySettings: {}) }.formStyle(.grouped), "charge-apple", width: 620, dark: false, pointer: .away)
     }
+    /// Every percentage batt takes goes the whole way from the assistant's text to the tool, and is read back; the page shows the same state.
+    @Test func everyPercentageFromTheAssistant() async {
+        let t = PretendTools(); t.tools = [brew]; t.limit = 100; let (m, _) = model(t); await m.look()
+        #expect(m.choices == Array(20...100), "\(m.choices)")
+        for p in 20...100 {
+            #expect(AssistantReader.read("{\"kind\":\"proposal\",\"action\":\"setChargeLimit\",\"percent\":\(p)}").actions == [.chargeLimit(p)])
+            #expect(AssistantIntent.holding(.chargeLimit(p == 20 ? 21 : 20), to: "Limit charging to \(p) %.").action == .chargeLimit(p))
+        }
+        for p in [0, 1, 19, 101, 1000] { #expect(AssistantReader.read("{\"kind\":\"proposal\",\"action\":\"setChargeLimit\",\"percent\":\(p)}").actions.isEmpty, "\(p)") }
+    }
 }

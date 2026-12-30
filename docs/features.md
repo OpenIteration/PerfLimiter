@@ -86,6 +86,16 @@ listed [below](#where-things-are-kept).
 | Finds the measured setting with the least chip power for a speed | **Compare runs…** ([guide](compare-runs.md)) | `RunComparison.swift`, `CompareRunsViews.swift` | All | – ; reads `perflimiter.comparison.v1` | `RunComparisonTests`, `CompareRunsViewTests` · unit | new |
 | Prompt reading and generation side by side at each level | **Compare 30, 50 and 80 %…** | `LocalAI.swift`, `LocalAIViews.swift`, `ResultImport.swift` | All | `local-ai.json` | `LocalAITests`, `LocalAIViewTests`, `ResultImportTests` · unit | new |
 
+## AI Assistant
+
+Since 2.9.0. [The guide](ai-assistant.md) says what was tried with a real model and what was only simulated.
+
+| What it does | Where | Code | Works on | Kept in | Checked by | State |
+|---|---|---|---|---|---|---|
+| Chat with a model on this Mac that explains and proposes; a card with Apply Changes, Edit, Cancel and Undo | **AI Assistant → Chat**; panel row; ⌘K | `AssistantDesk.swift`, `AssistantHands.swift`, `AssistantAction.swift`, `AssistantViews.swift` | Macs with a DENBOX AI that has the link | In memory only | `AssistantTests`, `AssistantHandsTests`, `AssistantDeskTests` · unit, simulated; `AssistantTrial` · real model, invented Mac | new |
+| Choose, download, import, test and remove models | **AI Assistant → Models** | `AssistantPages.swift`, `AssistantLink.swift` | same | DENBOX AI’s model folder | `AssistantLinkTests`, `AssistantDeskTests` · simulated | new |
+| What it may propose and see; what it uses; how long a model stays | **AI Assistant → Permissions, Resource usage, Preferences** | `AssistantPages.swift` | same | Settings; the key in `assistant-link` | `AssistantDeskTests` · simulated | new |
+
 ## Apps window
 
 | What it does | Where | Code | Works on | Kept in | Checked by | State |

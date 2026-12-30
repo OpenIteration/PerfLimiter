@@ -84,6 +84,7 @@ public enum PaletteItems {
         "goals": ["it may change the cpu limit", "it may change the gpu limit (experimental)", "keep the mac awake until it ends", "never pause apps", "add a goal", "battery deadline", "stop this goal"],
         "replay": ["time shown", "back to live", "previous note", "next note", "pin a", "pin b", "compare two moments", "what changed", "the same as a table"],
         "ai": ["ai apps"],
+        "assistant": ["ask perflimiter ai", "ai chat", "add llm", "manage models", "model recommendations", "hugging face", "ai permissions", "ai resource usage", "ai preferences", "undo ai changes"],
         "optimize": ["mode", "on battery", "why now", "current decision", "preview", "undo this decision", "back to the starting values", "turn off & restore", "preview, what would happen now", "desk profile (on the power adapter)"],
         "battery": ["the battery itself", "what affects charging", "battery, four separate facts", "right now", "what this means", "health trend", "sum up by", "charging: four different things", "ready for travel", "open battery settings", "ups"],
         "history": ["show", "time range", "kind", "readings as a table", "freeze to compare", "did a setting help", "compare your own numbers", "notes", "what changed", "why there can be gaps", "compare jobs"],

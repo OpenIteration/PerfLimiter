@@ -43,7 +43,8 @@ func brightness(_ v: Double) -> FakeAdapter {
         DispatchQueue.global().async { _ = c.apply(gpuKey, .number(35), token: t); done.signal() }
         inApply.wait()
         DispatchQueue.global().async { c.turnOff(reason: "test"); done.signal() }
-        Thread.sleep(forTimeInterval: 0.05)              // Off is now waiting behind the in-flight write
+        // Off is now waiting behind the in-flight write. A busy Mac may need a while to start it; the write cannot end before `go`.
+        for _ in 0..<500 where c.mode != .restoring { Thread.sleep(forTimeInterval: 0.01) }
         #expect(c.mode == .restoring)                    // …but new writes are already blocked
         go.signal(); done.wait(); done.wait()
         #expect(gpu.hardware == .systemManaged)
