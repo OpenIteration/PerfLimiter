@@ -164,7 +164,7 @@ for (const [name, type, opts] of [['chrome', chromium, { channel: 'chrome' }], [
         is(y[0] > -10 && (y[0] < 260 || y[3]) && y[1] > 0, `old link #${h}`, y.join()); await t.done();
       }
       t = await open('guide.html');
-      for (const [id, words] of [['without-helper', ['Works right away', 'Needs the helper', 'Install Helper…', 'estimate marked ≈']], ['charge-limit', ['doesn’t stop charging', '26.4 or later', '80 to 100%', 'only a notification']]]) {
+      for (const [id, words] of [['without-helper', ['Works right away', 'Needs the helper', 'Install Helper…', 'estimate marked ≈']], ['charge-limit', ['doesn’t write to the battery itself', '26.4 or later', '80 to 100%', 'only a notification']]]) {
         const text = await t.p.textContent(`#${id}`);
         is(await t.p.locator(`#contents a[href="#${id}"]`).count() === 1 && words.every((w) => text.includes(w)), `guide section #${id}`);
       }
